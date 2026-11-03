@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import { log } from "@/lib/logger";
+import { scheduleLogFlush } from "@/lib/posthog-server";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  scheduleLogFlush();
   try {
     const body = await req.json().catch(() => ({}));
     const {
@@ -68,6 +71,10 @@ export async function POST(req: NextRequest) {
         .digest("hex");
 
       if (expectedSignature !== razorpaySignature) {
+        log.warn("Cryptographic signature verification failed for Razorpay payment", {
+          razorpayOrderId,
+          razorpayPaymentId,
+        });
         return NextResponse.json(
           {
             success: false,
@@ -77,6 +84,14 @@ export async function POST(req: NextRequest) {
         );
       }
     }
+
+    log.info("Razorpay payment verified successfully", {
+      razorpayOrderId,
+      razorpayPaymentId,
+      amount,
+      paymentMethod,
+      isMock,
+    });
 
     return NextResponse.json({
       success: true,
@@ -88,6 +103,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Payment verification failed";
+    log.error("Razorpay payment verification error", err instanceof Error ? err : undefined, {
+      endpoint: "/api/marketplace/razorpay/verify-payment",
+    });
     console.error("[Razorpay Verify Payment Error]:", err);
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }

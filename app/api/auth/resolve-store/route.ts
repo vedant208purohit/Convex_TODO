@@ -1,14 +1,18 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import crypto from "crypto";
+import { log } from "@/lib/logger";
+import { scheduleLogFlush } from "@/lib/posthog-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function resolveStoreForAuthenticatedUser(request?: Request) {
+  scheduleLogFlush();
   const { userId } = await auth();
 
   if (!userId) {
+    log.warn("Store resolution rejected: No active Clerk session");
     return NextResponse.json(
       {
         success: false,
@@ -139,6 +143,11 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
     });
 
     if (!res.ok || !data.success) {
+      log.warn("Master bridge returned unsuccessful store resolution", {
+        status: res.status,
+        errorCode: data?.code,
+        userId,
+      });
       return NextResponse.json(
         {
           success: false,
@@ -148,6 +157,12 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
         { status: res.status || 400 },
       );
     }
+
+    log.info("Store resolved successfully", {
+      userId,
+      orgId: data.organization?._id || data.organization?.id,
+      hasDeploymentUrl: Boolean(data.deployment?.url || data.deploymentUrl),
+    });
 
     return NextResponse.json(
       {
@@ -159,6 +174,10 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
       { status: 200 },
     );
   } catch (error: unknown) {
+    log.error("Failed to connect to Master bridge for store resolution", error instanceof Error ? error : undefined, {
+      userId,
+      bridgeUrl,
+    });
     console.error("Failed to connect to Master bridge:", error);
     return NextResponse.json(
       {
