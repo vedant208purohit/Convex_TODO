@@ -73,7 +73,10 @@ export function getLoggerProvider(): LoggerProvider {
   const environment = getDeploymentEnvironment();
   const resource = resourceFromAttributes({
     'service.name': 'pos-default',
+    'app_name': 'pos-default',
+    'application': 'pos-default',
     'deployment.environment': environment,
+    'deployment_type': 'store_instance',
   });
 
   const processors: LogRecordProcessor[] = [];

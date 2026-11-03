@@ -8,6 +8,7 @@ import {
   getCallerMembership,
 } from "./organizationUsers";
 import { getSmsProvider } from "./smsProvider";
+import { logFromAction, captureActionException } from "./telemetry";
 
 // ----------------------------------------------------
 // VALIDATION & NORMALIZATION HELPERS
@@ -854,11 +855,36 @@ export const sendCustomerPhoneOtp = action({
     });
 
     if (!sendResult.success) {
+      await captureActionException(new Error(sendResult.error || "SMS provider delivery failure"), {
+        application: "pos-default",
+        functionName: "customers:sendCustomerPhoneOtp",
+        operation: "customer_otp_send",
+        organizationId: args.organizationId,
+        attributes: {
+          verificationId: prep.verificationId,
+          maskedPhone,
+        },
+      });
+
       await ctx.runMutation(internal.customers.removeFailedCustomerPhoneOtp, {
         verificationId: prep.verificationId,
       });
       throw new Error(sendResult.error || "Failed to deliver OTP via SMS provider.");
     }
+
+    await logFromAction({
+      application: "pos-default",
+      functionName: "customers:sendCustomerPhoneOtp",
+      operation: "customer_otp_send",
+      severityText: "INFO",
+      organizationId: args.organizationId,
+      message: `Customer phone OTP dispatched to ${maskedPhone}`,
+      attributes: {
+        verificationId: prep.verificationId,
+        maskedPhone,
+        storeName: prep.storeName,
+      },
+    });
 
     return {
       success: true,

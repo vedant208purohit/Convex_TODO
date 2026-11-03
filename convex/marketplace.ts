@@ -5,6 +5,7 @@ import {
   requireAdmin,
   resolveStoreOrganization,
 } from "./organizationUsers";
+import { scheduleMutationLog } from "./telemetry";
 
 // -------------------------------------------------------------------------
 // DEFAULT MARKETPLACE CATALOG DATA
@@ -1263,6 +1264,21 @@ export const topupWallet = mutation({
       createdAt: now,
     });
 
+    scheduleMutationLog(ctx, {
+      severityText: "INFO",
+      operation: "topupWallet",
+      functionName: "marketplace:topupWallet",
+      message: `Wallet top-up of ₹${args.amount} processed successfully`,
+      storeId: org._id,
+      organizationId: org._id,
+      attributes: {
+        amount: args.amount,
+        paymentMethod: args.paymentMethod,
+        transactionCode: txCode,
+        newBalance,
+      },
+    });
+
     return {
       success: true,
       transactionCode: txCode,
@@ -1523,6 +1539,22 @@ export const confirmRazorpayTopup = mutation({
         createdAt: now,
       });
     }
+
+    scheduleMutationLog(ctx, {
+      severityText: "INFO",
+      operation: "confirmRazorpayTopup",
+      functionName: "marketplace:confirmRazorpayTopup",
+      message: `Razorpay wallet top-up of ₹${args.amount} confirmed successfully`,
+      storeId: org._id,
+      organizationId: org._id,
+      attributes: {
+        amount: args.amount,
+        paymentMethod: args.paymentMethod,
+        transactionCode: txCode,
+        newBalance,
+        razorpayOrderId: args.razorpayOrderId,
+      },
+    });
 
     return {
       success: true,
