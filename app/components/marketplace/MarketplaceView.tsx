@@ -15,6 +15,7 @@ import { MarketplaceHeader } from "./MarketplaceHeader";
 import { MarketplaceCard } from "./MarketplaceCard";
 import { MarketplacePurchaseModal } from "./MarketplacePurchaseModal";
 import { MarketplaceDetailDrawer } from "./MarketplaceDetailDrawer";
+import { LoyaltyDetailDrawer } from "./loyalty/LoyaltyDetailDrawer";
 import { MarketplaceWalletView } from "./MarketplaceWalletView";
 import { RazorpayMethodSelection } from "./RazorpayMethodSelection";
 import { RazorpayApiKeysForm } from "./RazorpayApiKeysForm";
@@ -160,6 +161,12 @@ export function MarketplaceView() {
   const handleActionClick = async (app: MarketplaceApp) => {
     const isHero = app.slug === "prest-whatsapp-automation";
     const isRazorpay = app.slug === "razorpay" || app.iconName === "razorpay";
+    const isLoyalty = app.slug === "prest-loyalty-rewards";
+
+    if (isLoyalty) {
+      router.push("/marketplace/loyalty/activation");
+      return;
+    }
 
     if (isRazorpay) {
       const isConnected =
@@ -792,14 +799,26 @@ export function MarketplaceView() {
       />
 
       {/* Slide-Over App Details Drawer */}
-      <MarketplaceDetailDrawer
-        isOpen={isDrawerOpen}
-        app={selectedApp}
-        walletBalance={walletBalance}
-        isPurchased={Boolean(selectedApp?.isInstalled)}
-        onClose={() => setIsDrawerOpen(false)}
-        onActionClick={handleActionClick}
-      />
+      {selectedApp?.slug === "prest-loyalty-rewards" ? (
+        <LoyaltyDetailDrawer
+          isOpen={isDrawerOpen}
+          isInstalled={Boolean(selectedApp?.isInstalled)}
+          onClose={() => setIsDrawerOpen(false)}
+          onInstall={() => {
+            setIsDrawerOpen(false);
+            router.push("/marketplace/loyalty/activation");
+          }}
+        />
+      ) : (
+        <MarketplaceDetailDrawer
+          isOpen={isDrawerOpen}
+          app={selectedApp}
+          walletBalance={walletBalance}
+          isPurchased={Boolean(selectedApp?.isInstalled)}
+          onClose={() => setIsDrawerOpen(false)}
+          onActionClick={handleActionClick}
+        />
+      )}
 
       {/* Standard Menu Toast Notification Component */}
       <Toast toast={toast} onClose={() => setToast(null)} />

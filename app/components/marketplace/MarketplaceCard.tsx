@@ -83,6 +83,111 @@ export function MarketplaceCard({
   onCardClick,
   isPurchased = false,
 }: MarketplaceCardProps) {
+  // Dedicated featured card design for Loyalty & Rewards (matching Image 2)
+  if (app.slug === "prest-loyalty-rewards") {
+    const isInstalled = Boolean(isPurchased || app.isInstalled);
+    return (
+      <article
+        onClick={() => onCardClick?.(app)}
+        className="bg-white rounded-2xl p-5 sm:p-6 border border-[#e7e5e4] shadow-xs hover:shadow-md transition-all duration-200 flex flex-col justify-between cursor-pointer group"
+      >
+        <div className="flex flex-col">
+          {/* Header Row */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-xl bg-black flex items-center justify-center text-[#fe932c] shadow-xs flex-shrink-0">
+                <span
+                  className="material-symbols-outlined text-[26px]"
+                  style={{ fontVariationSettings: "'FILL' 1" }}
+                >
+                  loyalty
+                </span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[10px] font-bold text-[#904d00] uppercase tracking-wider">
+                  RECOMMENDED FOR RESTAURANTS
+                </span>
+                <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#0c0a09] leading-tight">
+                  Loyalty &amp; Rewards
+                </h3>
+              </div>
+            </div>
+
+            {/* Status badge */}
+            {isInstalled ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 text-[10px] sm:text-[11px] font-medium border border-emerald-200 shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Installed
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#eff4ff]/80 text-[#5e5e5e] text-[10px] sm:text-[11px] font-medium border border-[#e7e5e4] shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#78716c]" />
+                Not Installed
+              </span>
+            )}
+          </div>
+
+          {/* Description */}
+          <p className="text-xs sm:text-sm text-[#5e5e5e] mt-3 leading-relaxed">
+            Reward your customers with points whenever they order. Let them collect points, enjoy
+            birthday bonuses, unlock VIP dining tiers, and redeem their accrued points directly on
+            future table bills.
+          </p>
+
+          {/* Feature Pills */}
+          <div className="flex flex-wrap gap-1.5 mt-3.5">
+            {[
+              { icon: "check", label: "Customer Points" },
+              { icon: "cake", label: "Birthday Bonus" },
+              { icon: "receipt_long", label: "Points on Orders" },
+              { icon: "payments", label: "Use Points on Bills" },
+              { icon: "notifications_active", label: "Customer SMS/Alerts" },
+              { icon: "history", label: "Points History Ledger" },
+              { icon: "qr_code_2", label: "QR Ordering Sync" },
+              { icon: "point_of_sale", label: "Cashier POS Native" },
+            ].map((pill, idx) => (
+              <span
+                key={idx}
+                className="px-2 py-0.5 rounded-md bg-[#eff4ff]/80 text-[#0c0a09] text-[11px] font-medium flex items-center gap-1 border border-blue-100/60"
+              >
+                <span className="material-symbols-outlined text-[12px] text-[#5e5e5e]">
+                  {pill.icon}
+                </span>
+                <span>{pill.label}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Action Button Shelf */}
+        <div className="pt-5 mt-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onActionClick(app);
+            }}
+            className="flex-1 h-10 px-4 rounded-lg bg-black hover:bg-stone-800 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
+          >
+            <span>{isInstalled ? "Start Setup" : "Purchase & Install"}</span>
+            <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCardClick?.(app);
+            }}
+            className="h-10 px-4 rounded-lg bg-[#eff4ff] hover:bg-blue-100 text-[#0b1c30] text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center cursor-pointer shrink-0"
+          >
+            View Details
+          </button>
+        </div>
+      </article>
+    );
+  }
+
   // Determine provider types
   const isHeroApp = app.slug === "prest-whatsapp-automation";
   const isRazorpay = app.slug === "razorpay" || app.iconName === "razorpay";

@@ -140,7 +140,6 @@ export default defineSchema({
     transferHoldTime: v.number(),
 
     // Payment Gateway Credentials & Secrets
-    activePaymentGateway: v.optional(v.string()), // "razorpay" | "stripe" | "none"
     razorPayKeyId: v.optional(v.string()),
     razorPayApiKey: v.optional(v.string()),
     stripePublishableKey: v.optional(v.string()),
@@ -157,6 +156,7 @@ export default defineSchema({
     chargebeeCustomerId: v.optional(v.string()),
     whatsappIntegration: v.boolean(),
     prestWhatsappIntegration: v.boolean(),
+    activePaymentGateway: v.optional(v.string()),
     whatsappPhoneNumber: v.optional(v.string()),
     whatsappAccessToken: v.optional(v.string()),
 
@@ -1258,7 +1258,6 @@ postpaidOrderRequests: defineTable({
   })
     .index("by_order", ["orderId"])
     .index("by_org", ["organizationId"])
-    .index("by_created_at", ["organizationId", "createdAt"])
     .index("by_order_process", ["orderId", "processId"])
     .index("by_legacy_id", ["legacyId"]),
 
@@ -1633,7 +1632,6 @@ postpaidOrderRequests: defineTable({
     .index("by_order_id", ["orderId"])
     .index("by_order_survey", ["orderId", "surveyId"])
     .index("by_customer_id", ["customerId"])
-    .index("by_created_at", ["createdAt"])
     .index("by_legacy_id", ["legacyId"]),
 
   surveyAnswers: defineTable({
@@ -2188,6 +2186,48 @@ postpaidOrderRequests: defineTable({
     .index("by_provider", ["provider"])
     .index("by_resource_type", ["resourceType"])
     .index("by_connection_and_resource", ["connectionId", "resourceType"]),
+
+  // =========================================================================
+  // LOYALTY & REWARDS DOMAIN
+  // =========================================================================
+  loyalty_programs: defineTable({
+    organizationId: v.id("organizations"),
+    programName: v.string(),
+    currencyName: v.string(),
+    earnRateRupees: v.number(),
+    earnPoints: v.number(),
+    redeemRatePoints: v.number(),
+    redeemValueRupees: v.number(),
+    firstOrderBonus: v.optional(v.number()),
+    birthdayBonus: v.optional(v.number()),
+    specialDayMultiplier: v.optional(v.number()),
+    maxDiscountPercent: v.optional(v.number()),
+    pointsExpiryDays: v.optional(v.number()),
+    setupMode: v.union(v.literal("pending_setup"), v.literal("configured"), v.literal("deferred")),
+    status: v.union(v.literal("draft"), v.literal("active"), v.literal("disabled")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["status"]),
+
+  loyalty_rules: defineTable({
+    organizationId: v.id("organizations"),
+    ruleName: v.string(),
+    description: v.optional(v.string()),
+    customerSegment: v.string(),
+    actionType: v.string(),
+    actionConfig: v.any(),
+    orderScope: v.any(),
+    conditions: v.optional(v.any()),
+    limits: v.optional(v.any()),
+    currentStep: v.number(),
+    status: v.union(v.literal("draft"), v.literal("active"), v.literal("archived")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["status"]),
 
 }, { schemaValidation: false });
 
