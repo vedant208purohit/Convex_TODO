@@ -4,6 +4,7 @@ import React from "react";
 import { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { useWidgetData } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -24,7 +25,7 @@ export function SurveyResponseCountWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -102,7 +103,7 @@ export function SurveyAverageRatingWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -183,7 +184,7 @@ export function SurveyRecentFeedbackWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -257,7 +258,7 @@ export function SurveySatisfactionTrendWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -373,7 +374,7 @@ export function SurveyLowRatingAlertsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -452,7 +453,7 @@ export function SurveyResponseRateWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,

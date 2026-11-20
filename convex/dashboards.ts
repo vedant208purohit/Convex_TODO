@@ -32,10 +32,30 @@ import { executeWidgetDataProvider } from "./dashboardDataProviders";
 // ==========================================
 
 function canUserAccessWidget(
-  _userRoles: string[],
-  _requiredRole?: "any" | "staff" | "cashier" | "captain" | "admin"
+  userRoles: string[],
+  requiredRole?: "any" | "staff" | "cashier" | "captain" | "admin"
 ): boolean {
-  // All authenticated store members can view and access all dashboard widgets
+  if (!requiredRole || requiredRole === "any") return true;
+
+  const normalizedRoles = userRoles.map((r) => (r || "").trim().toLowerCase());
+  const isAdmin = normalizedRoles.some((r) =>
+    ["admin", "store_admin", "org_admin", "super_admin"].includes(r)
+  );
+  if (isAdmin) return true;
+
+  if (requiredRole === "admin") return isAdmin;
+  if (requiredRole === "staff") return true; // Any authenticated store member
+  if (requiredRole === "cashier") {
+    return normalizedRoles.includes("cashier");
+  }
+  if (requiredRole === "captain") {
+    return (
+      normalizedRoles.includes("captain") ||
+      normalizedRoles.includes("waiter") ||
+      normalizedRoles.includes("cashier")
+    );
+  }
+
   return true;
 }
 
@@ -1355,6 +1375,65 @@ export const getWidgetData = query({
       orderType: args.orderType,
       configuration: args.configuration,
     });
+  },
+});
+
+export const getBatchWidgetData = query({
+  args: {
+    widgetIds: v.array(v.string()),
+    organizationId: v.optional(v.id("organizations")),
+    dateRangePreset: v.optional(dateRangePresetValidator),
+    fromTimestamp: v.optional(v.number()),
+    toTimestamp: v.optional(v.number()),
+    stationId: v.optional(v.string()),
+    employeeId: v.optional(v.string()),
+    paymentMode: v.optional(v.string()),
+    orderType: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<Record<string, WidgetDataResponse>> => {
+    const { org, identity } = await requireMember(ctx, args.organizationId);
+
+    const userRoles = await resolveUserRoles(ctx, org._id, identity.subject, identity.email);
+
+    // Reject cross-store parameter references
+    if (args.stationId) {
+      try {
+        const station = await ctx.db.get(args.stationId as Id<"stations">);
+        if (station && station.organizationId !== org._id) {
+          throw new Error("Invalid station reference: Cross-store reference rejected (Station belongs to another store).");
+        }
+      } catch (err: any) {
+        if (err?.message?.includes("Cross-store")) throw err;
+      }
+    }
+
+    const uniqueWidgetIds = Array.from(new Set(args.widgetIds));
+    const results: Record<string, WidgetDataResponse> = {};
+
+    await Promise.all(
+      uniqueWidgetIds.map(async (widgetId) => {
+        const widgetDef = getWidgetDefinition(widgetId);
+        if (!widgetDef) return;
+        if (!canUserAccessWidget(userRoles, widgetDef.requiredRole)) return;
+
+        try {
+          const data = await executeWidgetDataProvider(ctx, org, widgetDef, {
+            dateRangePreset: args.dateRangePreset,
+            fromTimestamp: args.fromTimestamp,
+            toTimestamp: args.toTimestamp,
+            stationId: args.stationId,
+            employeeId: args.employeeId,
+            paymentMode: args.paymentMode,
+            orderType: args.orderType,
+          });
+          results[widgetId] = data;
+        } catch (err) {
+          console.error(`Error loading widget data for ${widgetId}:`, err);
+        }
+      })
+    );
+
+    return results;
   },
 });
 

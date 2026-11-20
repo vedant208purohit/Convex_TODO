@@ -4,6 +4,7 @@ import React from "react";
 import { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { useWidgetData } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -24,7 +25,7 @@ export function QueueLengthWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -114,7 +115,7 @@ export function QueueWaitingCustomersWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -196,7 +197,7 @@ export function QueueAvgWaitTimeWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -292,7 +293,7 @@ export function QueueRecentCalloutsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -364,7 +365,7 @@ export function QueueStatusBreakdownWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -488,7 +489,7 @@ export function QueueWaitTimeAlertsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,

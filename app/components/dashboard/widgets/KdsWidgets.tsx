@@ -4,6 +4,7 @@ import React from "react";
 import { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { useWidgetData } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -24,7 +25,7 @@ export function KdsLiveOrdersWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -135,7 +136,7 @@ export function KdsPendingTicketsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -235,7 +236,7 @@ export function KdsStationQueueWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -337,7 +338,7 @@ export function KdsStatusBreakdownWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -512,7 +513,7 @@ export function KdsAvgPrepTimeWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -636,7 +637,7 @@ export function KdsDelayAlertsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,

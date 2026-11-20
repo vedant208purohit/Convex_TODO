@@ -272,7 +272,7 @@ function createBaseResponse(
   return {
     widgetId: widgetDef.widgetId,
     dataVersion: 1,
-    lastUpdatedAt: Date.now(),
+    lastUpdatedAt: options.toTimestamp || 0,
     timeZone,
     currency,
     currencySymbol,
@@ -936,8 +936,7 @@ export async function provideOverviewOrderStatusDistribution(
     options.toTimestamp,
   );
 
-  const isToday = (options.dateRangePreset || "today") === "today";
-  const toBoundary = isToday ? Math.max(timeRange.to, Date.now() + 120000) : timeRange.to;
+  const toBoundary = timeRange.to;
 
   const orders = await ctx.db
     .query("orders")
@@ -1120,7 +1119,7 @@ export async function provideOverviewBusinessSummary(
     Math.min(
       24,
       Math.round(
-        (Math.min(timeRange.to, Date.now()) - timeRange.from) / 3600000,
+        (timeRange.to - timeRange.from) / 3600000,
       ) || 12,
     ),
   );
@@ -1194,7 +1193,7 @@ export async function provideOrdersLiveFeed(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
 
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
@@ -1250,6 +1249,7 @@ export async function provideOrdersLiveFeed(
           : o.orderStatusName || "Accepted",
       payment: o.paymentStatus || "Pending",
       time: formatRelativeTime(o.createdAt, now),
+      createdAt: o.createdAt,
     };
   });
 
@@ -1285,6 +1285,7 @@ export async function provideOrdersLiveFeed(
               : o.orderStatusName || "Accepted",
         },
         timeAgo: formatRelativeTime(o.createdAt, now),
+        createdAt: o.createdAt,
       };
     }),
   };
@@ -1308,9 +1309,7 @@ export async function provideOrdersHighValue(
     options.toTimestamp,
   );
 
-  // If today is selected, ensure boundary includes current day orders regardless of server/client clock drift
-  const isToday = !options.dateRangePreset || options.dateRangePreset === "today";
-  const toBoundary = isToday ? Math.max(timeRange.to, Date.now() + 300000) : timeRange.to;
+  const toBoundary = timeRange.to;
 
   const inRangeOrders = await ctx.db
     .query("orders")
@@ -1402,9 +1401,7 @@ export async function provideOrdersDelayedAlerts(
     options.toTimestamp,
   );
 
-  // Only consider orders placed within the selected timeframe (e.g. today's service)
-  const isToday = (options.dateRangePreset || "today") === "today";
-  const toBoundary = isToday ? Math.max(timeRange.to, now + 120000) : timeRange.to;
+  const toBoundary = timeRange.to;
 
   const currentShiftOrders = await ctx.db
     .query("orders")
@@ -1811,7 +1808,7 @@ export async function provideOrdersRushVelocity(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const ONE_HOUR_MS = 60 * 60 * 1000;
 
   const orders = await ctx.db
@@ -1904,7 +1901,7 @@ export async function provideWorkstationOrderSummary(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -2117,7 +2114,7 @@ export async function provideWorkstationActiveTasks(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -2222,7 +2219,7 @@ export async function provideWorkstationQueue(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -2436,7 +2433,7 @@ export async function provideWorkstationDelayedOrders(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -4054,7 +4051,7 @@ export async function provideCashierTransactionHistory(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -5342,7 +5339,7 @@ export async function provideQueueLength(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -5402,7 +5399,7 @@ export async function provideQueueWaitingCustomers(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -5480,7 +5477,7 @@ export async function provideQueueAvgWaitTime(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -5555,7 +5552,7 @@ export async function provideQueueRecentCallouts(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -5627,7 +5624,7 @@ export async function provideQueueStatusBreakdown(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -5686,7 +5683,7 @@ export async function provideQueueWaitTimeAlerts(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -7023,7 +7020,7 @@ export async function provideCustomersRecent(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -7471,7 +7468,7 @@ export async function provideSurveysRecentFeedback(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
@@ -7634,7 +7631,7 @@ export async function provideSurveysLowRatingAlerts(
   options: DataProviderOptions,
 ): Promise<WidgetDataResponse> {
   const res = createBaseResponse(widgetDef, org, options);
-  const now = Date.now();
+  const now = options.toTimestamp || Date.now();
   const timeRange = calculateDateRangeBoundaries(
     options.dateRangePreset || "today",
     res.timeZone,
