@@ -134,24 +134,80 @@ export const DEFAULT_CATALOG_LISTINGS = [
     displayOrder: 3,
   },
   {
-    slug: "phonepe-payment-gateway",
-    title: "PhonePe Payment Gateway",
-    subtitle: "Dynamic UPI QR billing and instant customer checkout.",
-    vendor: "PHONEPE",
+    slug: "phonepe_gateway",
+    title: "PhonePe PG",
+    subtitle: "phonepe_gateway",
+    vendor: "phonepe_gateway",
     category: "Payments",
     description:
-      "Connect PhonePe Payment Gateway for supported restaurant payment flows, dynamic UPI QR on the customer bill, and unified ledger reports.",
-    badge: "Attention",
-    iconName: "contactless",
-    rating: "4.6/5",
-    version: "v2.0.1",
-    statusText: "Connection Needs Attention",
-    statusType: "attention",
-    priceText: "Standard MDR",
+      "Accept UPI, debit/credit cards and Net Banking through PhonePe payment infrastructure.",
+    badge: "Featured",
+    iconName: "phonepe",
+    rating: "4.9/5",
+    version: "v2.0.0",
+    statusText: "Not Installed",
+    statusType: "available",
+    priceText: "Free to Install",
     priceAmount: 0,
     isOneTime: true,
-    actionText: "Fix Connection",
-    actionType: "fix",
+    actionText: "Install",
+    actionType: "install",
+    practicalFeatures: [
+      {
+        icon: "qr_code_2",
+        title: "Dynamic UPI QR Payments",
+        description:
+          "Generate instant dynamic UPI QR codes printed directly on diner bills or shown at POS register.",
+      },
+      {
+        icon: "credit_card",
+        title: "Credit & Debit Cards",
+        description:
+          "Accept Visa, Mastercard, RuPay, and Maestro cards with seamless OTP verification.",
+      },
+      {
+        icon: "account_balance",
+        title: "Net Banking Rails",
+        description:
+          "Direct bank-to-bank settlement covering 50+ Indian commercial and cooperative banks.",
+      },
+      {
+        icon: "bolt",
+        title: "Instant Reconciliation",
+        description:
+          "Automated real-time webhook confirmation synchronizing table settlements directly with order tickets.",
+      },
+    ],
+    prerequisites: [
+      {
+        icon: "check_circle",
+        title: "Verified PhonePe Business Account",
+        detail:
+          "Active Merchant ID (MID) and Salt Key from PhonePe Merchant Portal.",
+      },
+      {
+        icon: "check_circle",
+        title: "Active PREST Cloud POS Terminal",
+        detail:
+          "Online connectivity enabled on POS register for dynamic checkout dispatch.",
+      },
+      {
+        icon: "currency_rupee",
+        title: "Settlement Bank Account",
+        detail:
+          "Registered Indian merchant current account for automated T+1 / instant settlements.",
+      },
+    ],
+    permissions: [
+      "Payments Read/Write",
+      "Webhooks",
+      "Refund Processing",
+    ],
+    terms: {
+      licenseType: "Free Marketplace Integration",
+      platformSurcharge: "0% PREST Gateway Surcharge",
+      taxes: "Applicable standard PhonePe MDR",
+    },
     isPublished: true,
     displayOrder: 4,
   },
@@ -586,6 +642,19 @@ export async function resolveListing(
       .first();
   }
 
+  if (!listing && (appIdOrSlug === "phonepe-payment-gateway" || appIdOrSlug === "phonepe_gateway")) {
+    listing = await ctx.db
+      .query("marketplaceListings")
+      .withIndex("by_slug", (q) => q.eq("slug", "phonepe_gateway"))
+      .first();
+    if (!listing) {
+      listing = await ctx.db
+        .query("marketplaceListings")
+        .withIndex("by_slug", (q) => q.eq("slug", "phonepe-payment-gateway"))
+        .first();
+    }
+  }
+
   if (!listing && appIdOrSlug.startsWith("fake_id_")) {
     const idx = parseInt(appIdOrSlug.replace("fake_id_", ""), 10);
     if (!isNaN(idx) && DEFAULT_CATALOG_LISTINGS[idx]) {
@@ -686,10 +755,10 @@ export async function getOrCreateWallet(
     });
   }
 
-  // Pre-seed initial installed apps for WhatsApp Business, GA4, Surveys
+  // Pre-seed initial installed apps for WhatsApp Business, GA4, Surveys, Digital Receipts
   const preInstalledSlugs = [
     { slug: "whatsapp-business", status: "installed", actionType: "setup", isPaid: false },
-    { slug: "phonepe-payment-gateway", status: "attention", actionType: "fix", isPaid: false },
+    { slug: "prest-digital-receipts", status: "live", actionType: "settings", isPaid: false },
     { slug: "google-analytics-4", status: "live", actionType: "open", isPaid: false },
     { slug: "customer-feedback-surveys", status: "live", actionType: "settings", isPaid: false },
   ];
@@ -942,6 +1011,8 @@ export const listCatalog = query({
       apps = apps.filter(
         (app) =>
           app.title.toLowerCase().includes(q) ||
+          app.slug.toLowerCase().includes(q) ||
+          (app.subtitle && app.subtitle.toLowerCase().includes(q)) ||
           app.vendor.toLowerCase().includes(q) ||
           app.description.toLowerCase().includes(q) ||
           app.category.toLowerCase().includes(q)

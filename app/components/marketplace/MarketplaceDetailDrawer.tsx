@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { MarketplaceApp } from "./types";
-import { RazorpayIcon, StripeIcon } from "./MarketplaceCard";
+import { RazorpayIcon, StripeIcon, PhonePeIcon } from "./MarketplaceCard";
 
 interface MarketplaceDetailDrawerProps {
   isOpen: boolean;
@@ -37,6 +37,10 @@ export function MarketplaceDetailDrawer({
   if (!isOpen || !app) return null;
 
   const isRazorpay = app.slug === "razorpay" || app.iconName === "razorpay";
+  const isPhonePe =
+    app.slug === "phonepe_gateway" ||
+    app.slug === "phonepe-payment-gateway" ||
+    app.iconName === "phonepe";
   const isRazorpayConnected = Boolean(
     isRazorpay &&
       (isPurchased ||
@@ -540,12 +544,18 @@ export function MarketplaceDetailDrawer({
             <div className="flex items-start gap-3 sm:gap-4">
               {/* Luxury Icon Container */}
               <div className="relative w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-xl sm:rounded-2xl bg-[#fdf8f7] p-1 shrink-0 flex items-center justify-center shadow-md border border-[#e7e5e4]">
-                <div className="w-full h-full rounded-lg sm:rounded-xl bg-[#0c0a09] flex items-center justify-center overflow-hidden relative">
-                  <div className="absolute inset-0 bg-gradient-to-tr from-[#0c0a09] via-stone-850 to-stone-700" />
+                <div className={`w-full h-full rounded-lg sm:rounded-xl flex items-center justify-center overflow-hidden relative ${
+                  isPhonePe ? "bg-[#5F259F]" : "bg-[#0c0a09]"
+                }`}>
+                  {!isPhonePe && <div className="absolute inset-0 bg-gradient-to-tr from-[#0c0a09] via-stone-850 to-stone-700" />}
                   {isWhatsApp ? (
                     <svg className="w-7 h-7 sm:w-8 sm:h-8 md:w-10 md:h-10 text-white relative z-10" fill="currentColor" viewBox="0 0 24 24">
                       <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2M12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.16 12.04 20.16C10.56 20.16 9.12 19.76 7.85 19.01L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 14.99 3.8 13.47 3.8 11.91C3.81 7.37 7.5 3.67 12.05 3.67M9.13 7.42C8.94 7.42 8.63 7.49 8.37 7.77C8.11 8.05 7.37 8.74 7.37 10.15C7.37 11.56 8.4 12.92 8.54 13.11C8.68 13.3 10.52 16.14 13.38 17.38C14.06 17.67 14.59 17.85 15.01 17.98C15.69 18.2 16.32 18.17 16.81 18.1C17.36 18.02 18.49 17.41 18.73 16.74C18.96 16.07 18.96 15.5 18.89 15.38C18.82 15.26 18.63 15.19 18.35 15.05C18.07 14.91 16.71 14.24 16.46 14.15C16.2 14.06 16.02 14.01 15.83 14.29C15.65 14.57 15.12 15.19 14.96 15.38C14.8 15.57 14.64 15.59 14.36 15.45C14.08 15.31 13.18 15.02 12.11 14.07C11.28 13.33 10.72 12.41 10.56 12.13C10.4 11.85 10.54 11.7 10.68 11.56C10.81 11.43 10.97 11.22 11.11 11.06C11.25 10.9 11.3 10.78 11.39 10.6C11.48 10.41 11.43 10.25 11.36 10.11C11.3 9.97 10.74 8.6 10.51 8.04C10.28 7.5 10.05 7.57 9.88 7.56L9.35 7.55C9.17 7.55 9.13 7.42 9.13 7.42Z" />
                     </svg>
+                  ) : isPhonePe ? (
+                    <PhonePeIcon className="w-7 h-7 sm:w-8 sm:h-8 md:w-10 md:h-10 text-white relative z-10" />
+                  ) : isRazorpay ? (
+                    <RazorpayIcon className="w-7 h-7 sm:w-8 sm:h-8 md:w-10 md:h-10 text-white relative z-10" />
                   ) : (
                     <span className="material-symbols-outlined text-[26px] sm:text-[30px] md:text-[36px] text-white relative z-10">
                       {app.iconName}
@@ -568,7 +578,7 @@ export function MarketplaceDetailDrawer({
                         isPurchased ? "bg-emerald-500" : "bg-[#0c0a09]"
                       }`}
                     />
-                    {isPurchased ? "Installed" : "Paid • Purchase Required"}
+                    {isPurchased ? "Installed" : app.statusText || (app.priceAmount > 0 ? "Paid • Purchase Required" : "Available")}
                   </span>
                 </div>
 
@@ -731,10 +741,10 @@ export function MarketplaceDetailDrawer({
           <div className="flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
             <div className="flex flex-col">
               <span className="text-[10px] text-[#5e5e5e] uppercase tracking-wider font-semibold">
-                Total Payable
+                {app.priceAmount > 0 ? "Total Payable" : "Pricing"}
               </span>
               <span className="font-mono text-lg sm:text-xl font-bold text-[#0c0a09] tracking-tight">
-                ₹{appPrice.toLocaleString("en-IN")}
+                {app.priceAmount > 0 ? `₹${appPrice.toLocaleString("en-IN")}` : app.priceText || "Free to Install"}
               </span>
             </div>
 
@@ -745,7 +755,7 @@ export function MarketplaceDetailDrawer({
               </span>
               <span
                 className={`w-2 h-2 rounded-full ml-0.5 shrink-0 ${
-                  walletBalance >= appPrice ? "bg-emerald-500" : "bg-amber-500"
+                  walletBalance >= (app.priceAmount > 0 ? appPrice : 0) ? "bg-emerald-500" : "bg-amber-500"
                 }`}
               />
             </div>
@@ -760,9 +770,15 @@ export function MarketplaceDetailDrawer({
               }}
               className="flex-1 py-2.5 px-3 sm:px-5 rounded-lg bg-[#0c0a09] text-white hover:bg-[#262626] font-semibold text-xs flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-md cursor-pointer group"
             >
-              <span className="truncate">{isPurchased ? "Open Setup" : `Purchase for ₹${appPrice.toLocaleString("en-IN")}`}</span>
+              <span className="truncate">
+                {isPurchased
+                  ? "Open Setup"
+                  : app.priceAmount > 0
+                    ? `Purchase for ₹${appPrice.toLocaleString("en-IN")}`
+                    : app.actionText || "Install"}
+              </span>
               <span className="material-symbols-outlined text-[16px] group-hover:translate-x-0.5 transition-transform shrink-0">
-                arrow_forward
+                {app.actionType === "install" && !isPurchased ? "add" : "arrow_forward"}
               </span>
             </button>
 

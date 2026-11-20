@@ -150,6 +150,35 @@ const mockHeroApp: MarketplaceApp = {
   isInstalled: false,
 };
 
+const mockPhonePeAppNotInstalled: MarketplaceApp = {
+  id: "app-4",
+  slug: "phonepe_gateway",
+  title: "PhonePe PG",
+  subtitle: "phonepe_gateway",
+  vendor: "phonepe_gateway",
+  category: "Payments",
+  description:
+    "Accept UPI, debit/credit cards and Net Banking through PhonePe payment infrastructure.",
+  badge: "Featured",
+  iconName: "phonepe",
+  statusText: "Not Installed",
+  statusType: "available",
+  priceText: "Free to Install",
+  priceAmount: 0,
+  actionText: "Install",
+  actionType: "install",
+  isInstalled: false,
+};
+
+const mockPhonePeAppInstalled: MarketplaceApp = {
+  ...mockPhonePeAppNotInstalled,
+  isInstalled: true,
+  statusText: "Installed — Setup Required",
+  statusType: "installed",
+  actionText: "Start Setup",
+  actionType: "setup",
+};
+
 describe("MarketplaceCard — Reference Parity Verification", () => {
   it("renders Razorpay card matching reference content (Name, Description, Tags, Logo, Badge, Not Connected status, Connect button)", () => {
     const html = renderToStaticMarkup(
@@ -337,5 +366,59 @@ describe("MarketplaceCard — Reference Parity Verification", () => {
     expect(html).toContain("PREST WhatsApp Automation");
     expect(html).toContain("mark_chat_unread");
     expect(html).toContain("Purchase for ₹5,000");
+  });
+
+  it("renders PhonePe PG card meeting all Screen 1 requirements (Name, Identifier, Payments category, Featured badge, Not Installed status, Install button, Purple Logo)", () => {
+    const html = renderToStaticMarkup(
+      <MarketplaceCard
+        app={mockPhonePeAppNotInstalled}
+        onActionClick={vi.fn()}
+        onCardClick={vi.fn()}
+        isPurchased={false}
+      />
+    );
+
+    // 1. App Name & Identifier
+    expect(html).toContain("PhonePe PG");
+    expect(html).toContain("phonepe_gateway");
+
+    // 2. Category
+    expect(html).toContain("Payments");
+
+    // 3. Featured Badge
+    expect(html).toContain("Featured");
+    expect(html).toContain("bg-[#ebe1da]");
+
+    // 4. Initial Status: Not Installed
+    expect(html).toContain("Not Installed");
+
+    // 5. Button: Install with Add icon
+    expect(html).toContain("Install");
+    expect(html).toContain("add");
+    expect(html).toContain("bg-[#0c0a09]");
+    expect(html).toContain("text-white");
+
+    // 6. Official Description
+    expect(html).toContain(
+      "Accept UPI, debit/credit cards and Net Banking through PhonePe payment infrastructure."
+    );
+
+    // 7. Official PhonePe Branding & Purple logo
+    expect(html).toContain('aria-label="PhonePe"');
+    expect(html).toContain("bg-[#5F259F]");
+  });
+
+  it("reflects installed status when PhonePe PG is installed", () => {
+    const html = renderToStaticMarkup(
+      <MarketplaceCard
+        app={mockPhonePeAppInstalled}
+        onActionClick={vi.fn()}
+        onCardClick={vi.fn()}
+        isPurchased={true}
+      />
+    );
+
+    expect(html).toContain("Installed");
+    expect(html).toContain("PhonePe PG");
   });
 });
