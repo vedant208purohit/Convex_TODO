@@ -5,6 +5,7 @@ import { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { formatPriceWithSymbol } from "@/lib/constants/countries";
+import { useWidgetData } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -25,7 +26,7 @@ export function CustomerTotalWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -106,7 +107,7 @@ export function CustomerNewWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -179,7 +180,7 @@ export function CustomerReturningWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -254,7 +255,7 @@ export function CustomerRecentWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -324,7 +325,7 @@ export function CustomerMostFrequentWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -399,7 +400,7 @@ export function CustomerOrderFrequencyWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,

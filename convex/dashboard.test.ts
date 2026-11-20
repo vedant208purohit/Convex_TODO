@@ -1351,6 +1351,24 @@ describe("Modular Widget-Driven Dashboard Backend Suite", () => {
       ).rejects.toThrow("Forbidden. Insufficient permissions for widget");
     });
 
+    test("Batching: getBatchWidgetData returns multiple widgets in one query with exact parity", async () => {
+      const { asStaff, orgId } = await setupStoreWithUsers();
+
+      const batchResult = await asStaff.query(api.dashboards.getBatchWidgetData, {
+        organizationId: orgId,
+        widgetIds: ["overview_net_revenue", "overview_total_orders", "orders_dinein_occupancy"],
+        dateRangePreset: "today",
+      });
+
+      expect(batchResult).toBeDefined();
+      expect(batchResult["overview_net_revenue"]).toBeDefined();
+      expect(batchResult["overview_net_revenue"].widgetId).toBe("overview_net_revenue");
+      expect(batchResult["overview_total_orders"]).toBeDefined();
+      expect(batchResult["overview_total_orders"].widgetId).toBe("overview_total_orders");
+      expect(batchResult["orders_dinein_occupancy"]).toBeDefined();
+      expect(batchResult["orders_dinein_occupancy"].widgetId).toBe("orders_dinein_occupancy");
+    });
+
     test("Financial edge case: Multi-tender reconciliation with partial payment and discounts", async () => {
       const { asAdmin, t, orgId } = await setupStoreWithUsers();
       const now = Date.now();

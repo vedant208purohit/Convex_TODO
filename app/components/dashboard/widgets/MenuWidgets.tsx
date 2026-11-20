@@ -4,6 +4,7 @@ import React from "react";
 import { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { useWidgetData } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -24,7 +25,7 @@ export function MenuTopSellingWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -99,7 +100,7 @@ export function MenuMostOrderedCategoriesWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -173,7 +174,7 @@ export function MenuBestsellingItemsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -245,7 +246,7 @@ export function MenuLowPerformingWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -324,7 +325,7 @@ export function MenuProductAvailabilityWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -406,7 +407,7 @@ export function MenuOutOfStockAlertsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -483,7 +484,7 @@ export function MenuModifierPopularityWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -553,7 +554,7 @@ export function MenuPerformanceSummaryWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,

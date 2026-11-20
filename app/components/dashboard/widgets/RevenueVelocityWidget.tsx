@@ -5,6 +5,7 @@ import { Doc, Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { formatPriceWithSymbol } from "@/lib/constants/countries";
+import { useWidgetData } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -24,7 +25,7 @@ export function RevenueVelocityWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -41,7 +42,7 @@ export function RevenueVelocityWidget({
     formatPriceWithSymbol(0, currencySymbol, country);
   const deltaPercent = widgetData?.kpi?.deltaPercent ?? payload?.deltaPercent ?? 0;
   const deltaLabel = widgetData?.kpi?.deltaLabel || payload?.deltaLabel || "+0.0% vs Last Cycle";
-  const coversCount = (widgetData?.kpi?.secondaryMetrics?.find((m) => m.label.includes("Paid"))?.value as number) ?? payload?.coversCount ?? payload?.totalOrders ?? 0;
+  const coversCount = (widgetData?.kpi?.secondaryMetrics?.find((m: any) => m.label.includes("Paid"))?.value as number) ?? payload?.coversCount ?? payload?.totalOrders ?? 0;
   const averageCheckFormatted =
     payload?.averageCheckFormatted ||
     formatPriceWithSymbol(0, currencySymbol, country);

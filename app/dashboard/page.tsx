@@ -10,6 +10,7 @@ import { DashboardControlBar } from "../components/dashboard/DashboardControlBar
 import { DashboardWidgetCard, DashboardPlacementItem } from "../components/dashboard/DashboardWidgetCard";
 import { DashboardAddSlot } from "../components/dashboard/DashboardAddSlot";
 import { AddWidgetDrawer } from "../components/dashboard/AddWidgetDrawer";
+import { DashboardBatchDataProvider } from "../components/dashboard/DashboardBatchDataContext";
 
 const DEFAULT_STAGING_PLACEMENTS: DashboardPlacementItem[] = [
   {
@@ -676,6 +677,23 @@ export default function DashboardPage() {
     return new Set(placements.map((p) => p.widgetId));
   }, [placements]);
 
+  const placedWidgetIdsList = useMemo(() => {
+    return Array.from(new Set(placements.map((p) => p.widgetId)));
+  }, [placements]);
+
+  const batchWidgetData = useQuery(
+    api.dashboards.getBatchWidgetData,
+    activeOrg && placedWidgetIdsList.length > 0
+      ? {
+          organizationId: activeOrg._id,
+          widgetIds: placedWidgetIdsList,
+          dateRangePreset: dateRangePresetArg,
+          fromTimestamp: startDate.getTime(),
+          toTimestamp: endDate.getTime(),
+        }
+      : "skip"
+  );
+
   const userName = (currentMembership as any)?.user?.name || (currentMembership as any)?.name || "Executive User";
   const userRole = Array.isArray(currentMembership?.userType)
     ? currentMembership.userType[0] || "General Manager"
@@ -710,64 +728,71 @@ export default function DashboardPage() {
 
         {/* Main 12-Column Canvas Layout */}
         <div className="p-margin w-full transition-all duration-300">
-          <div
-            className="grid grid-cols-12 gap-gutter relative w-full"
-            id="layout-grid"
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (dropTarget) {
-                handleDropCard(e, dropTarget.index, dropTarget.position);
-              }
+          <DashboardBatchDataProvider
+            value={{
+              isBatchActive: !!activeOrg && placedWidgetIdsList.length > 0,
+              data: batchWidgetData,
             }}
           >
-            {placements.map((placement, index) => {
-              const isDraggingThis = draggedIndex === index;
-              const isTarget = dropTarget?.index === index;
-              const cardDropPosition = isTarget ? dropTarget.position : null;
+            <div
+              className="grid grid-cols-12 gap-gutter relative w-full"
+              id="layout-grid"
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dropTarget) {
+                  handleDropCard(e, dropTarget.index, dropTarget.position);
+                }
+              }}
+            >
+              {placements.map((placement, index) => {
+                const isDraggingThis = draggedIndex === index;
+                const isTarget = dropTarget?.index === index;
+                const cardDropPosition = isTarget ? dropTarget.position : null;
 
-              return (
-                <DashboardWidgetCard
-                  key={placement.widgetId}
-                  organizationId={activeOrg?._id as Id<"organizations">}
-                  placement={placement}
-                  index={index}
-                  onRemove={handleRequestRemoveWidget}
-                  onResize={handleResizeWidget}
-                  onDragStart={handleDragStart}
-                  onDragOver={handleDragOverCard}
-                  onDragLeave={handleDragLeave}
-                  onDrop={handleDropCard}
-                  onDragEnd={handleDragEnd}
-                  onMoveEarlier={handleMoveEarlier}
-                  onMoveLater={handleMoveLater}
-                  canMoveEarlier={index > 0}
-                  canMoveLater={index < placements.length - 1}
-                  isDraggingThis={isDraggingThis}
+                return (
+                  <DashboardWidgetCard
+                    key={placement.widgetId}
+                    organizationId={activeOrg?._id as Id<"organizations">}
+                    placement={placement}
+                    index={index}
+                    onRemove={handleRequestRemoveWidget}
+                    onResize={handleResizeWidget}
+                    onDragStart={handleDragStart}
+                    onDragOver={handleDragOverCard}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDropCard}
+                    onDragEnd={handleDragEnd}
+                    onMoveEarlier={handleMoveEarlier}
+                    onMoveLater={handleMoveLater}
+                    canMoveEarlier={index > 0}
+                    canMoveLater={index < placements.length - 1}
+                    isDraggingThis={isDraggingThis}
+                    isDraggingAny={draggedIndex !== null}
+                    dropPosition={cardDropPosition}
+                    dateRangePreset={dateRangePresetArg}
+                    fromTimestamp={startDate.getTime()}
+                    toTimestamp={endDate.getTime()}
+                    dateLabel={selectedPreset}
+                    isEditMode={isEditMode}
+                  />
+                );
+              })}
+
+              {/* Empty Custom Slot at Canvas Bottom (Visible in Edit Mode or while dragging) */}
+              {(isEditMode || draggedIndex !== null) && (
+                <DashboardAddSlot
+                  onOpenDrawer={() => setIsAddDrawerOpen(true)}
+                  onQuickAdd={handleAddWidget}
+                  onDropWidgetAtEnd={handleDropAtEnd}
                   isDraggingAny={draggedIndex !== null}
-                  dropPosition={cardDropPosition}
-                  dateRangePreset={dateRangePresetArg}
-                  fromTimestamp={startDate.getTime()}
-                  toTimestamp={endDate.getTime()}
-                  dateLabel={selectedPreset}
-                  isEditMode={isEditMode}
                 />
-              );
-            })}
-
-            {/* Empty Custom Slot at Canvas Bottom (Visible in Edit Mode or while dragging) */}
-            {(isEditMode || draggedIndex !== null) && (
-              <DashboardAddSlot
-                onOpenDrawer={() => setIsAddDrawerOpen(true)}
-                onQuickAdd={handleAddWidget}
-                onDropWidgetAtEnd={handleDropAtEnd}
-                isDraggingAny={draggedIndex !== null}
-              />
-            )}
-          </div>
+              )}
+            </div>
+          </DashboardBatchDataProvider>
         </div>
 
         {/* Slide-Over Add Widget Drawer */}

@@ -4,6 +4,7 @@ import React from "react";
 import { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { useWidgetData, formatLiveRelativeTime } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -26,7 +27,7 @@ export function OrdersTotalVolumeWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -135,7 +136,7 @@ export function OrdersLiveFeedWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -157,6 +158,7 @@ export function OrdersLiveFeedWidget({
             subtitle: r.label || r.customer || "Dine-In",
             badge: { text: r.status || "Live" },
             timeAgo: r.time || r.elapsed || "now",
+            createdAt: r.createdAt,
           }))
         : [];
 
@@ -222,7 +224,7 @@ export function OrdersLiveFeedWidget({
                       {item.badge?.text || "Accepted"}
                     </span>
                     <span className="text-[10px] text-stone-400 font-mono shrink-0 whitespace-nowrap">
-                      {item.timeAgo || "now"}
+                      {formatLiveRelativeTime(item.createdAt, item.timeAgo || "now")}
                     </span>
                   </div>
                 </div>
@@ -255,7 +257,7 @@ export function OrdersByStatusWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -418,7 +420,7 @@ export function OrdersHighValueWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -521,7 +523,7 @@ export function OrdersDelayedAlertsWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,
@@ -632,7 +634,7 @@ export function OrdersVolumeOverTimeWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId,
     dateRangePreset,

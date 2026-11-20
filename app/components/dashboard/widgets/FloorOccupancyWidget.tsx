@@ -4,6 +4,7 @@ import React from "react";
 import { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { useWidgetData } from "./useWidgetData";
 
 interface WidgetProps {
   organizationId: Id<"organizations">;
@@ -23,7 +24,7 @@ export function FloorOccupancyWidget({
   toTimestamp,
   dateLabel,
 }: WidgetProps) {
-  const widgetData = useQuery(api.dashboards.getWidgetData, {
+  const widgetData = useWidgetData({
     organizationId,
     widgetId: widgetId || "orders_dinein_occupancy",
     dateRangePreset,
@@ -37,10 +38,10 @@ export function FloorOccupancyWidget({
     summary?.occupancyPercent ??
     summary?.occupancyRate ??
     0;
-  const activeTablesMetric = widgetData?.kpi?.secondaryMetrics?.find((m) =>
+  const activeTablesMetric = widgetData?.kpi?.secondaryMetrics?.find((m: any) =>
     m.label.includes("Active"),
   );
-  const totalTablesMetric = widgetData?.kpi?.secondaryMetrics?.find((m) =>
+  const totalTablesMetric = widgetData?.kpi?.secondaryMetrics?.find((m: any) =>
     m.label.includes("Total"),
   );
   const occupiedTables =
