@@ -22,6 +22,7 @@ import type * as features from "../features.js";
 import type * as frontDisplay from "../frontDisplay.js";
 import type * as http from "../http.js";
 import type * as inventory from "../inventory.js";
+import type * as loyalty from "../loyalty.js";
 import type * as marketplace from "../marketplace.js";
 import type * as menu from "../menu.js";
 import type * as menuImport from "../menuImport.js";
@@ -95,6 +96,7 @@ declare const fullApi: ApiFromModules<{
   frontDisplay: typeof frontDisplay;
   http: typeof http;
   inventory: typeof inventory;
+  loyalty: typeof loyalty;
   marketplace: typeof marketplace;
   menu: typeof menu;
   menuImport: typeof menuImport;
