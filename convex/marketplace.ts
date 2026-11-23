@@ -846,6 +846,12 @@ export const listCatalog = query({
       (c) => c.provider === "stripe" && c.status !== "disconnected"
     );
 
+    const phonepeConn = paymentConnections.find(
+      (c) =>
+        (c.provider === "phonepe" || c.provider === "phonepe_gateway") &&
+        c.status !== "disconnected"
+    );
+
     // 4. Merge listings with organization installation state
     let apps = listings.map((l) => {
       const inst = installedMap.get(l.slug);
@@ -929,6 +935,30 @@ export const listCatalog = query({
         }
       }
 
+      // Check authoritative payment gateway connection for PhonePe
+      if (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway") {
+        if (phonepeConn) {
+          if (phonepeConn.status === "connected") {
+            isInstalled = true;
+            statusText = "Connected";
+            statusType = "live";
+            actionText = "Manage";
+            actionType = "open";
+          } else if (phonepeConn.status === "needs_attention" || phonepeConn.status === "error") {
+            isInstalled = true;
+            statusText = "Connection Needs Attention";
+            statusType = "attention";
+            actionText = "Fix Connection";
+            actionType = "fix";
+          } else if (phonepeConn.status === "pending") {
+            statusText = "Verification In Progress";
+            statusType = "pending";
+            actionText = "Verifying...";
+            actionType = "pending";
+          }
+        }
+      }
+
       const effectiveId =
         typeof l._id === "string" && (l._id.startsWith("fake_id_") || l._id === l.slug)
           ? l.slug
@@ -949,9 +979,14 @@ export const listCatalog = query({
               ? "Recommended for Restaurants"
               : l.slug === "razorpay" && razorpayConn?.status === "connected"
                 ? "Connected"
-                : isInstalled
-                  ? "Installed"
-                  : l.badge,
+                : (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway") &&
+                    phonepeConn?.status === "connected"
+                  ? "Connected"
+                  : (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway")
+                    ? "Featured"
+                    : isInstalled
+                      ? "Installed"
+                      : l.badge,
         iconName: l.iconName,
         rating: l.rating,
         version: l.version,
@@ -963,7 +998,11 @@ export const listCatalog = query({
         actionText,
         actionType,
         isInstalled,
-        installedAt: inst?.installedAt || razorpayConn?.connectedAt || stripeConn?.connectedAt,
+        installedAt:
+          inst?.installedAt ||
+          razorpayConn?.connectedAt ||
+          stripeConn?.connectedAt ||
+          phonepeConn?.connectedAt,
         practicalFeatures: l.practicalFeatures,
         prerequisites: l.prerequisites,
         permissions: l.permissions,
@@ -985,7 +1024,15 @@ export const listCatalog = query({
                   merchantName: razorpayConn.merchantName,
                   providerAccountId: razorpayConn.providerAccountId,
                 }
-              : inst?.configuration,
+              : (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway") && phonepeConn
+                ? {
+                    connected: phonepeConn.status === "connected",
+                    status: phonepeConn.status,
+                    accountMode: phonepeConn.accountMode,
+                    merchantName: phonepeConn.merchantName,
+                    providerAccountId: phonepeConn.providerAccountId,
+                  }
+                : inst?.configuration,
       };
     });
 

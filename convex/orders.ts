@@ -2260,7 +2260,8 @@ export const confirmOrderPayment = mutation({
     try {
       const isStripe = payModeName.toLowerCase().includes("stripe");
       const isRazorpay = payModeName.toLowerCase().includes("razorpay");
-      const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : payModeName.toLowerCase();
+      const isPhonePe = payModeName.toLowerCase().includes("phonepe");
+      const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : isPhonePe ? "phonepe" : payModeName.toLowerCase();
       const providerPaymentId = args.transactionReference || `pay_${order._id}`;
 
       // Resolve connection for this organization and provider
@@ -2323,6 +2324,7 @@ export const confirmOrderPayment = mutation({
         orderType: order.orderType,
         itemsCount: orderItems.length,
         itemsSummary,
+        ...(isPhonePe ? { phonePeTxnId: args.transactionReference, paymentInstrument: "UPI_INTENT" } : {}),
       };
       if (order.orderType === "DineIn") {
         txnMetadata.table = (order as any).table?.number || (order as any).tableId;
@@ -2353,7 +2355,7 @@ export const confirmOrderPayment = mutation({
           internalOrderId: order._id,
           amountMinor: order.totalAmount,
           currency,
-          paymentMethod: isStripe ? "card" : "upi",
+          paymentMethod: isStripe ? "card" : isPhonePe ? "PhonePe UPI Intent" : "upi",
           status: "captured",
           providerStatus: "succeeded",
           paidAt: now,

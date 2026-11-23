@@ -37,6 +37,15 @@ import { StripePayoutDetailsView } from "./StripePayoutDetailsView";
 import { StripeInsightsView } from "./StripeInsightsView";
 import { StripeHealthView } from "./StripeHealthView";
 import { StripeSettingsView } from "./StripeSettingsView";
+import { PhonePeIntegrationView } from "./PhonePeIntegrationView";
+import { PhonePeOnboardingView } from "./PhonePeOnboardingView";
+import { PhonePeOverviewView } from "./PhonePeOverviewView";
+import { PhonePePaymentsView } from "./PhonePePaymentsView";
+import { PhonePeRefundsView } from "./PhonePeRefundsView";
+import { PhonePeSettlementsView } from "./PhonePeSettlementsView";
+import { PhonePeSettingsView } from "./PhonePeSettingsView";
+import { PhonePeCredentialGuideView } from "./PhonePeCredentialGuideView";
+import { PhonePeCreateRefundView } from "./PhonePeCreateRefundView";
 import { Toast, type ToastMessage } from "../Toast";
 
 export function MarketplaceView() {
@@ -220,6 +229,32 @@ export function MarketplaceView() {
       return;
     }
 
+    const isPhonePe =
+      app.slug === "phonepe_gateway" ||
+      app.slug === "phonepe-payment-gateway" ||
+      app.iconName === "phonepe";
+    if (isPhonePe) {
+      const isConnected =
+        Boolean(app.isInstalled) ||
+        app.statusType === "live" ||
+        app.actionType === "open" ||
+        app.actionText === "Manage" ||
+        app.badge === "Connected" ||
+        Boolean((app as any).configuration?.connected) ||
+        Boolean((app as any).credentials) ||
+        Boolean((app as any).connected);
+
+      if (isConnected) {
+        setIsDrawerOpen(false);
+        router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+        return;
+      }
+
+      setIsDrawerOpen(false);
+      router.push("/marketplace?flow=phonepe-connect", { scroll: false });
+      return;
+    }
+
     if (isHero) {
       if (app.isInstalled) {
         showToast("WhatsApp Automation is active", "success");
@@ -295,7 +330,27 @@ export function MarketplaceView() {
     <PosShell
       title="Marketplace"
       subtitle={
-        flowParam === "stripe-api-keys"
+        flowParam === "phonepe-settlements"
+          ? "PhonePe Settlements"
+          : flowParam === "phonepe-settings" || flowParam === "phonepe-config"
+          ? "PhonePe Configuration"
+          : flowParam === "phonepe-payments"
+          ? "PhonePe Payments"
+          : flowParam === "phonepe-refunds"
+          ? "PhonePe Refunds"
+          : flowParam === "phonepe-overview" || flowParam === "phonepe-dashboard"
+          ? "PhonePe Overview"
+          : flowParam === "phonepe-credential-guide" || flowParam === "phonepe-guide"
+          ? "PhonePe Credential Guide"
+          : flowParam === "phonepe-success"
+          ? "PhonePe Connected Successfully"
+          : flowParam === "phonepe-onboarding" ||
+            flowParam === "phonepe-api-keys" ||
+            flowParam === "phonepe-credentials"
+            ? "PhonePe Setup"
+          : flowParam === "phonepe-connect"
+          ? "PhonePe PG"
+          : flowParam === "stripe-api-keys"
           ? "Stripe Credentials Setup"
           : flowParam === "stripe-connect"
             ? "Stripe Setup"
@@ -375,6 +430,146 @@ export function MarketplaceView() {
               mid: data.merchantId || cleanKeyId,
             });
             router.push(`/marketplace?${queryParams.toString()}`, { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-settlements" ? (
+        <PhonePeSettlementsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-settings" || flowParam === "phonepe-config" ? (
+        <PhonePeSettingsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onEditCredentials={() => {
+            router.push("/marketplace?flow=phonepe-onboarding&step=4", { scroll: false });
+          }}
+          onDisconnect={() => {
+            router.push("/marketplace?flow=phonepe-connect", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-payments" ? (
+        <PhonePePaymentsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onInitiateRefundForTransaction={(txnId) => {
+            router.push(`/marketplace?flow=phonepe-refund-create&txnId=${txnId}`, { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-refund-create" ? (
+        <PhonePeCreateRefundView
+          embeddedInMarketplace={true}
+          onBackToRefunds={() => {
+            router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-refunds" ? (
+        <PhonePeRefundsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-overview" || flowParam === "phonepe-dashboard" ? (
+        <PhonePeOverviewView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-credential-guide" || flowParam === "phonepe-guide" ? (
+        <PhonePeCredentialGuideView
+          embeddedInMarketplace={true}
+          onBackToPayments={() => {
+            router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+          }}
+          onProceedToConnect={() => {
+            router.push("/marketplace?flow=phonepe-onboarding&step=4", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-onboarding" ||
+        flowParam === "phonepe-api-keys" ||
+        flowParam === "phonepe-credentials" ||
+        flowParam === "phonepe-success" ? (
+        <PhonePeOnboardingView
+          initialStep={
+            flowParam === "phonepe-success"
+              ? 6
+              : flowParam === "phonepe-api-keys" || flowParam === "phonepe-credentials"
+              ? 4
+              : searchParams.get("step")
+              ? (parseInt(searchParams.get("step")!, 10) as any)
+              : 2
+          }
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-connect" ? (
+        <PhonePeIntegrationView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onConnect={() => {
+            router.push("/marketplace?flow=phonepe-onboarding&step=2", { scroll: false });
+          }}
+          onViewSuccess={() => {
+            router.push("/marketplace?flow=phonepe-overview", { scroll: false });
           }}
         />
       ) : flowParam === "stripe-api-keys" ? (
