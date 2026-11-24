@@ -173,7 +173,17 @@ export function MarketplaceView() {
     const isLoyalty = app.slug === "prest-loyalty-rewards";
 
     if (isLoyalty) {
-      router.push("/marketplace/loyalty/activation");
+      const isLiveOrInstalled =
+        Boolean(app.isInstalled) ||
+        app.statusType === "live" ||
+        app.actionType === "open" ||
+        app.actionText === "Manage";
+
+      if (isLiveOrInstalled) {
+        router.push("/marketplace/loyalty");
+      } else {
+        router.push("/marketplace/loyalty/activation");
+      }
       return;
     }
 

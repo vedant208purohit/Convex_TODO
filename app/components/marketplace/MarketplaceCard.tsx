@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { MarketplaceApp } from "./types";
 
 interface MarketplaceCardProps {
@@ -104,6 +105,8 @@ export function MarketplaceCard({
   onCardClick,
   isPurchased = false,
 }: MarketplaceCardProps) {
+  const router = useRouter();
+
   // Dedicated featured card design for Loyalty & Rewards (matching Image 2)
   if (app.slug === "prest-loyalty-rewards") {
     const isInstalled = Boolean(isPurchased || app.isInstalled);
@@ -116,7 +119,7 @@ export function MarketplaceCard({
           {/* Header Row */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-black flex items-center justify-center text-[#fe932c] shadow-xs flex-shrink-0">
+              <div className="w-12 h-12 rounded-xl bg-black flex items-center justify-center text-white shadow-xs flex-shrink-0">
                 <span
                   className="material-symbols-outlined text-[26px]"
                   style={{ fontVariationSettings: "'FILL' 1" }}
@@ -125,7 +128,7 @@ export function MarketplaceCard({
                 </span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[10px] font-bold text-[#904d00] uppercase tracking-wider">
+                <span className="text-[10px] font-bold text-[#7a716b] uppercase tracking-wider">
                   RECOMMENDED FOR RESTAURANTS
                 </span>
                 <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#0c0a09] leading-tight">
@@ -190,9 +193,29 @@ export function MarketplaceCard({
             }}
             className="flex-1 h-10 px-4 rounded-lg bg-black hover:bg-stone-800 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
           >
-            <span>{isInstalled ? "Start Setup" : "Purchase & Install"}</span>
+            <span>
+              {isInstalled
+                ? app.statusType === "live" || (app as any).status === "live"
+                  ? "Open Dashboard"
+                  : "Start Setup"
+                : "Purchase & Install"}
+            </span>
             <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
           </button>
+
+          {isInstalled && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                router.push("/marketplace/loyalty/settings");
+              }}
+              title="Program Settings"
+              className="h-10 w-10 rounded-lg bg-[#eff4ff] hover:bg-blue-100 text-[#0b1c30] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <span className="material-symbols-outlined text-[18px]">settings</span>
+            </button>
+          )}
 
           <button
             type="button"
