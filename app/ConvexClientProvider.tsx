@@ -16,33 +16,15 @@ import {
 import { usePathname } from "next/navigation";
 import { api } from "../convex/_generated/api";
 
-export interface AvailableStore {
-  id: string;
-  slug: string;
-  name: string;
-  role: string;
-  status: string;
-}
+import {
+  AvailableStore,
+  StoreResolutionContextValue,
+  StoreResolutionContext,
+  useStoreResolution,
+} from "./context/StoreResolutionContext";
 
-export interface StoreResolutionContextValue {
-  activeOrganization: { id?: string; slug?: string; name?: string } | null;
-  availableStores: AvailableStore[];
-  switchStore: (orgId: string) => Promise<void>;
-  openStoreSelector: () => void;
-  isSwitching: boolean;
-}
-
-export const StoreResolutionContext = createContext<StoreResolutionContextValue>({
-  activeOrganization: null,
-  availableStores: [],
-  switchStore: async () => {},
-  openStoreSelector: () => {},
-  isSwitching: false,
-});
-
-export function useStoreResolution() {
-  return useContext(StoreResolutionContext);
-}
+export type { AvailableStore, StoreResolutionContextValue };
+export { StoreResolutionContext, useStoreResolution };
 
 interface StoreResolutionData {
   organization?: {

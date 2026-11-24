@@ -114,6 +114,7 @@ interface TimePickerInputProps {
   onChange: (val: string) => void;
   timezoneLabel?: string;
   id?: string;
+  align?: "left" | "right";
 }
 
 const COMMON_PRESETS = [
@@ -130,6 +131,7 @@ export function TimePickerInput({
   onChange,
   timezoneLabel,
   id,
+  align = "left",
 }: TimePickerInputProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -214,12 +216,12 @@ export function TimePickerInput({
         type="button"
         id={id}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="pl-3 pr-8 py-1.5 bg-white text-[#0c0a09] text-xs font-semibold rounded-lg border border-[#e7e5e4] hover:border-stone-400 focus:outline-none focus:border-[#0c0a09] shadow-2xs w-32 flex items-center justify-between transition-colors cursor-pointer text-left"
+        className="px-2.5 py-1.5 bg-white text-[#0c0a09] text-xs font-semibold rounded-lg border border-[#e7e5e4] hover:border-stone-400 focus:outline-none focus:border-[#0c0a09] shadow-2xs w-28 sm:w-29 flex items-center justify-between transition-colors cursor-pointer text-left"
         title={`Click to open clock picker (${parsed.time12})`}
       >
         <span>{parsed.time12}</span>
         <span
-          className="material-symbols-outlined text-[17px] text-[#7a716b] hover:text-[#0c0a09] transition-colors"
+          className="material-symbols-outlined text-[16px] text-[#7a716b] hover:text-[#0c0a09] transition-colors"
           onClick={(e) => {
             e.stopPropagation();
             setIsOpen((prev) => !prev);
@@ -242,7 +244,11 @@ export function TimePickerInput({
 
       {/* Floating Clock / Time Selector Popover */}
       {isOpen && (
-        <div className="absolute top-full left-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-stone-200/90 p-3.5 z-50 flex flex-col gap-3 font-sans animate-in fade-in zoom-in-95 duration-100">
+        <div
+          className={`absolute top-full ${
+            align === "right" ? "right-0" : "left-0"
+          } mt-2 w-72 bg-white rounded-xl shadow-2xl border border-stone-200/90 p-3.5 z-[999] flex flex-col gap-3 font-sans animate-in fade-in zoom-in-95 duration-100`}
+        >
           {/* Popover Header */}
           <div className="flex items-center justify-between pb-2 border-b border-stone-100">
             <div className="flex items-center gap-1.5">

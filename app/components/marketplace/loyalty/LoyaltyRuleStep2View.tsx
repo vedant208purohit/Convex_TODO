@@ -1221,7 +1221,7 @@ export function LoyaltyRuleStep2View() {
               </div>
 
               {/* Sub-Section 2: When During the Day? */}
-              <div className="flex flex-col gap-3 pt-3 border-t border-[#e7e5e4]">
+              <div className="flex flex-col gap-3 pt-3 border-t border-[#e7e5e4] relative z-20">
                 <div className="flex items-center gap-2">
                   <span className="w-5 h-5 rounded-full bg-[#0c0a09] text-white flex items-center justify-center text-xs font-bold">
                     2
@@ -1294,10 +1294,10 @@ export function LoyaltyRuleStep2View() {
 
                 {/* Time Range Inputs (when custom) with Clock Picker & Centralized Regional Timezone */}
                 {timeScope === "custom" && (
-                  <div className="bg-[#faf2ee]/50 p-4 rounded-xl border border-[#e7e5e4] flex flex-col gap-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="bg-[#faf2ee]/50 p-3.5 sm:p-4 rounded-xl border border-[#e7e5e4] flex flex-col gap-3 relative z-30">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
                       {/* One single continuous horizontal line for START TIME to END TIME */}
-                      <div className="flex items-center gap-2 sm:gap-3 flex-nowrap overflow-x-auto py-1">
+                      <div className="flex items-center gap-1.5 sm:gap-2 flex-nowrap shrink-0">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-[#7a716b] shrink-0">
                           START TIME:
                         </span>
@@ -1306,6 +1306,7 @@ export function LoyaltyRuleStep2View() {
                           value={startTime}
                           onChange={(val) => setStartTime(val)}
                           timezoneLabel={timezoneLabel}
+                          align="left"
                         />
 
                         <span className="text-xs font-bold text-[#7a716b] shrink-0 px-0.5">
@@ -1320,10 +1321,11 @@ export function LoyaltyRuleStep2View() {
                           value={endTime}
                           onChange={(val) => setEndTime(val)}
                           timezoneLabel={timezoneLabel}
+                          align="right"
                         />
                       </div>
 
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200/60 text-xs font-medium shrink-0 self-start sm:self-auto">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:py-1.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200/60 text-xs font-medium shrink-0">
                         <span className="material-symbols-outlined text-[16px] text-emerald-600">
                           verified
                         </span>

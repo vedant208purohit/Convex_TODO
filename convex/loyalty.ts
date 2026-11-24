@@ -217,4 +217,71 @@ export const saveDraftRule = mutation({
   },
 });
 
+export const activateLoyaltyRule = mutation({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+    ruleId: v.optional(v.id("loyalty_rules")),
+    ruleData: v.optional(v.any()),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
+    const now = Date.now();
+
+    let targetRuleId = args.ruleId;
+    if (!targetRuleId) {
+      const existingDraft = await ctx.db
+        .query("loyalty_rules")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .filter((q) => q.eq(q.field("status"), "draft"))
+        .order("desc")
+        .first();
+      if (existingDraft) {
+        targetRuleId = existingDraft._id;
+      }
+    }
+
+    if (targetRuleId) {
+      const patchData: any = {
+        status: "active",
+        currentStep: 6,
+        updatedAt: now,
+      };
+      if (args.ruleData) {
+        if (args.ruleData.ruleName) patchData.ruleName = args.ruleData.ruleName;
+        if (args.ruleData.description) patchData.description = args.ruleData.description;
+        if (args.ruleData.customerSegment) patchData.customerSegment = args.ruleData.customerSegment;
+        if (args.ruleData.actionType) patchData.actionType = args.ruleData.actionType;
+        if (args.ruleData.actionConfig) patchData.actionConfig = args.ruleData.actionConfig;
+        if (args.ruleData.orderScope) patchData.orderScope = args.ruleData.orderScope;
+        if (args.ruleData.conditions) patchData.conditions = args.ruleData.conditions;
+        if (args.ruleData.limits) patchData.limits = args.ruleData.limits;
+      }
+      await ctx.db.patch(targetRuleId, patchData);
+      return { success: true, ruleId: targetRuleId, status: "active" };
+    }
+
+    if (args.ruleData) {
+      const ruleId = await ctx.db.insert("loyalty_rules", {
+        organizationId: org._id,
+        ruleName: args.ruleData.ruleName || "High Value Order Bonus",
+        description: args.ruleData.description,
+        customerSegment: args.ruleData.customerSegment || "all",
+        actionType: args.ruleData.actionType || "special-days",
+        actionConfig: args.ruleData.actionConfig || {},
+        orderScope: args.ruleData.orderScope || {},
+        conditions: args.ruleData.conditions || {},
+        limits: args.ruleData.limits || {},
+        currentStep: 6,
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      });
+      return { success: true, ruleId, status: "active" };
+    }
+
+    return { success: false, error: "No rule found to activate" };
+  },
+});
+
+
 

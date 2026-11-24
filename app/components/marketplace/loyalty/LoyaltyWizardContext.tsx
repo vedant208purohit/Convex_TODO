@@ -73,6 +73,28 @@ export interface LoyaltyWizardState {
   excludeServiceCharges: boolean;
   excludePackagingFees: boolean;
 
+  // Step 4: Conditions & POS Guardrails
+  minOrderSpend: number;
+  requireSuccessfulPayment: boolean;
+  allowDiscountedOrders: boolean;
+  excludeCancelledOrders: boolean;
+  refundDeduction: boolean;
+
+  // Step 5: Dates, Limits & Execution
+  scheduleType: "range" | "immediate" | "ongoing";
+  startDate: string;
+  endDate: string;
+  step5StartTime: string;
+  step5EndTime: string;
+  unlimitedOrders: boolean;
+  maxTotalOrders: number;
+  unlimitedPoints: boolean;
+  maxTotalPoints: number;
+  customerLimitType: "once" | "multiple" | "custom";
+  ordersPerDayLimit: number | "unlimited";
+  totalOrdersPerCustomer: number | "unlimited";
+  autoActivateOnStart: boolean;
+
   // Meta
   currentStep: number;
   isSaving: boolean;
@@ -127,14 +149,34 @@ export const INITIAL_WIZARD_STATE: LoyaltyWizardState = {
     online: true,
   },
   branchScope: "all",
-  selectedBranches: ["GTS Flagship"],
+  selectedBranches: [],
   menuScopeMode: "items",
-  selectedItemIds: ["item-1", "item-2", "item-3"],
-  selectedCategories: ["Burgers", "Drinks"],
+  selectedItemIds: [],
+  selectedCategories: [],
   billCalcMode: "food_and_drink",
   excludeTaxes: true,
   excludeServiceCharges: true,
   excludePackagingFees: true,
+
+  minOrderSpend: 1000,
+  requireSuccessfulPayment: true,
+  allowDiscountedOrders: true,
+  excludeCancelledOrders: true,
+  refundDeduction: true,
+
+  scheduleType: "range",
+  startDate: "2026-11-20",
+  endDate: "2026-11-30",
+  step5StartTime: "10:00 AM",
+  step5EndTime: "11:59 PM",
+  unlimitedOrders: false,
+  maxTotalOrders: 1000,
+  unlimitedPoints: false,
+  maxTotalPoints: 200000,
+  customerLimitType: "multiple",
+  ordersPerDayLimit: 1,
+  totalOrdersPerCustomer: 10,
+  autoActivateOnStart: true,
 
   currentStep: 1,
   isSaving: false,
@@ -193,49 +235,110 @@ export function LoyaltyWizardProvider({ children }: { children: ReactNode }) {
       setState((prev) => {
         const cfg = draftRuleFromDb.actionConfig || {};
         const scope = draftRuleFromDb.orderScope || {};
+        const cond = draftRuleFromDb.conditions || {};
+        const lim = draftRuleFromDb.limits || {};
         return {
           ...prev,
-          ruleName: parsedStored?.ruleName ?? draftRuleFromDb.ruleName ?? prev.ruleName,
+          ruleName:
+            parsedStored?.ruleName ?? draftRuleFromDb.ruleName ?? prev.ruleName,
           ruleDescription:
-            parsedStored?.ruleDescription ?? draftRuleFromDb.description ?? prev.ruleDescription,
+            parsedStored?.ruleDescription ??
+            draftRuleFromDb.description ??
+            prev.ruleDescription,
           customerSegment:
-            (parsedStored?.customerSegment || draftRuleFromDb.customerSegment) as CustomerSegment ||
+            ((parsedStored?.customerSegment ||
+              draftRuleFromDb.customerSegment) as CustomerSegment) ||
             prev.customerSegment,
           actionType:
-            (parsedStored?.actionType || draftRuleFromDb.actionType) as EarningActionType ||
+            ((parsedStored?.actionType ||
+              draftRuleFromDb.actionType) as EarningActionType) ||
             prev.actionType,
-          spendingMode: parsedStored?.spendingMode ?? cfg.spendingMode ?? prev.spendingMode,
-          amountTiers: parsedStored?.amountTiers ?? cfg.amountTiers ?? prev.amountTiers,
-          singleRateSpend: parsedStored?.singleRateSpend ?? cfg.singleRateSpend ?? prev.singleRateSpend,
-          singleRatePoints: parsedStored?.singleRatePoints ?? cfg.singleRatePoints ?? prev.singleRatePoints,
+          spendingMode:
+            parsedStored?.spendingMode ?? cfg.spendingMode ?? prev.spendingMode,
+          amountTiers:
+            parsedStored?.amountTiers ?? cfg.amountTiers ?? prev.amountTiers,
+          singleRateSpend:
+            parsedStored?.singleRateSpend ??
+            cfg.singleRateSpend ??
+            prev.singleRateSpend,
+          singleRatePoints:
+            parsedStored?.singleRatePoints ??
+            cfg.singleRatePoints ??
+            prev.singleRatePoints,
           firstOrderBonusPoints:
-            parsedStored?.firstOrderBonusPoints ?? cfg.firstOrderBonusPoints ?? prev.firstOrderBonusPoints,
+            parsedStored?.firstOrderBonusPoints ??
+            cfg.firstOrderBonusPoints ??
+            prev.firstOrderBonusPoints,
           firstOrderMinSpend:
-            parsedStored?.firstOrderMinSpend ?? cfg.firstOrderMinSpend ?? prev.firstOrderMinSpend,
-          scheduleFreq: parsedStored?.scheduleFreq ?? cfg.scheduleFreq ?? prev.scheduleFreq,
-          selectedDays: parsedStored?.selectedDays ?? cfg.selectedDays ?? prev.selectedDays,
-          specificDates: parsedStored?.specificDates ?? cfg.specificDates ?? prev.specificDates ?? [],
-          dateRangeStart: parsedStored?.dateRangeStart ?? cfg.dateRangeStart ?? prev.dateRangeStart ?? "2026-11-20",
-          dateRangeEnd: parsedStored?.dateRangeEnd ?? cfg.dateRangeEnd ?? prev.dateRangeEnd ?? "2026-12-31",
+            parsedStored?.firstOrderMinSpend ??
+            cfg.firstOrderMinSpend ??
+            prev.firstOrderMinSpend,
+          scheduleFreq:
+            parsedStored?.scheduleFreq ?? cfg.scheduleFreq ?? prev.scheduleFreq,
+          selectedDays:
+            parsedStored?.selectedDays ?? cfg.selectedDays ?? prev.selectedDays,
+          specificDates:
+            parsedStored?.specificDates ??
+            cfg.specificDates ??
+            prev.specificDates ??
+            [],
+          dateRangeStart:
+            parsedStored?.dateRangeStart ??
+            cfg.dateRangeStart ??
+            prev.dateRangeStart ??
+            "2026-11-20",
+          dateRangeEnd:
+            parsedStored?.dateRangeEnd ??
+            cfg.dateRangeEnd ??
+            prev.dateRangeEnd ??
+            "2026-12-31",
           timeScope: parsedStored?.timeScope ?? cfg.timeScope ?? prev.timeScope,
           startTime: parsedStored?.startTime ?? cfg.startTime ?? prev.startTime,
           endTime: parsedStored?.endTime ?? cfg.endTime ?? prev.endTime,
-          bonusModel: parsedStored?.bonusModel ?? cfg.bonusModel ?? prev.bonusModel,
-          bonusFixedPoints: parsedStored?.bonusFixedPoints ?? cfg.bonusFixedPoints ?? prev.bonusFixedPoints,
-          specialDaysTiers: parsedStored?.specialDaysTiers ?? cfg.specialDaysTiers ?? prev.specialDaysTiers,
+          bonusModel:
+            parsedStored?.bonusModel ?? cfg.bonusModel ?? prev.bonusModel,
+          bonusFixedPoints:
+            parsedStored?.bonusFixedPoints ??
+            cfg.bonusFixedPoints ??
+            prev.bonusFixedPoints,
+          specialDaysTiers:
+            parsedStored?.specialDaysTiers ??
+            cfg.specialDaysTiers ??
+            prev.specialDaysTiers,
           timezone: parsedStored?.timezone ?? cfg.timezone ?? prev.timezone,
-          orderTypes: parsedStored?.orderTypes ?? scope.orderTypes ?? prev.orderTypes,
+          orderTypes:
+            parsedStored?.orderTypes ?? scope.orderTypes ?? prev.orderTypes,
           channels: parsedStored?.channels ?? scope.channels ?? prev.channels,
-          branchScope: parsedStored?.branchScope ?? scope.branchScope ?? prev.branchScope,
+          branchScope:
+            parsedStored?.branchScope ?? scope.branchScope ?? prev.branchScope,
           selectedBranches:
-            parsedStored?.selectedBranches ?? scope.selectedBranches ?? prev.selectedBranches,
-          menuScopeMode: parsedStored?.menuScopeMode ?? scope.menuScopeMode ?? prev.menuScopeMode,
-          selectedItemIds: parsedStored?.selectedItemIds ?? scope.selectedItemIds ?? prev.selectedItemIds,
+            parsedStored?.selectedBranches ??
+            scope.selectedBranches ??
+            prev.selectedBranches,
+          menuScopeMode:
+            parsedStored?.menuScopeMode ??
+            scope.menuScopeMode ??
+            prev.menuScopeMode,
+          selectedItemIds:
+            (parsedStored?.selectedItemIds && parsedStored.selectedItemIds.length > 0)
+              ? parsedStored.selectedItemIds
+              : (scope.selectedItemIds && scope.selectedItemIds.length > 0)
+                ? scope.selectedItemIds
+                : (parsedStored?.selectedItemIds ?? scope.selectedItemIds ?? prev.selectedItemIds),
           selectedCategories:
-            parsedStored?.selectedCategories ?? scope.selectedCategories ?? prev.selectedCategories,
-          billCalcMode: parsedStored?.billCalcMode ?? scope.billCalcMode ?? prev.billCalcMode,
+            (parsedStored?.selectedCategories && parsedStored.selectedCategories.length > 0)
+              ? parsedStored.selectedCategories
+              : (scope.selectedCategories && scope.selectedCategories.length > 0)
+                ? scope.selectedCategories
+                : (parsedStored?.selectedCategories ?? scope.selectedCategories ?? prev.selectedCategories),
+          billCalcMode:
+            parsedStored?.billCalcMode ??
+            scope.billCalcMode ??
+            prev.billCalcMode,
           excludeTaxes:
-            parsedStored?.excludeTaxes ?? scope.exclusions?.excludeTaxes ?? prev.excludeTaxes,
+            parsedStored?.excludeTaxes ??
+            scope.exclusions?.excludeTaxes ??
+            prev.excludeTaxes,
           excludeServiceCharges:
             parsedStored?.excludeServiceCharges ??
             scope.exclusions?.excludeServiceCharges ??
@@ -244,7 +347,56 @@ export function LoyaltyWizardProvider({ children }: { children: ReactNode }) {
             parsedStored?.excludePackagingFees ??
             scope.exclusions?.excludePackagingFees ??
             prev.excludePackagingFees,
-          currentStep: parsedStored?.currentStep ?? draftRuleFromDb.currentStep ?? prev.currentStep,
+          minOrderSpend:
+            parsedStored?.minOrderSpend ??
+            cond.minOrderSpend ??
+            prev.minOrderSpend,
+          requireSuccessfulPayment:
+            parsedStored?.requireSuccessfulPayment ??
+            cond.requireSuccessfulPayment ??
+            prev.requireSuccessfulPayment,
+          allowDiscountedOrders:
+            parsedStored?.allowDiscountedOrders ??
+            cond.allowDiscountedOrders ??
+            prev.allowDiscountedOrders,
+          excludeCancelledOrders:
+            parsedStored?.excludeCancelledOrders ??
+            cond.excludeCancelledOrders ??
+            prev.excludeCancelledOrders,
+          refundDeduction:
+            parsedStored?.refundDeduction ??
+            cond.refundDeduction ??
+            prev.refundDeduction,
+          scheduleType:
+            parsedStored?.scheduleType ?? lim.scheduleType ?? prev.scheduleType,
+          startDate:
+            parsedStored?.startDate ?? lim.startDate ?? prev.startDate,
+          endDate:
+            parsedStored?.endDate ?? lim.endDate ?? prev.endDate,
+          step5StartTime:
+            parsedStored?.step5StartTime ?? lim.startTime ?? prev.step5StartTime,
+          step5EndTime:
+            parsedStored?.step5EndTime ?? lim.endTime ?? prev.step5EndTime,
+          unlimitedOrders:
+            parsedStored?.unlimitedOrders ?? lim.unlimitedOrders ?? prev.unlimitedOrders,
+          maxTotalOrders:
+            parsedStored?.maxTotalOrders ?? lim.maxTotalOrders ?? prev.maxTotalOrders,
+          unlimitedPoints:
+            parsedStored?.unlimitedPoints ?? lim.unlimitedPoints ?? prev.unlimitedPoints,
+          maxTotalPoints:
+            parsedStored?.maxTotalPoints ?? lim.maxTotalPoints ?? prev.maxTotalPoints,
+          customerLimitType:
+            parsedStored?.customerLimitType ?? lim.customerLimitType ?? prev.customerLimitType,
+          ordersPerDayLimit:
+            parsedStored?.ordersPerDayLimit ?? lim.ordersPerDayLimit ?? prev.ordersPerDayLimit,
+          totalOrdersPerCustomer:
+            parsedStored?.totalOrdersPerCustomer ?? lim.totalOrdersPerCustomer ?? prev.totalOrdersPerCustomer,
+          autoActivateOnStart:
+            parsedStored?.autoActivateOnStart ?? lim.autoActivateOnStart ?? prev.autoActivateOnStart,
+          currentStep:
+            parsedStored?.currentStep ??
+            draftRuleFromDb.currentStep ??
+            prev.currentStep,
         };
       });
     }
@@ -318,6 +470,29 @@ export function LoyaltyWizardProvider({ children }: { children: ReactNode }) {
               excludeServiceCharges: state.excludeServiceCharges,
               excludePackagingFees: state.excludePackagingFees,
             },
+          },
+          conditions: {
+            minOrderSpend: state.minOrderSpend,
+            requireSuccessfulPayment: state.requireSuccessfulPayment,
+            allowDiscountedOrders: state.allowDiscountedOrders,
+            excludeCancelledOrders: state.excludeCancelledOrders,
+            refundDeduction: state.refundDeduction,
+          },
+          limits: {
+            scheduleType: state.scheduleType,
+            startDate: state.startDate,
+            endDate: state.endDate,
+            startTime: state.step5StartTime,
+            endTime: state.step5EndTime,
+            timezone: state.timezone || "Asia/Kolkata",
+            unlimitedOrders: state.unlimitedOrders,
+            maxTotalOrders: state.maxTotalOrders,
+            unlimitedPoints: state.unlimitedPoints,
+            maxTotalPoints: state.maxTotalPoints,
+            customerLimitType: state.customerLimitType,
+            ordersPerDayLimit: state.ordersPerDayLimit,
+            totalOrdersPerCustomer: state.totalOrdersPerCustomer,
+            autoActivateOnStart: state.autoActivateOnStart,
           },
           currentStep: targetStep,
         });
