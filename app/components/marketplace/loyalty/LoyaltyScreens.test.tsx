@@ -6,8 +6,12 @@ import { LoyaltyActivationView } from "./LoyaltyActivationView";
 import { LoyaltyRuleStep1View } from "./LoyaltyRuleStep1View";
 import { LoyaltyRuleStep2View } from "./LoyaltyRuleStep2View";
 import { LoyaltyRuleStep3View } from "./LoyaltyRuleStep3View";
+import { LoyaltyRuleStep4View } from "./LoyaltyRuleStep4View";
+import { LoyaltyRuleStep5View } from "./LoyaltyRuleStep5View";
+import { LoyaltyRuleStep6View } from "./LoyaltyRuleStep6View";
 import { MarketplaceCard } from "../MarketplaceCard";
 import { MarketplaceApp } from "../types";
+import { useQuery } from "convex/react";
 
 // Mock next/navigation
 vi.mock("next/navigation", () => ({
@@ -378,15 +382,18 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Order Online");
     });
 
-    it("renders Section 03: Which Restaurant Branches with All Branches and Selected Branches", () => {
+    it("renders Section 03: Which Restaurant Branches with dynamic store locations", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep3View />);
       expect(html).toContain("Section 03");
       expect(html).toContain("3. Which Restaurant Branches?");
       expect(html).toContain("All Branches");
       expect(html).toContain("Selected Branches");
+      expect(html).toContain("1 Active Location");
+      expect(html).toContain("Active at GTS Fine Dine.");
+      expect(html).not.toContain("Spice Garden Flagship, City Center Mall, and Express Hub");
     });
 
-    it("renders Section 04: Which Menu Items Count with catalog categories and items table", () => {
+    it("renders Section 04: Which Menu Items Count with dynamic catalog categories and items table", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep3View />);
       expect(html).toContain("Section 04");
       expect(html).toContain("4. Which Menu Items Count?");
@@ -394,6 +401,13 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Selected Categories");
       expect(html).toContain("Selected Food Items");
       expect(html).toContain("All Items Except Selected");
+      // Dynamic count tests: ensures hardcoded 73 is replaced by dynamic catalog count
+      expect(html).toContain("Full Catalog (8 Items)");
+      expect(html).not.toContain("73 Items");
+      // Dynamic category counts from catalog
+      expect(html).toContain("Burgers (2)");
+      expect(html).toContain("Drinks (1)");
+      expect(html).toContain("Specific Items Selected");
       expect(html).toContain("Classic Burger");
       expect(html).toContain("Cheese Burger");
       expect(html).toContain("Cold Coffee");
@@ -428,6 +442,250 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Go Back");
       expect(html).toContain("Save for Later");
       expect(html).toContain("Continue to Conditions");
+    });
+
+    it("ensures active category counts and menu scope live summary correctly reflect valid catalog categories", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep3View />);
+      // Ensures no phantom or stale categories cause invalid '3 of 2' ratios
+      expect(html).not.toMatch(/Active Categories:\s*[3-9]\s*of\s*2/);
+      expect(html).toContain("Menu Scope");
+    });
+  });
+
+  describe("Screen 5: LoyaltyRuleStep4View (Conditions & Thresholds)", () => {
+    it("renders the 6-step progress stepper with Step 4 active and previous steps completed", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("Step 4 of 6");
+      expect(html).toContain("Step 01");
+      expect(html).toContain("Which Customers");
+      expect(html).toContain("Step 02");
+      expect(html).toContain("How Customers Earn");
+      expect(html).toContain("Step 03");
+      expect(html).toContain("Which Orders Count");
+      expect(html).toContain("Current Step");
+      expect(html).toContain("What Customer Does");
+    });
+
+    it("renders Section 01: Minimum Order Amount and Spending Levels", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("Minimum Order Amount");
+      expect(html).toContain("Customers must spend at least this bill amount to receive points.");
+      expect(html).toContain("Stepped Spending Levels");
+      expect(html).toContain("Level 1");
+      expect(html).toContain("Level 2");
+      expect(html).toContain("POPULAR");
+      expect(html).toContain("Level 3");
+    });
+
+    it("renders Section 02: Interactive Points Calculation Simulator with sample bills", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("Example Bill Calculation");
+      expect(html).toContain("Try Another Bill");
+      expect(html).toContain("Table #12 (Fine Dining Main Hall)");
+      expect(html).toContain("Bill Total");
+      expect(html).toContain("Points Given");
+    });
+
+    it("renders Section 03: Restaurant Bill Rules checkboxes", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("Restaurant Bill Rules");
+      expect(html).toContain("Orders That Count: Successful paid orders only");
+      expect(html).toContain("Allow Points on Discounted Orders");
+      expect(html).toContain("Do Not Give Points on Cancelled Orders");
+      expect(html).toContain("Take Back Points If an Order Is Refunded");
+    });
+
+    it("renders Section 04: Customer Eligibility card reflecting Step 1 segment", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("Which Customers Qualify?");
+      expect(html).toContain("Change Group");
+      expect(html).toContain("All customers (walk-ins, dine-in guests, and regular diners) can earn points");
+    });
+
+    it("renders the Live Summary sidebar with Step 4 progress (66%) and pro-tip", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("Live Summary");
+      expect(html).toContain("Setup Progress: Step 4 of 6 (66%)");
+      expect(html).toContain("Example Order");
+      expect(html).toContain("Store Branch Applied");
+      expect(html).toContain("Points are automatically deducted if a guest cancels or refunds their meal");
+    });
+
+    it("renders navigation buttons: Go Back, Save for Later, and Continue to Dates & Limits", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("Go Back");
+      expect(html).toContain("Save for Later");
+      expect(html).toContain("Continue to Dates &amp; Limits");
+    });
+
+    it("dynamically resolves and renders currency from centralized countries.ts", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      // Default mock org falls back to India ("₹" and "INR") via countries.ts
+      expect(html).toContain("₹1,000");
+      expect(html).toContain("INR NET");
+    });
+
+    it("dynamically resolves international currencies like USD ($) from countries.ts", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-us", name: "US Steakhouse", country: "US" },
+      ]);
+      const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
+      expect(html).toContain("$1,000");
+      expect(html).toContain("USD NET");
+    });
+  });
+
+  describe("Screen 6: LoyaltyRuleStep5View (Dates & Usage Limits)", () => {
+    it("renders the 6-step progress stepper with Step 5 active and steps 1-4 completed", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("Step 5 of 6");
+      expect(html).toContain("Step 01");
+      expect(html).toContain("Step 02");
+      expect(html).toContain("Step 03");
+      expect(html).toContain("Step 04");
+      expect(html).toContain("Dates &amp; Limits");
+    });
+
+    it("renders Section 01: Schedule & Duration with start and end dates and countries.ts timezone", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("1. When Will This Offer Run?");
+      expect(html).toContain("Start Now");
+      expect(html).toContain("Choose Start &amp; End Dates");
+      expect(html).toContain("No End Date");
+      expect(html).toContain("Timezone: Asia/Kolkata");
+    });
+
+    it("renders Section 02: Total Points and Order Limits with guardrail toggles", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("2. Total Points and Order Limits");
+      expect(html).toContain("Total Number of Orders");
+      expect(html).toContain("Maximum Points Given");
+      expect(html).toContain("No limit");
+      expect(html).toContain("This offer will automatically pause if the total points or orders limit is reached.");
+    });
+
+    it("renders Section 03: Per-Customer Limits with anti-gaming controls", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("3. How Many Times Can One Customer Get Points?");
+      expect(html).toContain("Only once per customer");
+      expect(html).toContain("Multiple times per customer");
+      expect(html).toContain("Custom limit per customer");
+      expect(html).toContain("How many times per day?");
+      expect(html).toContain("Anti-Gaming");
+    });
+
+    it("renders Section 04: Rule Status on Completion with scheduled status", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("Status when saved:");
+      expect(html).toContain("SCHEDULED");
+      expect(html).toContain("Start offer automatically on");
+    });
+
+    it("renders the Live Summary sidebar with Step 5 progress (83%) and countries.ts currency", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("Live Summary");
+      expect(html).toContain("Step 5 of 6 (83%)");
+      expect(html).toContain("When It Runs");
+      expect(html).toContain("Total Limit");
+      expect(html).toContain("Per-Customer Limit");
+      expect(html).toContain("Eligible Branches");
+      expect(html).toContain("₹1,000 minimum bill");
+    });
+
+    it("renders navigation buttons: Go Back, Save for Later, and Continue to Check & Start", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("Go Back");
+      expect(html).toContain("Save for Later");
+      expect(html).toContain("Continue to Check &amp; Start");
+    });
+
+    it("dynamically resolves international currencies for Step 5 summary via countries.ts", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-us", name: "US Steakhouse", country: "US" },
+      ]);
+      const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
+      expect(html).toContain("$1,000 minimum bill");
+      expect(html).toContain("Timezone: America/New_York");
+    });
+  });
+
+  describe("Screen 7: LoyaltyRuleStep6View (Check & Start / Review & Launch)", () => {
+    it("renders the 6-step progress stepper with Step 6 active and steps 1-5 completed", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("Step 6 (Active)");
+      expect(html).toContain("Check &amp; Start");
+      expect(html).toContain("Step 01");
+      expect(html).toContain("Step 02");
+      expect(html).toContain("Step 03");
+      expect(html).toContain("Step 04");
+      expect(html).toContain("Step 05");
+    });
+
+    it("renders Card 1: Offer Details with edit shortcut to Step 1", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("1. Offer Details");
+      expect(html).toContain("OFFER NAME");
+      expect(html).toContain("CUSTOMERS INCLUDED");
+      expect(html).toContain("CUSTOMER DESCRIPTION");
+      expect(html).toContain("Edit Step 1");
+    });
+
+    it("renders Card 2: How Customers Earn & Orders That Count with spending tiers and POPULAR badge", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("2. How Customers Earn &amp; Orders That Count");
+      expect(html).toContain("SPENDING LEVELS &amp; POINTS");
+      expect(html).toContain("POPULAR");
+      expect(html).toContain("ORDER TYPES");
+      expect(html).toContain("HOW CUSTOMERS ORDER");
+      expect(html).toContain("RESTAURANT BRANCHES");
+      expect(html).toContain("BILL AMOUNT USED");
+      expect(html).toContain("Edit Steps 2 &amp; 3");
+    });
+
+    it("renders Card 3: Rules, Dates and Limits with formatted schedule and caps", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("3. Rules, Dates and Limits");
+      expect(html).toContain("ORDERS THAT COUNT");
+      expect(html).toContain("START AND END DATES");
+      expect(html).toContain("TOTAL LIMIT");
+      expect(html).toContain("LIMIT PER CUSTOMER");
+      expect(html).toContain("Edit Steps 4 &amp; 5");
+    });
+
+    it("renders Card 4: Example Bill Calculations (Quick Preview) with scenarios", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("4. Example Bill Calculations");
+      expect(html).toContain("Quick Preview");
+      expect(html).toContain("Scenario A");
+      expect(html).toContain("Scenario B");
+      expect(html).toContain("Scenario C");
+      expect(html).toContain("Points Given:");
+    });
+
+    it("renders Deployment Summary sidebar with readiness banner and terminal status", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("OFFER STATUS");
+      expect(html).toContain("All 6 steps are checked and ready.");
+      expect(html).toContain("RULE-PR-2026-11");
+      expect(html).toContain("TERMINAL READINESS");
+      expect(html).toContain("100% READY");
+      expect(html).toContain("Restaurant Rewards");
+    });
+
+    it("renders navigation buttons: Go Back, Save for Later, and Schedule for Later", () => {
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("Go Back");
+      expect(html).toContain("Save for Later");
+      expect(html).toContain("Schedule for Later");
+    });
+
+    it("dynamically resolves international currencies for Step 6 summary via countries.ts", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-us", name: "US Steakhouse", country: "US" },
+      ]);
+      const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
+      expect(html).toContain("Bill: $1,500");
+      expect(html).toContain("Spend $1,000+");
     });
   });
 });
