@@ -20,7 +20,13 @@ export function LoyaltyActivationView() {
   const activeOrg = organizations?.[0];
   const orgName = activeOrg?.name || "Spice Garden";
 
-  // Action 1: Start Program Setup (Guided Wizard flow)
+  // Check if installation is already live
+  const loyaltyInstallation = installations?.find(
+    (inst) => inst.appSlug === "prest-loyalty-rewards" || (inst as any).appIdOrSlug === "prest-loyalty-rewards"
+  );
+  const isAlreadyLive = loyaltyInstallation?.status === "live" || loyaltyInstallation?.status === "active";
+
+  // Action 1: Start Program Setup (Routes to Global Settings Foundation first)
   const handleStartSetup = async () => {
     try {
       setIsStartingSetup(true);
@@ -30,10 +36,10 @@ export function LoyaltyActivationView() {
         statusText: "Installed — Setup in Progress",
         configuration: { setupMode: "pending_setup" },
       });
-      router.push("/marketplace/loyalty/create");
+      router.push("/marketplace/loyalty/settings");
     } catch (err) {
       console.warn("Setup update notice:", err);
-      router.push("/marketplace/loyalty/create");
+      router.push("/marketplace/loyalty/settings");
     } finally {
       setIsStartingSetup(false);
     }

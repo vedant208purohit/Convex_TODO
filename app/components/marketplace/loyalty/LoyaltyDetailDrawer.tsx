@@ -46,7 +46,7 @@ export function LoyaltyDetailDrawer({
         {/* Drawer Header */}
         <div className="px-6 sm:px-8 pt-5 pb-4 bg-white shadow-xs flex items-start justify-between gap-4 relative z-20 border-b border-stone-100">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-tr from-[#904d00] to-[#fe932c] flex items-center justify-center text-white shadow-md flex-shrink-0">
+            <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-[#0c0a09] flex items-center justify-center text-white shadow-md flex-shrink-0">
               <span
                 className="material-symbols-outlined text-[30px] sm:text-[32px]"
                 style={{ fontVariationSettings: "'FILL' 1" }}
@@ -59,7 +59,7 @@ export function LoyaltyDetailDrawer({
                 <span className="font-serif text-xl sm:text-2xl font-semibold text-stone-900 truncate">
                   Loyalty &amp; Rewards
                 </span>
-                <span className="px-2 py-0.5 rounded-lg bg-[#ffdcc3] text-[#2f1500] text-[10px] font-bold tracking-wider uppercase font-sans">
+                <span className="px-2 py-0.5 rounded-lg bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-bold tracking-wider uppercase font-sans">
                   PREST OFFICIAL ADD-ON
                 </span>
               </div>
@@ -84,7 +84,7 @@ export function LoyaltyDetailDrawer({
           <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#eff4ff] via-[#e5eeff] to-[#dce9ff] p-5 sm:p-6 shadow-xs border border-blue-100">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 relative z-10">
               <div className="flex flex-col gap-1 max-w-sm">
-                <span className="text-[10px] font-bold tracking-wider text-[#904d00] uppercase font-sans">
+                <span className="text-[10px] font-bold tracking-wider text-[#7a716b] uppercase font-sans">
                   Enterprise Engagement Suite
                 </span>
                 <h3 className="font-serif text-lg sm:text-xl font-bold text-stone-900 leading-snug">
@@ -103,13 +103,13 @@ export function LoyaltyDetailDrawer({
                   <span className="text-[10px] font-bold tracking-wider text-stone-500 uppercase">
                     Redemption
                   </span>
-                  <span className="material-symbols-outlined text-[#904d00] text-[16px]">
+                  <span className="material-symbols-outlined text-[#0c0a09] text-[16px]">
                     verified
                   </span>
                 </div>
                 <span className="text-base font-bold text-stone-900">100 Pts = ₹10</span>
                 <div className="w-full bg-stone-100 rounded-full h-1.5 overflow-hidden">
-                  <div className="bg-[#904d00] h-full w-3/4 rounded-full" />
+                  <div className="bg-[#0c0a09] h-full w-3/4 rounded-full" />
                 </div>
                 <span className="text-[11px] font-semibold text-emerald-600">
                   +24.8% Repeat Rate
@@ -117,7 +117,7 @@ export function LoyaltyDetailDrawer({
               </div>
             </div>
             {/* Decorative subtle ring */}
-            <div className="absolute -right-8 -bottom-8 w-36 h-36 rounded-full bg-[#fe932c]/10 pointer-events-none" />
+            <div className="absolute -right-8 -bottom-8 w-36 h-36 rounded-full bg-black/5 pointer-events-none" />
           </div>
 
           {/* Section: WHAT YOU GET */}
@@ -255,7 +255,7 @@ export function LoyaltyDetailDrawer({
                   key={idx}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100/90 text-stone-800 text-xs font-medium border border-stone-200/50"
                 >
-                  <span className="material-symbols-outlined text-[15px] text-[#904d00]">
+                  <span className="material-symbols-outlined text-[15px] text-stone-700">
                     {item.icon}
                   </span>
                   <span>{item.label}</span>
@@ -287,39 +287,62 @@ export function LoyaltyDetailDrawer({
 
         {/* Drawer Sticky Footer */}
         <div className="p-5 sm:p-6 bg-white border-t border-stone-200/70 shadow-[0_-4px_16px_rgba(0,0,0,0.04)] flex flex-col gap-3 relative z-20 font-sans">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="h-10 px-5 rounded-lg bg-stone-100 text-stone-700 hover:bg-stone-200 text-sm font-semibold transition-colors cursor-pointer"
+              className="h-10 px-4 rounded-lg bg-stone-100 text-stone-700 hover:bg-stone-200 text-sm font-semibold transition-colors cursor-pointer"
             >
               Cancel
             </button>
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={handleInstallClick}
-              className="h-10 px-6 flex-1 rounded-lg bg-black text-white hover:bg-stone-800 text-sm font-semibold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-            >
-              {isSubmitting ? (
-                <>
-                  <span className="material-symbols-outlined text-[18px] animate-spin">
-                    progress_activity
-                  </span>
-                  <span>Activating...</span>
-                </>
-              ) : isInstalled ? (
-                <>
-                  <span className="material-symbols-outlined text-[18px]">settings</span>
-                  <span>Open Loyalty Setup</span>
-                </>
-              ) : (
-                <>
-                  <span className="material-symbols-outlined text-[18px]">verified</span>
-                  <span>Purchase &amp; Install Add-on</span>
-                </>
-              )}
-            </button>
+
+            {isInstalled ? (
+              <div className="flex items-center gap-2 flex-1 justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    router.push("/marketplace/loyalty/settings");
+                  }}
+                  className="h-10 px-4 rounded-lg bg-[#eff4ff] hover:bg-blue-100 text-[#0b1c30] text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">tune</span>
+                  <span>Program Settings</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    router.push("/marketplace/loyalty");
+                  }}
+                  className="h-10 px-5 rounded-lg bg-black text-white hover:bg-stone-800 text-xs sm:text-sm font-semibold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">dashboard</span>
+                  <span>Open Dashboard</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleInstallClick}
+                className="h-10 px-6 flex-1 rounded-lg bg-black text-white hover:bg-stone-800 text-sm font-semibold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {isSubmitting ? (
+                  <>
+                    <span className="material-symbols-outlined text-[18px] animate-spin">
+                      progress_activity
+                    </span>
+                    <span>Activating...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined text-[18px]">verified</span>
+                    <span>Purchase &amp; Install Add-on</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
           <div className="flex items-center justify-center gap-1.5 text-center">
             <span className="material-symbols-outlined text-[14px] text-emerald-600">lock</span>

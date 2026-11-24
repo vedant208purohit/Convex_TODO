@@ -9,6 +9,8 @@ import { LoyaltyRuleStep3View } from "./LoyaltyRuleStep3View";
 import { LoyaltyRuleStep4View } from "./LoyaltyRuleStep4View";
 import { LoyaltyRuleStep5View } from "./LoyaltyRuleStep5View";
 import { LoyaltyRuleStep6View } from "./LoyaltyRuleStep6View";
+import { LoyaltySettingsView } from "./LoyaltySettingsView";
+import { LoyaltyDashboardView } from "./LoyaltyDashboardView";
 import { MarketplaceCard } from "../MarketplaceCard";
 import { MarketplaceApp } from "../types";
 import { useQuery } from "convex/react";
@@ -686,6 +688,188 @@ describe("Loyalty & Rewards Screens Suite", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
       expect(html).toContain("Bill: $1,500");
       expect(html).toContain("Spend $1,000+");
+    });
+  });
+
+  describe("Screen 7: LoyaltySettingsView (Global Program Foundation)", () => {
+    it("renders the Global Loyalty Program Settings header with live indicator and store name", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Loyalty Program Settings");
+      expect(html).toContain("Program Foundation Settings");
+      expect(html).toContain("Live Config");
+      expect(html).toContain("v2.4");
+    });
+
+    it("renders Section 1: Program Identity & Branding with icon options", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("What Should Your Rewards Be Called?");
+      expect(html).toContain("Rewards Program Name");
+      expect(html).toContain("Points Name");
+      expect(html).toContain("Short Program Description");
+      expect(html).toContain("Choose a Program Icon");
+      expect(html).toContain("Live Receipt / QR Greeting Preview");
+      expect(html).toContain("Royal Points");
+    });
+
+    it("renders Section 2: Points Conversion & Value", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("How Much Are Your Points Worth?");
+      expect(html).toContain("Default Earning Rate");
+      expect(html).toContain("Points Redemption Value");
+      expect(html).toContain("Customer Example");
+    });
+
+    it("renders Section 3: Points Expiry & Validity Period", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("How Long Can Customers Keep Their Points?");
+      expect(html).toContain("Points Expire After a Set Number of Days");
+      expect(html).toContain("Points Never Expire");
+      expect(html).toContain("Expiry Reminders (SMS &amp; WhatsApp)");
+    });
+
+    it("renders Section 4: Birthday Auto-Bonus", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Give Customers Birthday Points");
+      expect(html).toContain("Bonus Points Awarded");
+      expect(html).toContain("Delivery Timing");
+      expect(html).toContain("Points Validity Window");
+    });
+
+    it("renders Section 5: Bill Redemption Limits & Guardrails", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Let Customers Use Points on Their Bill");
+      expect(html).toContain("Minimum Points to Redeem");
+      expect(html).toContain("Minimum Bill Threshold");
+      expect(html).toContain("Maximum Bill Coverage Cap");
+      expect(html).toContain("Eligible Dining Channels");
+      expect(html).toContain("Allow with Coupon Promos");
+      expect(html).toContain("Cashier Manual Override");
+    });
+
+    it("renders Section 6: Customer Notifications Matrix", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Keep Customers Updated");
+      expect(html).toContain("Welcome to Rewards");
+      expect(html).toContain("Points Earned on Order");
+      expect(html).toContain("Points Used on Bill");
+      expect(html).toContain("Birthday Bonus Awarded");
+      expect(html).toContain("Points Expiring Soon");
+    });
+
+    it("renders right-hand sticky sidebar with pass preview, simulator, and active summary", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("VIP Guest Card");
+      expect(html).toContain("Gold Tier");
+      expect(html).toContain("Bill Redemption Simulator");
+      expect(html).toContain("Live POS");
+      expect(html).toContain("Settings Summary");
+      expect(html).toContain("Net Payable Bill");
+    });
+
+    it("dynamically formats currency based on store organization", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-uk", name: "London Bistro", country: "GB" },
+      ]);
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("£");
+    });
+  });
+
+  describe("Screen 8: LoyaltyDashboardView (Loyalty & Rewards Dashboard matching HTML Mockup)", () => {
+    it("renders page header, breadcrumbs, and top action cluster", () => {
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Engagement");
+      expect(html).toContain("Loyalty Engine");
+      expect(html).toContain("Loyalty &amp; Rewards");
+      expect(html).toContain(
+        "Manage your points offers and see how customers are earning and using points.",
+      );
+      expect(html).toContain("Loyalty Settings");
+      expect(html).toContain("Create New Points Offer");
+    });
+
+    it("renders Performance Window date filter row with segmented buttons", () => {
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Performance Window:");
+      expect(html).toContain("Today");
+      expect(html).toContain("Last 7 Days");
+      expect(html).toContain("Last 30 Days");
+      expect(html).toContain("This Month");
+      expect(html).toContain("Custom");
+    });
+
+    it("renders the 4 Bento summary metric cards: Active Offers, Points Given, Customers Rewarded, and Points Used", () => {
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Active Offers");
+      expect(html).toContain("Live POS");
+      expect(html).toContain("Total Points Given");
+      expect(html).toContain("85,600");
+      expect(html).toContain("+14%");
+      expect(html).toContain("Customers Rewarded");
+      expect(html).toContain("2,450");
+      expect(html).toContain("68% returning");
+      expect(html).toContain("Points Used (Burn)");
+      expect(html).toContain("32,400");
+      expect(html).toContain("value");
+    });
+
+    it("renders Points Offers section card with search, filter dropdowns, and segmented tabs", () => {
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Your Points Offers");
+      expect(html).toContain(
+        "Monitor running campaigns, scheduled activations, and drafts.",
+      );
+      expect(html).toContain("Search by offer name or ID...");
+      expect(html).toContain("How Customers Earn (All)");
+      expect(html).toContain("Branch: All Branches");
+      expect(html).toContain("Date: Any");
+      expect(html).toContain("Active");
+      expect(html).toContain("Scheduled");
+      expect(html).toContain("Draft");
+      expect(html).toContain("Expired");
+      expect(html).toContain("All");
+    });
+
+    it("renders Points Offers data table with offer names, badges, dates, and actions", () => {
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Regular Order Points");
+      expect(html).toContain("OFFER-0091");
+      expect(html).toContain("Standard Rule");
+      expect(html).toContain("First Order Bonus");
+      expect(html).toContain("OFFER-0092");
+      expect(html).toContain("Wednesday Special");
+      expect(html).toContain("OFFER-0094");
+      expect(html).toContain("Festival Tier Bonus");
+      expect(html).toContain("OFFER-0098");
+      expect(html).toContain("View Details");
+      expect(html).toContain("No End Date");
+    });
+
+    it("renders table context banner and safety reminder", () => {
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain(
+        "When an active offer is paused, points stop awarding instantly. Customers keep all previously earned points.",
+      );
+      expect(html).toContain("View All Active");
+    });
+
+    it("renders POS Real-time Sync readiness insights banner", () => {
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Branch Readiness: POS Real-time Sync Active");
+      expect(html).toContain("Operational");
+      expect(html).toContain(
+        "All 4 physical cashiers, handheld captain devices, and digital table QR codes are actively synced",
+      );
+      expect(html).toContain("Redemption Rate: 10 Pts = ₹1.00");
+      expect(html).toContain("Test Rule Simulator");
+    });
+
+    it("dynamically resolves store currency via countries.ts for dashboard and simulator", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-us", name: "US Flagship", country: "US" },
+      ]);
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Redemption Rate: 10 Pts = $1.00");
     });
   });
 });
