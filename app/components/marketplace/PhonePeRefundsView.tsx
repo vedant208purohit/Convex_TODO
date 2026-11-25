@@ -6,7 +6,7 @@ import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { PosShell } from "../PosShell";
 import { Toast, type ToastMessage } from "../Toast";
-import { DEFAULT_PHONEPE_TRANSACTIONS, PaymentTransactionItem } from "./PhonePePaymentsView";
+import { type PaymentTransactionItem } from "./PhonePePaymentsView";
 
 export interface PhonePeRefundsViewProps {
   embeddedInMarketplace?: boolean;
@@ -36,104 +36,6 @@ export interface RefundHistoryItem {
   auditNote?: string;
 }
 
-const DEFAULT_REFUNDS: RefundHistoryItem[] = [
-  {
-    id: "RFD-9024-01",
-    orderId: "#ORD-8891",
-    customerName: "Aarav Sharma",
-    customerSubtext: "Table 4",
-    orderType: "Dine-in",
-    orderTypeLabel: "Dine-in · Table 4",
-    originalAmount: 2499.0,
-    refundAmount: 500.0,
-    refundType: "Partial",
-    status: "Processed",
-    refundDate: "Oct 24, 2024, 15:45",
-    timestamp: 1729764900000,
-    paymentId: "TXN-9847102",
-    paymentInstrument: "PhonePe UPI Intent",
-    reversalDestination: "aaravsharma@okhdfcbank",
-    reason: "Customer Return / Damaged Goods / Item Not Served",
-    auditNote: "Kitchen issue: 1x Rigatoni Tartufo returned, manager agreed refund",
-  },
-  {
-    id: "RFD-9024-02",
-    orderId: "#ORD-8884",
-    customerName: "Kabir Mehta",
-    customerSubtext: "+91 99120 44321",
-    orderType: "Takeaway",
-    orderTypeLabel: "Takeaway · Counter",
-    originalAmount: 1150.0,
-    refundAmount: 1150.0,
-    refundType: "Full",
-    status: "Processed",
-    refundDate: "Oct 24, 2024, 14:10",
-    timestamp: 1729759200000,
-    paymentId: "TXN-9847050",
-    paymentInstrument: "PhonePe Cards",
-    reversalDestination: "Mastercard •••• 8821",
-    reason: "Kitchen Delay / Order Cancelled",
-    auditNote: "Order cancelled after 45m wait",
-  },
-  {
-    id: "RFD-9024-03",
-    orderId: "#ORD-8879",
-    customerName: "Priya Nair",
-    customerSubtext: "Zomato Direct / In-house",
-    orderType: "Delivery",
-    orderTypeLabel: "Online Delivery",
-    originalAmount: 3420.0,
-    refundAmount: 650.0,
-    refundType: "Partial",
-    status: "Pending",
-    refundDate: "Oct 23, 2024, 21:05",
-    timestamp: 1729697700000,
-    paymentId: "TXN-9847022",
-    paymentInstrument: "PhonePe Dynamic QR",
-    reversalDestination: "priya.nair@icici",
-    reason: "Item Not Served",
-    auditNote: "Dessert item unavailable at dispatch",
-  },
-  {
-    id: "RFD-9024-04",
-    orderId: "#ORD-8870",
-    customerName: "Vikram Verma",
-    customerSubtext: "Table 12",
-    orderType: "Dine-in",
-    orderTypeLabel: "Dine-in · Table 12",
-    originalAmount: 4800.0,
-    refundAmount: 4800.0,
-    refundType: "Full",
-    status: "Processed",
-    refundDate: "Oct 23, 2024, 19:30",
-    timestamp: 1729692000000,
-    paymentId: "TXN-9846980",
-    paymentInstrument: "PhonePe NetBanking",
-    reversalDestination: "ICICI A/c •••• 9923",
-    reason: "Billing Discrepancy / Overcharged",
-    auditNote: "Full reversal due to wrong table billing",
-  },
-  {
-    id: "RFD-9024-05",
-    orderId: "#ORD-8862",
-    customerName: "Neha Kapoor",
-    customerSubtext: "Table 2",
-    orderType: "Dine-in",
-    orderTypeLabel: "Dine-in · Table 2",
-    originalAmount: 980.0,
-    refundAmount: 980.0,
-    refundType: "Full",
-    status: "Failed",
-    refundDate: "Oct 22, 2024, 13:20",
-    timestamp: 1729583400000,
-    paymentId: "TXN-9846910",
-    paymentInstrument: "PhonePe UPI Intent",
-    reversalDestination: "nehak@oksbi",
-    reason: "Customer Return",
-    auditNote: "Beneficiary bank down; retry required",
-  },
-];
-
 export function PhonePeRefundsView({
   embeddedInMarketplace = false,
   onBackToMarketplace,
@@ -152,22 +54,28 @@ export function PhonePeRefundsView({
   const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
 
   const phonePeConnections = useQuery(api.paymentGateways.listConnections, { provider: "phonepe" });
-  const activeConnection =
-    phonePeConnections?.find((c) => c.provider === "phonepe" && c.status === "connected") ||
-    phonePeConnections?.[0];
+  const activeConnection = Array.isArray(phonePeConnections)
+    ? phonePeConnections.find((c) => c.provider === "phonepe" && c.status === "connected") ||
+      phonePeConnections[0]
+    : null;
 
   const envMode = activeConnection?.accountMode === "test" ? "Sandbox" : "Production";
+
+  // Real Convex queries
+  const liveRefundsData = useQuery(api.paymentGateways.listRefunds, { provider: "phonepe", limit: 200 });
+  const liveTxnData = useQuery(api.paymentGateways.listTransactions, { provider: "phonepe", limit: 200 });
+  const liveSettlementsData = useQuery(api.paymentGateways.listSettlements, { provider: "phonepe" });
 
   // Filter States
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [orderTypeFilter, setOrderTypeFilter] = useState("All");
-  const [dateRange] = useState("Oct 18 - Oct 25, 2024");
+  const [dateRange] = useState("All time");
 
   // Refund Drawer State
   const [isDrawerOpen, setIsDrawerOpen] = useState(Boolean(targetTxnIdFromParam));
   const [selectedTargetTxnId, setSelectedTargetTxnId] = useState<string>(
-    targetTxnIdFromParam || "TXN-9847102"
+    targetTxnIdFromParam || ""
   );
 
   // Refund Form State
@@ -188,22 +96,81 @@ export function PhonePeRefundsView({
     setToast({ message, type, subtext });
   };
 
-  // Target Payment Calculation
-  const targetPayment: PaymentTransactionItem = useMemo(() => {
-    return (
-      DEFAULT_PHONEPE_TRANSACTIONS.find((t) => t.id === selectedTargetTxnId) ||
-      DEFAULT_PHONEPE_TRANSACTIONS[0]
-    );
-  }, [selectedTargetTxnId]);
+  // Optimistic additions
+  const [optimisticRefunds, setOptimisticRefunds] = useState<RefundHistoryItem[]>([]);
+  const [retryingRefundId, setRetryingRefundId] = useState<string | null>(null);
+
+  // Map real Convex refunds to UI items
+  const refundsList: RefundHistoryItem[] = useMemo(() => {
+    const rawRefunds = liveRefundsData?.refunds || [];
+    const mapped: RefundHistoryItem[] = rawRefunds.map((r: any) => {
+      const statusMap: Record<string, "Processed" | "Pending" | "Failed" | "Rejected" | "Cancelled"> = {
+        processed: "Processed",
+        pending: "Pending",
+        failed: "Failed",
+        cancelled: "Cancelled",
+      };
+      const dateStr = r.initiatedAt
+        ? new Date(r.initiatedAt).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+          })
+        : "—";
+      const refundAmt = (r.amountMinor || 0) / 100;
+      const originalAmt = (r.metadata?.originalAmountMinor || r.amountMinor || 0) / 100;
+
+      return {
+        id: r.providerRefundId || `RFD-${r._id.slice(-6)}`,
+        orderId: r.metadata?.orderId || r.metadata?.restaurantOrderId || (r.providerPaymentId ? `#${r.providerPaymentId.slice(-6)}` : "—"),
+        customerName: r.metadata?.customerName || "Customer",
+        customerSubtext: r.metadata?.table || r.metadata?.phone || r.providerPaymentId || "—",
+        orderType: (r.metadata?.orderType as any) || "Dine-in",
+        orderTypeLabel: r.metadata?.orderTypeLabel || (r.metadata?.orderType ? `${r.metadata.orderType}` : "Order"),
+        originalAmount: originalAmt,
+        refundAmount: refundAmt,
+        refundType: (r.metadata?.refundType as any) || (refundAmt >= originalAmt ? "Full" : "Partial"),
+        status: statusMap[r.status] || "Processed",
+        refundDate: dateStr,
+        timestamp: r.initiatedAt || r.createdAt || Date.now(),
+        paymentId: r.providerPaymentId,
+        paymentInstrument: r.metadata?.paymentInstrument || "PhonePe UPI",
+        reversalDestination: r.metadata?.reversalDestination || "Source Account",
+        reason: r.reason || "Customer refund",
+        auditNote: r.metadata?.auditNote || "",
+      };
+    });
+
+    // Merge optimistic refunds if any not yet in rawRefunds
+    const existingIds = new Set(mapped.map((m) => m.id));
+    const pendingOptimistic = optimisticRefunds.filter((o) => !existingIds.has(o.id));
+    return [...pendingOptimistic, ...mapped];
+  }, [liveRefundsData, optimisticRefunds]);
+
+  // Target Payment Calculation from real transactions
+  const targetPayment: PaymentTransactionItem | null = useMemo(() => {
+    const txns: PaymentTransactionItem[] = liveTxnData?.transactions || [];
+    if (selectedTargetTxnId) {
+      const found = txns.find((t) => t.id === selectedTargetTxnId || (t as any).providerPaymentId === selectedTargetTxnId);
+      if (found) return found;
+    }
+    return txns.length > 0 ? txns[0] : null;
+  }, [liveTxnData, selectedTargetTxnId]);
 
   // Minor unit balance math (Paise) to prevent float precision drift
-  const originalPaymentMinor = targetPayment.amountMinor;
+  const originalPaymentMinor = targetPayment ? (targetPayment.amountMinor || Math.round(targetPayment.amount * 100)) : 0;
   // Calculate already refunded amounts for this transaction
   const alreadyRefundedMinor = useMemo(() => {
-    return DEFAULT_REFUNDS.filter(
-      (r) => r.paymentId === targetPayment.id && (r.status === "Processed" || r.status === "Pending")
-    ).reduce((sum, r) => sum + Math.round(r.refundAmount * 100), 0);
-  }, [targetPayment.id]);
+    if (!targetPayment) return 0;
+    return refundsList
+      .filter(
+        (r) => r.paymentId === targetPayment.id && (r.status === "Processed" || r.status === "Pending")
+      )
+      .reduce((sum, r) => sum + Math.round(r.refundAmount * 100), 0);
+  }, [targetPayment, refundsList]);
 
   const remainingRefundableMinor = Math.max(0, originalPaymentMinor - alreadyRefundedMinor);
   const remainingRefundableRupees = remainingRefundableMinor / 100;
@@ -217,8 +184,28 @@ export function PhonePeRefundsView({
     }
   }, [refundMode, remainingRefundableRupees]);
 
-  // Filtered Refunds Dataset
-  const [refundsList, setRefundsList] = useState<RefundHistoryItem[]>(DEFAULT_REFUNDS);
+  // KPIs computed from real database records
+  const refundKpis = useMemo(() => {
+    const processed = refundsList.filter((r) => r.status === "Processed");
+    const totalProcessedRupees = processed.reduce((sum, r) => sum + r.refundAmount, 0);
+    const processedCount = processed.length;
+
+    const pending = refundsList.filter((r) => r.status === "Pending");
+    const totalPendingRupees = pending.reduce((sum, r) => sum + r.refundAmount, 0);
+    const pendingCount = pending.length;
+
+    const totalTxnCount = liveTxnData?.total || 0;
+    const totalRefundCount = refundsList.length;
+    const refundRate = totalTxnCount > 0 ? ((totalRefundCount / totalTxnCount) * 100).toFixed(2) : "0.00";
+
+    return {
+      totalProcessedRupees,
+      processedCount,
+      totalPendingRupees,
+      pendingCount,
+      refundRate,
+    };
+  }, [refundsList, liveTxnData]);
 
   const filteredRefunds = useMemo(() => {
     return refundsList.filter((r) => {
@@ -249,8 +236,8 @@ export function PhonePeRefundsView({
     setIsSyncing(true);
     setTimeout(() => {
       setIsSyncing(false);
-      showToast("PhonePe Refunds Synchronized", "success", "18 total records reconciled (52ms)");
-    }, 900);
+      showToast("PhonePe Refunds Synchronized", "success", `${refundsList.length} total records reconciled`);
+    }, 600);
   };
 
   const handleMaxClick = () => {
@@ -263,6 +250,88 @@ export function PhonePeRefundsView({
       setRefundAmountInput(remainingRefundableRupees.toFixed(2));
     } else {
       setRefundAmountInput("500.00");
+    }
+  };
+
+  const handleRetryRefund = async (ref: RefundHistoryItem) => {
+    if (retryingRefundId) return;
+    setRetryingRefundId(ref.id);
+    try {
+      const amountPaise = Math.round(ref.refundAmount * 100);
+      const res = await fetch("/api/payments/phonepe/refunds", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "idempotency-key": `retry_${ref.id}_${Date.now()}`,
+        },
+        body: JSON.stringify({
+          payment_id: ref.paymentId,
+          amount: amountPaise,
+          retryRefundId: ref.id,
+          reason: ref.reason || "Retry of failed refund",
+          notes: {
+            auditNote: ref.auditNote || "Merchant initiated refund retry",
+            retryOfRefundId: ref.id,
+            orderId: ref.orderId,
+            originalMerchantOrderId: ref.paymentId,
+          },
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || "PhonePe rejected the refund retry request.");
+      }
+
+      const returnedStatus = data.refund?.status;
+      const targetStatus: "Processed" | "Pending" | "Failed" =
+        returnedStatus === "processed"
+          ? "Processed"
+          : returnedStatus === "pending"
+          ? "Pending"
+          : "Failed";
+
+      // Optimistically update refund status in UI immediately
+      setOptimisticRefunds((prev) => {
+        const existingIdx = prev.findIndex((p) => p.id === ref.id || p.paymentId === ref.paymentId);
+        const updatedItem: RefundHistoryItem = {
+          ...ref,
+          id: data.refund?.providerRefundId || ref.id,
+          status: targetStatus,
+          refundDate: "Just now",
+          timestamp: Date.now(),
+        };
+        if (existingIdx >= 0) {
+          const next = [...prev];
+          next[existingIdx] = updatedItem;
+          return next;
+        }
+        return [updatedItem, ...prev];
+      });
+
+      if (targetStatus === "Processed") {
+        showToast(
+          "Refund Processed Successfully",
+          "success",
+          `PhonePe Refund ID: ${data.refund?.providerRefundId || ref.id}`
+        );
+      } else if (targetStatus === "Pending") {
+        showToast(
+          "Refund Retry Pending",
+          "info",
+          "PhonePe is processing the refund asynchronously."
+        );
+      } else {
+        showToast(
+          "Refund Retry Unsuccessful",
+          "error",
+          data.error || "PhonePe marked the retry attempt as failed."
+        );
+      }
+    } catch (err: any) {
+      showToast("Refund Retry Failed", "error", err.message || "Failed to re-process refund with PhonePe.");
+    } finally {
+      setRetryingRefundId(null);
     }
   };
 
@@ -282,6 +351,11 @@ export function PhonePeRefundsView({
         "error",
         `Maximum eligible amount is ₹${remainingRefundableRupees.toFixed(2)}.`
       );
+      return;
+    }
+
+    if (!targetPayment) {
+      showToast("No Transaction Selected", "error", "Please select a payment transaction to refund.");
       return;
     }
 
@@ -308,14 +382,13 @@ export function PhonePeRefundsView({
 
       const data = await res.json().catch(() => ({}));
 
-      // In local/mock or live environment, format feedback
-      const newRefundId = data.refund?.providerRefundId || `RFD-9024-${String(refundsList.length + 1).padStart(2, "0")}`;
+      const newRefundId = data.refund?.providerRefundId || `RFD-${Date.now().toString().slice(-6)}`;
 
       const newRefundRecord: RefundHistoryItem = {
         id: newRefundId,
         orderId: targetPayment.orderId,
         customerName: targetPayment.customerName,
-        customerSubtext: targetPayment.areaDetail || "Table 4",
+        customerSubtext: targetPayment.areaDetail || "Order",
         orderType: targetPayment.orderType === "Online Delivery" ? "Delivery" : (targetPayment.orderType as any),
         orderTypeLabel: targetPayment.orderTypeLabel,
         originalAmount: targetPayment.amount,
@@ -326,12 +399,12 @@ export function PhonePeRefundsView({
         timestamp: Date.now(),
         paymentId: targetPayment.id,
         paymentInstrument: targetPayment.method,
-        reversalDestination: "aaravsharma@okhdfcbank",
+        reversalDestination: "Source Account",
         reason: refundReason,
         auditNote: internalAuditNote,
       };
 
-      setRefundsList([newRefundRecord, ...refundsList]);
+      setOptimisticRefunds((prev) => [newRefundRecord, ...prev]);
       showToast("Refund Initiated Successfully", "success", `₹${enteredAmount.toFixed(2)} refunded for ${targetPayment.id}`);
       setIsDrawerOpen(false);
     } catch {
@@ -360,11 +433,11 @@ export function PhonePeRefundsView({
   };
 
   const handleInitiateRefund = (txnId?: string) => {
-    const targetId = txnId || targetPayment?.id || "TXN-9847102";
+    const targetId = txnId || targetPayment?.id || "";
     if (embeddedInMarketplace) {
-      router.push(`/marketplace?flow=phonepe-refund-create&txnId=${encodeURIComponent(targetId)}`, { scroll: false });
+      router.push(`/marketplace?flow=phonepe-refund-create${targetId ? `&txnId=${encodeURIComponent(targetId)}` : ""}`, { scroll: false });
     } else {
-      router.push(`/marketplace?flow=phonepe-refund-create&txnId=${encodeURIComponent(targetId)}`);
+      router.push(`/marketplace?flow=phonepe-refund-create${targetId ? `&txnId=${encodeURIComponent(targetId)}` : ""}`);
     }
   };
 
@@ -433,7 +506,7 @@ export function PhonePeRefundsView({
               >
                 <span>Payments</span>
                 <span className="bg-[#faf2ee] text-[#1c1b1b] text-[10px] font-semibold px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  1,482
+                  {(liveTxnData?.total ?? 0).toLocaleString()}
                 </span>
               </button>
               <button
@@ -443,7 +516,7 @@ export function PhonePeRefundsView({
               >
                 <span>Refunds</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  18
+                  {refundsList.length.toLocaleString()}
                 </span>
               </button>
               <button
@@ -453,7 +526,7 @@ export function PhonePeRefundsView({
               >
                 <span>Settlements</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  14
+                  {(liveSettlementsData?.total ?? 0).toLocaleString()}
                 </span>
               </button>
               <button
@@ -474,14 +547,16 @@ export function PhonePeRefundsView({
               <div className="p-4 bg-white rounded-xl shadow-xs border border-[#e0d8d5]/60 flex flex-col justify-between">
                 <div className="flex items-center justify-between text-[#645d58]">
                   <span className="font-headline text-[10px] uppercase tracking-wider font-semibold">
-                    Total Processed (30D)
+                    Total Processed
                   </span>
                   <span className="material-symbols-outlined text-[18px]">currency_rupee</span>
                 </div>
                 <div className="flex items-baseline justify-between mt-2">
-                  <span className="font-headline text-xl font-bold text-[#1e1b19]">₹24,850.00</span>
+                  <span className="font-headline text-xl font-bold text-[#1e1b19]">
+                    ₹{refundKpis.totalProcessedRupees.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
                   <span className="text-[11px] text-emerald-700 bg-[#f4ece8] px-2 py-0.5 rounded-md font-mono font-medium">
-                    14 orders
+                    {refundKpis.processedCount} processed
                   </span>
                 </div>
               </div>
@@ -494,9 +569,11 @@ export function PhonePeRefundsView({
                   <span className="material-symbols-outlined text-[18px]">hourglass_top</span>
                 </div>
                 <div className="flex items-baseline justify-between mt-2">
-                  <span className="font-headline text-xl font-bold text-[#1e1b19]">₹1,630.00</span>
+                  <span className="font-headline text-xl font-bold text-[#1e1b19]">
+                    ₹{refundKpis.totalPendingRupees.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
                   <span className="text-[11px] text-amber-800 bg-[#f4ece8] px-2 py-0.5 rounded-md font-mono font-medium">
-                    2 pending
+                    {refundKpis.pendingCount} pending
                   </span>
                 </div>
               </div>
@@ -509,21 +586,23 @@ export function PhonePeRefundsView({
                   <span className="material-symbols-outlined text-[18px]">analytics</span>
                 </div>
                 <div className="flex items-baseline justify-between mt-2">
-                  <span className="font-headline text-xl font-bold text-[#1e1b19]">0.82%</span>
-                  <span className="text-[11px] text-[#645d58]">of Gross Sales</span>
+                  <span className="font-headline text-xl font-bold text-[#1e1b19]">
+                    {refundKpis.refundRate}%
+                  </span>
+                  <span className="text-[11px] text-[#645d58]">of Transactions</span>
                 </div>
               </div>
 
               <div className="p-4 bg-white rounded-xl shadow-xs border border-[#e0d8d5]/60 flex flex-col justify-between">
                 <div className="flex items-center justify-between text-[#645d58]">
                   <span className="font-headline text-[10px] uppercase tracking-wider font-semibold">
-                    Avg Gateway TAT
+                    Gateway TAT
                   </span>
                   <span className="material-symbols-outlined text-[18px]">speed</span>
                 </div>
                 <div className="flex items-baseline justify-between mt-2">
-                  <span className="font-headline text-xl font-bold text-[#1e1b19]">4.2 min</span>
-                  <span className="text-[11px] text-[#645d58]">Instant UPI push</span>
+                  <span className="font-headline text-xl font-bold text-[#1e1b19]">Instant</span>
+                  <span className="text-[11px] text-[#645d58]">Direct UPI reversal</span>
                 </div>
               </div>
             </div>
@@ -551,7 +630,7 @@ export function PhonePeRefundsView({
                     onChange={(e) => setStatusFilter(e.target.value)}
                     className="appearance-none bg-[#faf2ee] text-[#1e1b19] text-xs font-medium pl-3 pr-8 py-2 rounded-lg cursor-pointer focus:outline-none border border-[#e0d8d5]/50"
                   >
-                    <option value="All">Status: All (18)</option>
+                    <option value="All">Status: All ({refundsList.length})</option>
                     <option value="Processed">Processed</option>
                     <option value="Pending">Pending</option>
                     <option value="Failed">Failed</option>
@@ -621,108 +700,148 @@ export function PhonePeRefundsView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#e0d8d5]/40 text-[#1e1b19] font-sans">
-                    {filteredRefunds.map((ref) => {
-                      const isTargetedInDrawer = ref.orderId === targetPayment.orderId && isDrawerOpen;
-                      return (
-                        <tr
-                          key={ref.id}
-                          className={`transition-colors ${
-                            isTargetedInDrawer
-                              ? "bg-[#faf2ee]/70 hover:bg-[#f4ece8]"
-                              : "hover:bg-[#faf2ee]/40"
-                          }`}
-                        >
-                          <td className="px-4 py-4 font-mono font-semibold text-[#1e1b19] flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-black" />
-                            {ref.id}
-                          </td>
-                          <td className="px-4 py-4 font-mono text-[#47464a]">{ref.orderId}</td>
-                          <td className="px-4 py-4">
-                            <div className="font-medium text-[#1e1b19]">{ref.customerName}</div>
-                            <div className="text-[11px] text-[#645d58]">{ref.customerSubtext}</div>
-                          </td>
-                          <td className="px-4 py-4">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f4ece8] text-[11px] text-[#1e1b19]">
-                              <span className="material-symbols-outlined text-[14px]">
-                                {ref.orderType === "Dine-in"
-                                  ? "table_restaurant"
-                                  : ref.orderType === "Takeaway"
-                                  ? "takeout_dining"
-                                  : "moped"}
-                              </span>
-                              {ref.orderTypeLabel}
-                            </span>
-                          </td>
-                          <td className="px-4 py-4 text-right font-mono text-[#645d58]">
-                            ₹{ref.originalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td className="px-4 py-4 text-right font-mono font-bold text-[#1e1b19]">
-                            ₹{ref.refundAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td className="px-4 py-4">
-                            <span
-                              className={`text-[11px] px-2 py-0.5 rounded ${
-                                ref.refundType === "Full"
-                                  ? "bg-[#eee7e3] text-[#1e1b19]"
-                                  : "bg-[#ebe1da] text-[#1f1b17]"
-                              }`}
-                            >
-                              {ref.refundType}
-                            </span>
-                          </td>
-                          <td className="px-4 py-4">
-                            {ref.status === "Processed" && (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-semibold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                                Processed
-                              </span>
-                            )}
-                            {ref.status === "Pending" && (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
-                                Pending
-                              </span>
-                            )}
-                            {ref.status === "Failed" && (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 text-[11px] font-semibold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-rose-600" />
-                                Failed
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-4 py-4 text-[11px] text-[#645d58] whitespace-nowrap">
-                            {ref.refundDate}
-                          </td>
-                          <td className="px-4 py-4 text-right">
-                            {ref.status === "Failed" ? (
+                    {filteredRefunds.length === 0 ? (
+                      <tr>
+                        <td colSpan={10} className="px-6 py-16 text-center">
+                          <div className="flex flex-col items-center justify-center max-w-sm mx-auto text-center">
+                            <div className="w-12 h-12 rounded-full bg-[#f4ece8] flex items-center justify-center text-[#645d58] mb-3">
+                              <span className="material-symbols-outlined text-2xl">receipt_long</span>
+                            </div>
+                            <h4 className="font-headline font-semibold text-sm text-[#1e1b19] mb-1">
+                              {searchQuery || statusFilter !== "All" || orderTypeFilter !== "All"
+                                ? "No refunds match your filters"
+                                : "No PhonePe refunds found"}
+                            </h4>
+                            <p className="text-xs text-[#645d58] mb-4">
+                              {searchQuery || statusFilter !== "All" || orderTypeFilter !== "All"
+                                ? "Try adjusting your search criteria or clearing filters to see refund transactions."
+                                : "When customer refunds are initiated or processed via PhonePe, they will appear here in real time."}
+                            </p>
+                            {searchQuery || statusFilter !== "All" || orderTypeFilter !== "All" ? (
                               <button
                                 type="button"
-                                onClick={() => handleInitiateRefund(ref.paymentId)}
-                                className="text-xs font-semibold text-red-700 hover:text-[#1e1b19] transition-colors flex items-center gap-1 justify-end ml-auto cursor-pointer"
+                                onClick={() => {
+                                  setSearchQuery("");
+                                  setStatusFilter("All");
+                                  setOrderTypeFilter("All");
+                                }}
+                                className="px-3.5 py-1.5 rounded-lg bg-[#faf2ee] hover:bg-[#ebe1da] text-[#1e1b19] text-xs font-medium border border-[#e0d8d5] transition-colors cursor-pointer"
                               >
-                                <span className="material-symbols-outlined text-[16px]">replay</span>
-                                <span>Retry Refund</span>
+                                Clear Filters
                               </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleInitiateRefund(ref.paymentId)}
-                                className="text-xs font-semibold text-[#1e1b19] hover:underline cursor-pointer"
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRefunds.map((ref) => {
+                        const isTargetedInDrawer = Boolean(targetPayment && ref.orderId === targetPayment.orderId && isDrawerOpen);
+                        return (
+                          <tr
+                            key={ref.id}
+                            className={`transition-colors ${
+                              isTargetedInDrawer
+                                ? "bg-[#faf2ee]/70 hover:bg-[#f4ece8]"
+                                : "hover:bg-[#faf2ee]/40"
+                            }`}
+                          >
+                            <td className="px-4 py-4 font-mono font-semibold text-[#1e1b19] flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-black" />
+                              {ref.id}
+                            </td>
+                            <td className="px-4 py-4 font-mono text-[#47464a]">{ref.orderId}</td>
+                            <td className="px-4 py-4">
+                              <div className="font-medium text-[#1e1b19]">{ref.customerName}</div>
+                              <div className="text-[11px] text-[#645d58]">{ref.customerSubtext}</div>
+                            </td>
+                            <td className="px-4 py-4">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f4ece8] text-[11px] text-[#1e1b19]">
+                                <span className="material-symbols-outlined text-[14px]">
+                                  {ref.orderType === "Dine-in"
+                                    ? "table_restaurant"
+                                    : ref.orderType === "Takeaway"
+                                    ? "takeout_dining"
+                                    : "moped"}
+                                </span>
+                                {ref.orderTypeLabel}
+                              </span>
+                            </td>
+                            <td className="px-4 py-4 text-right font-mono text-[#645d58]">
+                              ₹{ref.originalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                            <td className="px-4 py-4 text-right font-mono font-bold text-[#1e1b19]">
+                              ₹{ref.refundAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                            <td className="px-4 py-4">
+                              <span
+                                className={`text-[11px] px-2 py-0.5 rounded ${
+                                  ref.refundType === "Full"
+                                    ? "bg-[#eee7e3] text-[#1e1b19]"
+                                    : "bg-[#ebe1da] text-[#1f1b17]"
+                                }`}
                               >
-                                View Details
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                                {ref.refundType}
+                              </span>
+                            </td>
+                            <td className="px-4 py-4">
+                              {ref.status === "Processed" && (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-semibold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                                  Processed
+                                </span>
+                              )}
+                              {ref.status === "Pending" && (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
+                                  Pending
+                                </span>
+                              )}
+                              {ref.status === "Failed" && (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 text-[11px] font-semibold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-600" />
+                                  Failed
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-4 text-[11px] text-[#645d58] whitespace-nowrap">
+                              {ref.refundDate}
+                            </td>
+                            <td className="px-4 py-4 text-right">
+                              {ref.status === "Failed" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRetryRefund(ref)}
+                                  disabled={retryingRefundId === ref.id}
+                                  className="text-xs font-semibold text-red-700 hover:text-[#1e1b19] transition-colors flex items-center gap-1 justify-end ml-auto cursor-pointer disabled:opacity-60"
+                                >
+                                  <span className={`material-symbols-outlined text-[16px] ${retryingRefundId === ref.id ? "animate-spin" : ""}`}>
+                                    {retryingRefundId === ref.id ? "sync" : "replay"}
+                                  </span>
+                                  <span>{retryingRefundId === ref.id ? "Retrying..." : "Retry Refund"}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleInitiateRefund(ref.paymentId)}
+                                  className="text-xs font-semibold text-[#1e1b19] hover:underline cursor-pointer"
+                                >
+                                  View Details
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
 
               {/* Table Footer */}
               <div className="px-4 py-3 bg-[#faf2ee] flex flex-col sm:flex-row items-center justify-between gap-2 text-[#645d58] text-xs border-t border-[#e0d8d5]/50">
-                <span>Showing 1 to {filteredRefunds.length} of 18 total PhonePe refunds</span>
+                <span>
+                  Showing {filteredRefunds.length > 0 ? 1 : 0} to {filteredRefunds.length} of {refundsList.length} total PhonePe refunds
+                </span>
                 <div className="flex items-center gap-1 font-mono">
                   <button
                     type="button"

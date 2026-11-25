@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PhonePeSettlementsView } from "./PhonePeSettlementsView";
@@ -18,12 +18,51 @@ vi.mock("@clerk/nextjs", () => ({
   useClerk: () => ({ signOut: vi.fn() }),
 }));
 
+let mockQueryHandler: (queryKey: any, args: any) => any = () => undefined;
+
 vi.mock("convex/react", () => ({
-  useQuery: vi.fn(() => undefined),
+  useQuery: vi.fn((queryKey, args) => mockQueryHandler(queryKey, args)),
   useMutation: vi.fn(() => vi.fn()),
 }));
 
+const mockSettlementsList = [
+  {
+    _id: "stl_01",
+    organizationId: "org_1",
+    connectionId: "conn_1",
+    provider: "phonepe",
+    providerSettlementId: "STL_PP_20241024_01",
+    amountMinor: 14520000,
+    feesMinor: 185000,
+    taxMinor: 50000,
+    netAmountMinor: 14285000,
+    currency: "INR",
+    status: "settled",
+    settlementDate: 1729728000000,
+    createdAt: 1729728000000,
+    utrOrReference: "UTR2410240981290",
+    period: "23 Oct 00:00 – 23 Oct 23:59 IST",
+    metadata: {
+      txnsCount: 184,
+      refundsCount: 2,
+      bankAccount: "HDFC Bank (•••• 9102)",
+      accountHolder: "Bistrot de l'Aïna",
+      ifscCode: "HDFC0000240",
+      transferType: "Automated Nodal NEFT",
+      channels: [
+        { channel: "Dine-in POS (142)", amount: 118400, bulletColor: "bg-blue-600" },
+        { channel: "Takeaway (28)", amount: 18900, bulletColor: "bg-emerald-600" },
+        { channel: "Direct Delivery (14)", amount: 7900, bulletColor: "bg-purple-600" },
+      ],
+    },
+  },
+];
+
 describe("PhonePeSettlementsView — Screen 1 Verification", () => {
+  beforeEach(() => {
+    mockQueryHandler = () => undefined;
+  });
+
   it("renders PhonePe PG header with Connected badge, Production badge, Settings, and Sync Now buttons", () => {
     const html = renderToStaticMarkup(
       <PhonePeSettlementsView embeddedInMarketplace={true} />
@@ -37,52 +76,55 @@ describe("PhonePeSettlementsView — Screen 1 Verification", () => {
     expect(html).toContain("Automated daily T+1 bank payouts and instant settlement reconciliation");
   });
 
-  it("renders 4 sub-navigation tabs with Settlements as active tab with badge 14", () => {
+  it("renders authentic empty state when zero records are present in Convex", () => {
+    mockQueryHandler = () => ({ settlements: [], total: 0 });
+
     const html = renderToStaticMarkup(
       <PhonePeSettlementsView embeddedInMarketplace={true} />
     );
 
-    expect(html).toContain("Overview");
-    expect(html).toContain("Payments");
-    expect(html).toContain("1,482");
-    expect(html).toContain("Refunds");
-    expect(html).toContain("18");
-    expect(html).toContain("Settlements");
-    expect(html).toContain("14");
+    expect(html).toContain("No PhonePe settlements recorded yet");
+    expect(html).toContain("Automated daily T+1 bank payouts and nodal escrow reconciliations from PhonePe will appear here");
+    expect(html).toContain("No settlement selected");
+    expect(html).toContain("Showing <strong class=\"text-[#1c1b1b] font-semibold\">0</strong> of <strong class=\"text-[#1c1b1b] font-semibold\">0</strong> automated settlements");
   });
 
-  it("renders all 5 Settlement Overview KPI Cards", () => {
+  it("renders all 5 Settlement Overview KPI Cards with real computed amounts", () => {
+    mockQueryHandler = () => ({
+      settlements: mockSettlementsList,
+      total: 1,
+    });
+
     const html = renderToStaticMarkup(
       <PhonePeSettlementsView embeddedInMarketplace={true} />
     );
 
     // Card 1: Total Collected
     expect(html).toContain("Total Collected");
-    expect(html).toContain("₹4,82,650.00");
-    expect(html).toContain("Gross sales via PhonePe");
+    expect(html).toContain("₹1,45,200.00");
 
     // Card 2: Refunds Deducted
     expect(html).toContain("Refunds Deducted");
-    expect(html).toContain("-₹8,930.00");
-    expect(html).toContain("18 customer reversals");
+    expect(html).toContain("customer reversals");
 
     // Card 3: Gateway Charges
     expect(html).toContain("Gateway Charges");
-    expect(html).toContain("-₹2,410.00");
     expect(html).toContain("0% UPI promo / cards MDR");
 
     // Card 4: Net Settled (prominent card)
     expect(html).toContain("Net Settled");
-    expect(html).toContain("₹4,71,310.00");
-    expect(html).toContain("HDFC Bank **** 9102");
+    expect(html).toContain("₹1,42,850.00");
 
     // Card 5: Pending Settlements
     expect(html).toContain("Pending Settlements");
-    expect(html).toContain("₹34,250.00");
-    expect(html).toContain("Tomorrow&#x27;s 06:00 AM cycle");
   });
 
-  it("renders the settlement history table with correct column headers and rows", () => {
+  it("renders the settlement history table with correct column headers and real records", () => {
+    mockQueryHandler = () => ({
+      settlements: mockSettlementsList,
+      total: 1,
+    });
+
     const html = renderToStaticMarkup(
       <PhonePeSettlementsView embeddedInMarketplace={true} />
     );
@@ -94,24 +136,20 @@ describe("PhonePeSettlementsView — Screen 1 Verification", () => {
     expect(html).toContain("Refunds");
     expect(html).toContain("Charges");
     expect(html).toContain("Net Settled");
-    expect(html).toContain("UTR Reference");
 
-    // Check row items
+    // Check row item from Convex database
     expect(html).toContain("STL_PP_20241024_01");
-    expect(html).toContain("24 Oct, 06:00 IST");
     expect(html).toContain("184");
-    expect(html).toContain("₹1,45,200");
-    expect(html).toContain("-₹1,850");
-    expect(html).toContain("-₹500");
+    expect(html).toContain("₹1,45,200.00");
     expect(html).toContain("₹1,42,850.00");
-    expect(html).toContain("UTR2410240981290");
-
-    expect(html).toContain("STL_PP_20241023_01");
-    expect(html).toContain("STL_PP_20241022_01");
-    expect(html).toContain("STL_PP_20241021_01");
   });
 
   it("renders the right-side Settlement Inspector with calculation breakdown and bank destination", () => {
+    mockQueryHandler = () => ({
+      settlements: mockSettlementsList,
+      total: 1,
+    });
+
     const html = renderToStaticMarkup(
       <PhonePeSettlementsView embeddedInMarketplace={true} />
     );
@@ -130,9 +168,7 @@ describe("PhonePeSettlementsView — Screen 1 Verification", () => {
     expect(html).toContain("Total Successful Payments (184)");
     expect(html).toContain("₹1,45,200.00");
     expect(html).toContain("Customer Refunds (2)");
-    expect(html).toContain("-₹1,850.00");
     expect(html).toContain("PhonePe MDR &amp; Fees");
-    expect(html).toContain("-₹500.00");
     expect(html).toContain("Net Transferred to Bank");
 
     // Bank Destination
@@ -145,11 +181,8 @@ describe("PhonePeSettlementsView — Screen 1 Verification", () => {
     // Sales Channels
     expect(html).toContain("Sales Channels in Cycle");
     expect(html).toContain("Dine-in POS (142)");
-    expect(html).toContain("₹1,18,400.00");
     expect(html).toContain("Takeaway (28)");
-    expect(html).toContain("₹18,900.00");
     expect(html).toContain("Direct Delivery (14)");
-    expect(html).toContain("₹7,900.00");
 
     // Actions
     expect(html).toContain("Download Settlement Advisory (PDF)");

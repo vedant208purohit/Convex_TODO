@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -156,9 +156,27 @@ export function PhonePeOverviewView({
   const orgName = activeOrg?.name || "Bistrot de l'Aïna";
 
   const phonePeConnections = useQuery(api.paymentGateways.listConnections, { provider: "phonepe" });
-  const activeConnection =
-    phonePeConnections?.find((c) => c.provider === "phonepe" && c.status === "connected") ||
-    phonePeConnections?.[0];
+  const activeConnection = Array.isArray(phonePeConnections)
+    ? phonePeConnections.find((c) => c.provider === "phonepe" && c.status === "connected") ||
+    phonePeConnections[0]
+    : null;
+
+  const liveTxnData = useQuery(
+    api.paymentGateways.listTransactions,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe", limit: 20 } : "skip"
+  );
+  const liveRefundsData = useQuery(
+    api.paymentGateways.listRefunds,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
+  );
+  const liveSettlementsData = useQuery(
+    api.paymentGateways.listSettlements,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
+  );
+  const healthData = useQuery(
+    api.paymentGateways.getIntegrationHealthData,
+    { provider: "phonepe" }
+  );
 
   const envMode = activeConnection?.accountMode === "test" ? "Sandbox" : "Production";
   const mid =
@@ -175,7 +193,7 @@ export function PhonePeOverviewView({
   const [activeTab, setActiveTab] = useState<"Overview" | "Payments" | "Refunds" | "Settlements">("Overview");
 
   // Selection & Filtering
-  const [selectedTxnId, setSelectedTxnId] = useState<string>("TXN-9847102");
+  const [selectedTxnId, setSelectedTxnId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"all" | "Successful" | "Pending" | "Failed">("all");
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
 
@@ -190,16 +208,89 @@ export function PhonePeOverviewView({
   const [isRefundModalOpen, setIsRefundModalOpen] = useState(false);
   const [refundReason, setRefundReason] = useState("Customer Request");
 
-  // Derived Payments List
-  const paymentsList = DEFAULT_PAYMENTS;
-  const filteredPayments = paymentsList.filter((p) => {
-    if (activeTab === "Refunds") return p.status === "Refunded";
-    if (statusFilter === "all") return true;
-    return p.status === statusFilter;
-  });
+  // Real Payments List from Convex
+  const paymentsList: PaymentItem[] = useMemo(() => {
+    if (liveTxnData?.transactions && liveTxnData.transactions.length > 0) {
+      return liveTxnData.transactions.map((t: any): PaymentItem => {
+        const amountMinor = t.amountMinor || Math.round((t.amount || 0) * 100);
+        const amount = amountMinor / 100;
+        const statusMap: Record<string, any> = {
+          captured: "Successful",
+          succeeded: "Successful",
+          created: "Pending",
+          failed: "Failed",
+          refunded: "Refunded",
+          partially_refunded: "Refunded",
+        };
+        const rawOrderNum = t.metadata?.orderNumber;
+        const cleanOrderNum = rawOrderNum ? String(rawOrderNum).replace(/^[#\s]*(ORD-)?/i, "") : "";
+        const orderId = cleanOrderNum
+          ? `#ORD-${cleanOrderNum}`
+          : t.internalOrderId
+            ? `#ORD-${String(t.internalOrderId).slice(-4).toUpperCase()}`
+            : "#ORD-8891";
+        const orderType = t.metadata?.orderType || t.orderType || "DineIn";
+        const channelBadge =
+          orderType === "Delivery"
+            ? "Online Delivery"
+            : orderType === "TakeAway" || orderType === "Takeaway"
+              ? "Takeaway"
+              : "Dine-in";
+        const channelDetail =
+          orderType === "Delivery"
+            ? "Online Direct"
+            : orderType === "TakeAway" || orderType === "Takeaway"
+              ? "Counter Kiosk"
+              : `Table ${t.metadata?.table || "1"}`;
+        const method =
+          t.paymentMethod === "card"
+            ? "PhonePe Cards"
+            : t.paymentMethod === "dynamic_qr"
+              ? "PhonePe QR"
+              : "PhonePe UPI";
 
-  const selectedPayment =
-    paymentsList.find((p) => p.id === selectedTxnId) || paymentsList[0];
+        return {
+          id: t.providerPaymentId || `TXN-${t._id.slice(-7)}`,
+          orderId,
+          guestName: t.customerName || "Walk-in Guest",
+          guestPhone: t.customerPhone || "—",
+          amount,
+          status: statusMap[t.status] || "Pending",
+          timestamp: new Date(t.paidAt || t.createdAt).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          method,
+          channelBadge,
+          channelDetail,
+          phonePeTxnId: t.metadata?.phonePeTxnId || t.providerPaymentId || "—",
+          providerRef: t.providerOrderId || t.metadata?.providerRefId || t.metadata?.providerRef || t._id,
+          instrument: t.metadata?.paymentInstrument || `${method} (PhonePe App)`,
+          gatewayFee: "₹0.00 (MDR 0%)",
+          settledTo: "PhonePe Escrow Nodal A/C",
+          items: t.metadata?.items || [{ name: "Restaurant Order Items", quantity: 1, price: amount }],
+        };
+      });
+    }
+    return [];
+  }, [liveTxnData]);
+
+  const filteredPayments = useMemo(() => {
+    return paymentsList.filter((p: PaymentItem) => {
+      if (activeTab === "Refunds") return p.status === "Refunded";
+      if (statusFilter === "all") return true;
+      return p.status === statusFilter;
+    });
+  }, [paymentsList, activeTab, statusFilter]);
+
+  const selectedPayment = useMemo(() => {
+    return (
+      filteredPayments.find((p: PaymentItem) => p.id === selectedTxnId) ||
+      paymentsList.find((p: PaymentItem) => p.id === selectedTxnId) ||
+      paymentsList[0] ||
+      null
+    );
+  }, [filteredPayments, paymentsList, selectedTxnId]);
 
   // Actions
   const handleSyncNow = () => {
@@ -216,7 +307,7 @@ export function PhonePeOverviewView({
       const headers = "Payment ID,Order ID,Guest Name,Channel,Amount,Method,Status,Date\n";
       const rows = filteredPayments
         .map(
-          (p) =>
+          (p: PaymentItem) =>
             `"${p.id}","${p.orderId}","${p.guestName}","${p.channelBadge}",${p.amount},"${p.method}","${p.status}","${p.timestamp}"`
         )
         .join("\n");
@@ -246,6 +337,13 @@ export function PhonePeOverviewView({
       "success",
       `Dispatched webhook event for ${selectedPayment.id} to configured endpoint`
     );
+  };
+
+  const handleCopy = (text: string, label: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text);
+      showToast("Copied to clipboard", "success", `${label}: ${text}`);
+    }
   };
 
   const handleConfirmRefund = () => {
@@ -315,9 +413,8 @@ export function PhonePeOverviewView({
               >
                 <span
                   id="syncIcon"
-                  className={`material-symbols-outlined text-[16px] text-white transition-transform ${
-                    isSyncing ? "animate-spin" : ""
-                  }`}
+                  className={`material-symbols-outlined text-[16px] text-white transition-transform ${isSyncing ? "animate-spin" : ""
+                    }`}
                 >
                   sync
                 </span>
@@ -343,7 +440,7 @@ export function PhonePeOverviewView({
               >
                 <span>Payments</span>
                 <span className="bg-[#faf2ee] text-[#1c1b1b] text-[10px] font-semibold px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  1,482
+                  {liveTxnData?.total ?? 0}
                 </span>
               </button>
               <button
@@ -353,7 +450,7 @@ export function PhonePeOverviewView({
               >
                 <span>Refunds</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  18
+                  {liveRefundsData?.total ?? 0}
                 </span>
               </button>
               <button
@@ -363,7 +460,7 @@ export function PhonePeOverviewView({
               >
                 <span>Settlements</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  14
+                  {liveSettlementsData?.total ?? 0}
                 </span>
               </button>
               <button
@@ -390,10 +487,12 @@ export function PhonePeOverviewView({
               </div>
             </div>
             <div className="mt-3">
-              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">₹4,82,650</div>
+              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">
+                {liveTxnData?.kpis?.successful?.formattedAmount || "₹0.00"}
+              </div>
               <div className="mt-1 flex items-center gap-1 text-[11px] text-[#1c6434] font-medium">
                 <span className="material-symbols-outlined text-[14px]">trending_up</span>
-                <span>+12.4% vs last week</span>
+                <span>Gross settled sales</span>
               </div>
             </div>
           </div>
@@ -409,9 +508,11 @@ export function PhonePeOverviewView({
               </div>
             </div>
             <div className="mt-3">
-              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">1,418</div>
+              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">
+                {liveTxnData?.kpis?.successful?.count ?? 0}
+              </div>
               <div className="mt-1 text-[11px] text-[#645d58] font-medium">
-                <span className="text-[#1c6434] font-semibold">95.7%</span> success rate
+                <span className="text-[#1c6434] font-semibold">{liveTxnData?.kpis?.successRate ?? 100}%</span> success rate
               </div>
             </div>
           </div>
@@ -427,7 +528,9 @@ export function PhonePeOverviewView({
               </div>
             </div>
             <div className="mt-3">
-              <div className="font-headline text-2xl font-bold text-rose-700 tracking-tight">42</div>
+              <div className="font-headline text-2xl font-bold text-rose-700 tracking-tight">
+                {liveTxnData?.kpis?.failed?.count ?? 0}
+              </div>
               <div className="mt-1 text-[11px] text-[#645d58]">Auto-retry enabled</div>
             </div>
           </div>
@@ -443,7 +546,9 @@ export function PhonePeOverviewView({
               </div>
             </div>
             <div className="mt-3">
-              <div className="font-headline text-2xl font-bold text-amber-800 tracking-tight">22</div>
+              <div className="font-headline text-2xl font-bold text-amber-800 tracking-tight">
+                {liveTxnData?.kpis?.pending?.count ?? 0}
+              </div>
               <div className="mt-1 text-[11px] text-[#645d58]">Awaiting app confirmation</div>
             </div>
           </div>
@@ -459,7 +564,9 @@ export function PhonePeOverviewView({
               </div>
             </div>
             <div className="mt-3">
-              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">1,482</div>
+              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">
+                {liveTxnData?.kpis?.total?.count ?? 0}
+              </div>
               <div className="mt-1 text-[11px] text-[#645d58]">POS, Online &amp; Kiosk</div>
             </div>
           </div>
@@ -473,18 +580,18 @@ export function PhonePeOverviewView({
             </div>
             <div>
               <div className="text-xs font-headline font-semibold text-[#1c1b1b] flex items-center gap-2 flex-wrap">
-                <span>Webhook Health: Operational</span>
+                <span>Webhook Health: {healthData?.webhook?.status === "healthy" ? "Operational" : healthData?.webhook?.status === "awaiting_events" ? "Awaiting Events" : "Configured"}</span>
                 <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[#faf2ee] text-[#645d58] border border-[#e0d8d5]/60">
-                  https://api.prestpos.internal/v1/phonepe/webhook
+                  {typeof window !== "undefined" && window.location?.origin ? `${window.location.origin}/api/phonepe/webhook` : "/api/phonepe/webhook"}
                 </span>
               </div>
               <p className="text-[11px] text-[#645d58] mt-0.5">
-                HMAC-SHA256 signature verification active • Average latency 68ms • Server synced
+                HMAC-SHA256 signature verification active • PhonePe V2 OAuth2 Server synced
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2 self-end sm:self-auto text-[11px] text-[#645d58] font-mono">
-            <span>Last ping: 8s ago</span>
+            <span>Last ping: {healthData?.webhook?.lastProcessedAt ? `${new Date(healthData.webhook.lastProcessedAt).toLocaleTimeString()}` : "Active"}</span>
             <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
           </div>
         </div>
@@ -525,9 +632,8 @@ export function PhonePeOverviewView({
                           setStatusFilter("all");
                           setIsFilterDropdownOpen(false);
                         }}
-                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${
-                          statusFilter === "all" ? "font-semibold text-[#1e1b19]" : "text-[#645d58]"
-                        }`}
+                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${statusFilter === "all" ? "font-semibold text-[#1e1b19]" : "text-[#645d58]"
+                          }`}
                       >
                         All Statuses
                       </button>
@@ -537,9 +643,8 @@ export function PhonePeOverviewView({
                           setStatusFilter("Successful");
                           setIsFilterDropdownOpen(false);
                         }}
-                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${
-                          statusFilter === "Successful" ? "font-semibold text-emerald-800" : "text-[#645d58]"
-                        }`}
+                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${statusFilter === "Successful" ? "font-semibold text-emerald-800" : "text-[#645d58]"
+                          }`}
                       >
                         Successful
                       </button>
@@ -549,9 +654,8 @@ export function PhonePeOverviewView({
                           setStatusFilter("Pending");
                           setIsFilterDropdownOpen(false);
                         }}
-                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${
-                          statusFilter === "Pending" ? "font-semibold text-amber-800" : "text-[#645d58]"
-                        }`}
+                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${statusFilter === "Pending" ? "font-semibold text-amber-800" : "text-[#645d58]"
+                          }`}
                       >
                         Pending
                       </button>
@@ -561,9 +665,8 @@ export function PhonePeOverviewView({
                           setStatusFilter("Failed");
                           setIsFilterDropdownOpen(false);
                         }}
-                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${
-                          statusFilter === "Failed" ? "font-semibold text-red-800" : "text-[#645d58]"
-                        }`}
+                        className={`w-full text-left px-3 py-1.5 hover:bg-[#faf2ee] ${statusFilter === "Failed" ? "font-semibold text-red-800" : "text-[#645d58]"
+                          }`}
                       >
                         Failed
                       </button>
@@ -597,98 +700,115 @@ export function PhonePeOverviewView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e0d8d5]/40">
-                  {filteredPayments.map((p) => {
-                    const isSelected = p.id === selectedPayment.id;
-                    return (
-                      <tr
-                        key={p.id}
-                        onClick={() => setSelectedTxnId(p.id)}
-                        className={`transition-colors cursor-pointer ${
-                          isSelected
+                  {filteredPayments.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-[#645d58]">
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <span className="material-symbols-outlined text-4xl text-[#645d58]/40">
+                            receipt_long
+                          </span>
+                          <span className="font-headline font-semibold text-sm text-[#1c1b1b]">
+                            No PhonePe payments recorded yet
+                          </span>
+                          <span className="text-xs text-[#645d58] max-w-sm">
+                            Live stream payments from dining room POS &amp; online ordering will appear here automatically.
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPayments.map((p: PaymentItem) => {
+                      const isSelected = selectedPayment ? p.id === selectedPayment.id : false;
+                      return (
+                        <tr
+                          key={p.id}
+                          onClick={() => setSelectedTxnId(p.id)}
+                          className={`transition-colors cursor-pointer ${isSelected
                             ? "bg-[#faf2ee]/80 hover:bg-[#faf2ee] border-l-2 border-l-[#060607]"
                             : "hover:bg-[#faf2ee]/50"
-                        }`}
-                      >
-                        <td className="py-3 px-4">
-                          <div className="font-mono text-[11px] font-semibold text-[#1e1b19]">{p.id}</div>
-                          <div className="font-headline text-[11px] text-[#645d58]">{p.orderId}</div>
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="font-medium text-[#1e1b19]">{p.guestName}</div>
-                          <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[10px] font-medium bg-[#f4ece8] border border-[#e0d8d5] text-[#1e1b19]">
-                            {p.channelBadge}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-right font-headline text-[13px] font-bold text-[#1e1b19]">
-                          ₹{p.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="inline-flex items-center gap-1 text-[11px] text-[#645d58] font-medium">
-                            {p.method === "PhonePe UPI" || p.method === "PhonePe QR" ? (
-                              <span className="material-symbols-outlined text-[15px] text-[#5f259f]">qr_code_2</span>
-                            ) : p.method === "PhonePe Cards" ? (
-                              <span className="material-symbols-outlined text-[15px]">credit_card</span>
-                            ) : (
-                              <span className="material-symbols-outlined text-[15px]">account_balance</span>
+                            }`}
+                        >
+                          <td className="py-3 px-4">
+                            <div className="font-mono text-[11px] font-semibold text-[#1e1b19]">{p.id}</div>
+                            <div className="font-headline text-[11px] text-[#645d58]">{p.orderId}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-medium text-[#1e1b19]">{p.guestName}</div>
+                            <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[10px] font-medium bg-[#f4ece8] border border-[#e0d8d5] text-[#1e1b19]">
+                              {p.channelBadge}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right font-headline text-[13px] font-bold text-[#1e1b19]">
+                            ₹{p.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="inline-flex items-center gap-1 text-[11px] text-[#645d58] font-medium">
+                              {p.method === "PhonePe UPI" || p.method === "PhonePe QR" ? (
+                                <span className="material-symbols-outlined text-[15px] text-[#5f259f]">qr_code_2</span>
+                              ) : p.method === "PhonePe Cards" ? (
+                                <span className="material-symbols-outlined text-[15px]">credit_card</span>
+                              ) : (
+                                <span className="material-symbols-outlined text-[15px]">account_balance</span>
+                              )}
+                              <span>{p.method}</span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            {p.status === "Successful" && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#e7f3eb] text-[#1c6434] border border-[#d1e7d8]">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mr-1" />
+                                Successful
+                              </span>
                             )}
-                            <span>{p.method}</span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          {p.status === "Successful" && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#e7f3eb] text-[#1c6434] border border-[#d1e7d8]">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mr-1" />
-                              Successful
-                            </span>
-                          )}
-                          {p.status === "Pending" && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1 animate-ping" />
-                              Pending
-                            </span>
-                          )}
-                          {p.status === "Failed" && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-red-50 text-red-700 border border-red-200">
-                              <span className="w-1.5 h-1.5 rounded-full bg-red-600 mr-1" />
-                              Failed
-                            </span>
-                          )}
-                          {p.status === "Refunded" && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-stone-100 text-stone-700 border border-stone-200">
-                              <span className="w-1.5 h-1.5 rounded-full bg-stone-500 mr-1" />
-                              Refunded
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          {isSelected ? (
-                            <button
-                              type="button"
-                              className="font-headline font-semibold text-[11px] text-[#060607] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
-                            >
-                              <span>Active</span>
-                              <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="font-headline font-semibold text-[11px] text-[#645d58] hover:text-[#1e1b19] inline-flex items-center gap-0.5 cursor-pointer"
-                            >
-                              <span>View</span>
-                              <span className="material-symbols-outlined text-[14px]">chevron_right</span>
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                            {p.status === "Pending" && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1 animate-ping" />
+                                Pending
+                              </span>
+                            )}
+                            {p.status === "Failed" && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-red-50 text-red-700 border border-red-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-red-600 mr-1" />
+                                Failed
+                              </span>
+                            )}
+                            {p.status === "Refunded" && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-stone-100 text-stone-700 border border-stone-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-stone-500 mr-1" />
+                                Refunded
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {isSelected ? (
+                              <button
+                                type="button"
+                                className="font-headline font-semibold text-[11px] text-[#060607] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                              >
+                                <span>Active</span>
+                                <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="font-headline font-semibold text-[11px] text-[#645d58] hover:text-[#1e1b19] inline-flex items-center gap-0.5 cursor-pointer"
+                              >
+                                <span>View</span>
+                                <span className="material-symbols-outlined text-[14px]">chevron_right</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
 
             {/* Table Footer */}
             <div className="p-4 bg-[#faf2ee]/50 border-t border-[#e0d8d5]/60 flex items-center justify-between text-[11px] text-[#645d58]">
-              <span>Showing recent {filteredPayments.length} of 1,482 restaurant transactions</span>
+              <span>Showing recent {filteredPayments.length} of {liveTxnData?.total ?? paymentsList.length} restaurant transactions</span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -709,160 +829,201 @@ export function PhonePeOverviewView({
           </div>
 
           {/* Right 5 Cols: Transaction Details Drawer / Embedded Panel */}
-          <div className="lg:col-span-5 bg-white border border-[#e0d8d5] rounded-2xl shadow-xs overflow-hidden flex flex-col">
-            {/* Drawer Header */}
-            <div className="p-5 pb-4 border-b border-[#e0d8d5]/60 flex items-center justify-between bg-white">
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-[#faf2ee] border border-[#e0d8d5] flex items-center justify-center text-[#1e1b19]">
-                  <span className="material-symbols-outlined text-[16px]">receipt</span>
+          {selectedPayment ? (
+            <div className="lg:col-span-5 bg-white border border-[#e0d8d5] rounded-2xl shadow-xs overflow-hidden flex flex-col">
+              {/* Drawer Header */}
+              <div className="p-5 pb-4 border-b border-[#e0d8d5]/60 flex items-center justify-between bg-white">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-[#faf2ee] border border-[#e0d8d5] flex items-center justify-center text-[#1e1b19]">
+                    <span className="material-symbols-outlined text-[16px]">receipt</span>
+                  </div>
+                  <div>
+                    <h3 className="font-headline text-sm font-semibold text-[#1e1b19]">Payment Details</h3>
+                    <div className="flex items-center gap-1 text-[10px] font-mono text-[#645d58]">
+                      <span className="truncate max-w-[140px] sm:max-w-[180px]">{selectedPayment.id}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(selectedPayment.id, "Payment ID")}
+                        className="text-[#645d58] hover:text-[#1e1b19] cursor-pointer"
+                        title="Copy Payment ID"
+                      >
+                        <span className="material-symbols-outlined text-[13px]">content_copy</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-headline text-sm font-semibold text-[#1e1b19]">Payment Details</h3>
-                  <span className="text-[10px] font-mono text-[#645d58]">{selectedPayment.id}</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
-                    selectedPayment.status === "Successful"
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${selectedPayment.status === "Successful"
                       ? "bg-[#e7f3eb] text-[#1c6434] border border-[#d1e7d8]"
                       : selectedPayment.status === "Pending"
-                      ? "bg-amber-50 text-amber-800 border border-amber-200"
-                      : "bg-red-50 text-red-700 border border-red-200"
-                  }`}
-                >
-                  {selectedPayment.status}
-                </span>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-5">
-              {/* Large Amount Display */}
-              <div className="p-4 rounded-xl bg-[#faf2ee] border border-[#e0d8d5] flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] font-headline uppercase tracking-wider text-[#645d58] font-semibold">
-                    Captured Amount
-                  </span>
-                  <div className="font-editorial text-3xl text-[#1e1b19] font-normal tracking-tight mt-0.5">
-                    ₹{selectedPayment.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </div>
-                  <span className="text-[11px] text-[#1c6434] font-medium flex items-center gap-1 mt-0.5">
-                    <span className="material-symbols-outlined text-[13px]">verified</span>
-                    Instant Bank Settlement Authorized
+                        ? "bg-amber-50 text-amber-800 border border-amber-200"
+                        : "bg-red-50 text-red-700 border border-red-200"
+                      }`}
+                  >
+                    {selectedPayment.status}
                   </span>
                 </div>
-                {selectedPayment.status === "Successful" && (
+              </div>
+
+              <div className="p-5 space-y-5">
+                {/* Large Amount Display */}
+                <div className="p-4 rounded-xl bg-[#faf2ee] border border-[#e0d8d5] flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-headline uppercase tracking-wider text-[#645d58] font-semibold">
+                      Captured Amount
+                    </span>
+                    <div className="font-editorial text-3xl text-[#1e1b19] font-normal tracking-tight mt-0.5">
+                      ₹{selectedPayment.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </div>
+                    <span className="text-[11px] text-[#1c6434] font-medium flex items-center gap-1 mt-0.5">
+                      <span className="material-symbols-outlined text-[13px]">verified</span>
+                      Instant Bank Settlement Authorized
+                    </span>
+                  </div>
+                  {selectedPayment.status === "Successful" && (
+                    <button
+                      type="button"
+                      onClick={() => setIsRefundModalOpen(true)}
+                      className="px-3 py-1.5 rounded-lg border border-[#e0d8d5] bg-white text-[#1e1b19] text-xs font-headline font-semibold hover:bg-[#faf2ee] transition-colors shadow-2xs cursor-pointer"
+                    >
+                      Issue Refund
+                    </button>
+                  )}
+                </div>
+
+                {/* Linked Restaurant Order Details */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-headline font-semibold text-[#1e1b19] uppercase tracking-wider">
+                      Linked Restaurant Order
+                    </span>
+                    <a
+                      href="#"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        showToast("Navigating to KOT View", "info", selectedPayment.orderId);
+                      }}
+                      className="text-[11px] font-semibold text-[#060607] hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <span>Open KOT</span>
+                      <span className="material-symbols-outlined text-[13px]">open_in_new</span>
+                    </a>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-[#e0d8d5] bg-white space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-[#1e1b19]">Order {selectedPayment.orderId}</span>
+                      <span className="px-2 py-0.5 rounded-md bg-[#faf2ee] border border-[#e0d8d5] text-[11px] text-[#1e1b19] font-medium">
+                        {selectedPayment.channelDetail}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#645d58] flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[14px]">person</span>
+                      <span>
+                        Customer: {selectedPayment.guestName} ({selectedPayment.guestPhone})
+                      </span>
+                    </div>
+                    {/* Ordered Food Items preview */}
+                    <div className="pt-2 border-t border-[#e0d8d5]/60 space-y-1">
+                      {selectedPayment.items.map((item: any, idx: number) => (
+                        <div key={idx} className="flex justify-between text-[11px]">
+                          <span className="text-[#1e1b19]">
+                            {item.name} × {item.quantity}
+                          </span>
+                          <span className="font-mono text-[#645d58]">
+                            ₹{item.price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* PhonePe Payment Gateway Specs */}
+                <div className="space-y-2">
+                  <span className="text-xs font-headline font-semibold text-[#1e1b19] uppercase tracking-wider">
+                    Gateway Telemetry
+                  </span>
+                  <div className="rounded-xl border border-[#e0d8d5] p-3.5 bg-[#faf2ee]/60 space-y-2 font-mono text-[11px]">
+                    <div className="flex justify-between items-center py-0.5 gap-2">
+                      <span className="text-[#645d58] font-sans shrink-0">PhonePe Txn ID</span>
+                      <div className="flex items-center gap-1 min-w-0 justify-end">
+                        <span className="text-[#1e1b19] font-semibold truncate max-w-[150px] sm:max-w-[200px]" title={selectedPayment.phonePeTxnId}>{selectedPayment.phonePeTxnId}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedPayment.phonePeTxnId, "PhonePe Txn ID")}
+                          className="text-[#645d58] hover:text-[#1e1b19] cursor-pointer shrink-0"
+                          title="Copy Txn ID"
+                        >
+                          <span className="material-symbols-outlined text-[12px]">content_copy</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex justify-between items-center py-0.5 gap-2">
+                      <span className="text-[#645d58] font-sans shrink-0">Provider Reference</span>
+                      <div className="flex items-center gap-1 min-w-0 justify-end">
+                        <span className="text-[#1e1b19] truncate max-w-[150px] sm:max-w-[200px]" title={selectedPayment.providerRef}>{selectedPayment.providerRef}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedPayment.providerRef, "Provider Reference")}
+                          className="text-[#645d58] hover:text-[#1e1b19] cursor-pointer shrink-0"
+                          title="Copy Reference"
+                        >
+                          <span className="material-symbols-outlined text-[12px]">content_copy</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex justify-between items-center py-0.5">
+                      <span className="text-[#645d58] font-sans">Instrument</span>
+                      <span className="text-[#1e1b19] font-sans font-medium">{selectedPayment.instrument}</span>
+                    </div>
+                    <div className="flex justify-between items-center py-0.5">
+                      <span className="text-[#645d58] font-sans">Gateway Fee / MDR</span>
+                      <span className="text-[#1c6434] font-sans font-medium">{selectedPayment.gatewayFee}</span>
+                    </div>
+                    <div className="flex justify-between items-center py-0.5">
+                      <span className="text-[#645d58] font-sans">Settled to</span>
+                      <span className="text-[#1e1b19] font-sans">{selectedPayment.settledTo}</span>
+                    </div>
+                    <div className="flex justify-between items-center py-0.5 border-t border-[#e0d8d5]/60 pt-1.5">
+                      <span className="text-[#645d58] font-sans">Authorized Timestamp</span>
+                      <span className="text-[#645d58]">{selectedPayment.timestamp}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Bar */}
+                <div className="pt-2 flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsRefundModalOpen(true)}
-                    className="px-3 py-1.5 rounded-lg border border-[#e0d8d5] bg-white text-[#1e1b19] text-xs font-headline font-semibold hover:bg-[#faf2ee] transition-colors shadow-2xs cursor-pointer"
+                    onClick={handlePrintReceipt}
+                    className="flex-1 py-2 rounded-xl border border-[#e0d8d5] bg-white hover:bg-[#faf2ee] text-[#1e1b19] text-xs font-headline font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
                   >
-                    Issue Refund
+                    <span className="material-symbols-outlined text-[16px]">print</span>
+                    <span>Print Receipt</span>
                   </button>
-                )}
-              </div>
-
-              {/* Linked Restaurant Order Details */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-headline font-semibold text-[#1e1b19] uppercase tracking-wider">
-                    Linked Restaurant Order
-                  </span>
-                  <a
-                    href="#"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      showToast("Navigating to KOT View", "info", selectedPayment.orderId);
-                    }}
-                    className="text-[11px] font-semibold text-[#060607] hover:underline inline-flex items-center gap-0.5"
+                  <button
+                    type="button"
+                    onClick={handleResendWebhook}
+                    className="flex-1 py-2 rounded-xl bg-[#060607] hover:bg-black text-white text-xs font-headline font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
                   >
-                    <span>Open KOT</span>
-                    <span className="material-symbols-outlined text-[13px]">open_in_new</span>
-                  </a>
+                    <span className="material-symbols-outlined text-[16px]">send</span>
+                    <span>Resend Webhook</span>
+                  </button>
                 </div>
-                <div className="p-3.5 rounded-xl border border-[#e0d8d5] bg-white space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#1e1b19]">Order {selectedPayment.orderId}</span>
-                    <span className="px-2 py-0.5 rounded-md bg-[#faf2ee] border border-[#e0d8d5] text-[11px] text-[#1e1b19] font-medium">
-                      {selectedPayment.channelDetail}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#645d58] flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[14px]">person</span>
-                    <span>
-                      Customer: {selectedPayment.guestName} ({selectedPayment.guestPhone})
-                    </span>
-                  </div>
-                  {/* Ordered Food Items preview */}
-                  <div className="pt-2 border-t border-[#e0d8d5]/60 space-y-1">
-                    {selectedPayment.items.map((item, idx) => (
-                      <div key={idx} className="flex justify-between text-[11px]">
-                        <span className="text-[#1e1b19]">
-                          {item.name} × {item.quantity}
-                        </span>
-                        <span className="font-mono text-[#645d58]">
-                          ₹{item.price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* PhonePe Payment Gateway Specs */}
-              <div className="space-y-2">
-                <span className="text-xs font-headline font-semibold text-[#1e1b19] uppercase tracking-wider">
-                  Gateway Telemetry
-                </span>
-                <div className="rounded-xl border border-[#e0d8d5] p-3.5 bg-[#faf2ee]/60 space-y-2 font-mono text-[11px]">
-                  <div className="flex justify-between items-center py-0.5">
-                    <span className="text-[#645d58] font-sans">PhonePe Txn ID</span>
-                    <span className="text-[#1e1b19] font-semibold select-all">{selectedPayment.phonePeTxnId}</span>
-                  </div>
-                  <div className="flex justify-between items-center py-0.5">
-                    <span className="text-[#645d58] font-sans">Provider Reference</span>
-                    <span className="text-[#1e1b19] select-all">{selectedPayment.providerRef}</span>
-                  </div>
-                  <div className="flex justify-between items-center py-0.5">
-                    <span className="text-[#645d58] font-sans">Instrument</span>
-                    <span className="text-[#1e1b19] font-sans font-medium">{selectedPayment.instrument}</span>
-                  </div>
-                  <div className="flex justify-between items-center py-0.5">
-                    <span className="text-[#645d58] font-sans">Gateway Fee / MDR</span>
-                    <span className="text-[#1c6434] font-sans font-medium">{selectedPayment.gatewayFee}</span>
-                  </div>
-                  <div className="flex justify-between items-center py-0.5">
-                    <span className="text-[#645d58] font-sans">Settled to</span>
-                    <span className="text-[#1e1b19] font-sans">{selectedPayment.settledTo}</span>
-                  </div>
-                  <div className="flex justify-between items-center py-0.5 border-t border-[#e0d8d5]/60 pt-1.5">
-                    <span className="text-[#645d58] font-sans">Authorized Timestamp</span>
-                    <span className="text-[#645d58]">{selectedPayment.timestamp}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Bar */}
-              <div className="pt-2 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={handlePrintReceipt}
-                  className="flex-1 py-2 rounded-xl border border-[#e0d8d5] bg-white hover:bg-[#faf2ee] text-[#1e1b19] text-xs font-headline font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[16px]">print</span>
-                  <span>Print Receipt</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResendWebhook}
-                  className="flex-1 py-2 rounded-xl bg-[#060607] hover:bg-black text-white text-xs font-headline font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[16px]">send</span>
-                  <span>Resend Webhook</span>
-                </button>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="lg:col-span-5 bg-white border border-[#e0d8d5] rounded-2xl shadow-xs overflow-hidden flex flex-col p-8 items-center justify-center text-center">
+              <div className="w-12 h-12 rounded-xl bg-[#faf2ee] border border-[#e0d8d5] flex items-center justify-center text-[#645d58] mb-3">
+                <span className="material-symbols-outlined text-[24px]">receipt_long</span>
+              </div>
+              <h3 className="font-headline text-sm font-semibold text-[#1c1b1b]">No Payment Selected</h3>
+              <p className="text-xs text-[#645d58] max-w-xs mt-1">
+                Select a restaurant payment from the live stream to inspect customer details, order items, and gateway telemetry.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Section 5: Gateway Configuration & Health Details */}

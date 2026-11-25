@@ -6,22 +6,25 @@ import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { PosShell } from "../PosShell";
 import { Toast, type ToastMessage } from "../Toast";
-import { DEFAULT_PHONEPE_TRANSACTIONS, type PaymentTransactionItem } from "./PhonePePaymentsView";
+import { type PaymentTransactionItem } from "./PhonePePaymentsView";
 
 export interface PhonePeCreateRefundViewProps {
   embeddedInMarketplace?: boolean;
   onBackToRefunds?: () => void;
   txnId?: string;
+  initialTransactionId?: string;
 }
 
 export function PhonePeCreateRefundView({
   embeddedInMarketplace = false,
   onBackToRefunds,
   txnId: propTxnId,
+  initialTransactionId,
 }: PhonePeCreateRefundViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const activeTxnId = propTxnId || searchParams?.get("txnId") || searchParams?.get("id") || "";
+  const activeTxnId = propTxnId || initialTransactionId || searchParams?.get("txnId") || searchParams?.get("id") || "";
+  const retryRefundIdParam = searchParams?.get("retryRefundId") || "";
 
   // Organization Query
   const organizations = useQuery(api.organizations.list);
@@ -83,21 +86,23 @@ export function PhonePeCreateRefundView({
         };
       });
     }
-    return DEFAULT_PHONEPE_TRANSACTIONS;
+    return [];
   }, [liveTxnData]);
 
   // Selected Transaction
-  const [selectedTxn, setSelectedTxn] = useState<PaymentTransactionItem>(() => {
+  const [selectedTxn, setSelectedTxn] = useState<PaymentTransactionItem | null>(() => {
     const found = allTransactions.find((t) => t.id === activeTxnId);
-    return found || allTransactions[0];
+    return found || (allTransactions.length > 0 ? allTransactions[0] : null);
   });
 
   useEffect(() => {
     if (activeTxnId) {
       const match = allTransactions.find((t) => t.id === activeTxnId);
       if (match) setSelectedTxn(match);
+    } else if (!selectedTxn && allTransactions.length > 0) {
+      setSelectedTxn(allTransactions[0]);
     }
-  }, [activeTxnId, allTransactions]);
+  }, [activeTxnId, allTransactions, selectedTxn]);
 
   // Refund State
   const [refundMode, setRefundMode] = useState<"full" | "partial">("full");
@@ -109,8 +114,8 @@ export function PhonePeCreateRefundView({
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   // Computed Financials
-  const originalAmount = selectedTxn.amount;
-  const previouslyRefunded = selectedTxn.status === "Partially Refunded" ? 500.0 : 0.0;
+  const originalAmount = selectedTxn?.amount || 0;
+  const previouslyRefunded = selectedTxn?.status === "Partially Refunded" ? 500.0 : 0.0;
   const remainingRefundable = Math.max(0, originalAmount - previouslyRefunded);
 
   // Sync partial amount default on mode toggle
@@ -127,6 +132,9 @@ export function PhonePeCreateRefundView({
 
   // Validation
   const validationError = useMemo(() => {
+    if (!selectedTxn) {
+      return "No transaction selected for refund.";
+    }
     if (selectedTxn.status === "Failed" || selectedTxn.status === "Cancelled") {
       return "This transaction cannot be refunded because it was not successfully captured.";
     }
@@ -158,6 +166,11 @@ export function PhonePeCreateRefundView({
       return;
     }
 
+    if (!selectedTxn) {
+      setToast({ message: "No transaction selected for refund.", type: "error" });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const amountPaise = Math.round(effectiveRefundAmount * 100);
@@ -167,11 +180,14 @@ export function PhonePeCreateRefundView({
         body: JSON.stringify({
           payment_id: selectedTxn.id,
           amount: amountPaise,
+          retryRefundId: retryRefundIdParam || undefined,
           reason: reason === "Other" ? customReason : reason,
           notes: {
             auditNote,
             orderId: selectedTxn.orderId,
             refundMode,
+            originalMerchantOrderId: selectedTxn.providerRefId || selectedTxn.phonePeTxnId || selectedTxn.id,
+            retryOfRefundId: retryRefundIdParam || undefined,
           },
         }),
       });
@@ -201,11 +217,73 @@ export function PhonePeCreateRefundView({
     }
   };
 
-  return (
-    <PosShell title="Payment Integrations" subtitle="PhonePe PG Refund Creation">
-      {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
-
+  if (!selectedTxn) {
+    const emptyContent = (
       <div className="w-full bg-[#fff8f5] min-h-screen px-4 sm:px-8 pb-16 font-sans text-[#1c1b1b]">
+        <div className="max-w-5xl mx-auto flex flex-col space-y-6 pt-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs text-[#645d58] font-medium font-headline">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="hover:text-[#1c1b1b] transition-colors cursor-pointer"
+              >
+                PhonePe PG
+              </button>
+              <span>/</span>
+              <button
+                type="button"
+                onClick={handleBack}
+                className="hover:text-[#1c1b1b] transition-colors cursor-pointer"
+              >
+                Refunds
+              </button>
+              <span>/</span>
+              <span className="text-[#1c1b1b] font-semibold">Create Order Refund</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleBack}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#e0d8d5] text-xs font-medium text-[#1c1b1b] hover:bg-[#faf2ee] transition-colors shadow-2xs cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px] text-[#645d58]">arrow_back</span>
+              <span>Back to Refunds</span>
+            </button>
+          </div>
+
+          <div className="bg-white rounded-xl p-12 border border-[#e0d8d5]/60 flex flex-col items-center justify-center text-center">
+            <div className="w-12 h-12 rounded-full bg-[#f4ece8] flex items-center justify-center text-[#645d58] mb-3">
+              <span className="material-symbols-outlined text-2xl">receipt_long</span>
+            </div>
+            <h3 className="font-headline font-semibold text-base text-[#1e1b19] mb-1">
+              No Captured Payments Found
+            </h3>
+            <p className="text-xs text-[#645d58] max-w-md mb-6">
+              There are no captured PhonePe transactions available to refund in this store yet. When customers pay via PhonePe, transactions will appear here for refund processing.
+            </p>
+            <button
+              type="button"
+              onClick={handleBack}
+              className="px-4 py-2 rounded-lg bg-[#060607] text-white font-medium text-xs hover:bg-black transition-colors cursor-pointer"
+            >
+              Return to Refunds List
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+
+    if (embeddedInMarketplace) return emptyContent;
+    return (
+      <PosShell title="Payment Integrations" subtitle="PhonePe PG Refund Creation">
+        {emptyContent}
+      </PosShell>
+    );
+  }
+
+  const content = (
+    <div className="w-full bg-[#fff8f5] min-h-screen px-4 sm:px-8 pb-16 font-sans text-[#1c1b1b]">
         <div className="max-w-5xl mx-auto flex flex-col space-y-6 pt-6">
           {/* Breadcrumb & Navigation */}
           <div className="flex items-center justify-between">
@@ -547,6 +625,21 @@ export function PhonePeCreateRefundView({
           </div>
         </div>
       </div>
+  );
+
+  if (embeddedInMarketplace) {
+    return (
+      <>
+        {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
+        {content}
+      </>
+    );
+  }
+
+  return (
+    <PosShell title="Payment Integrations" subtitle="PhonePe PG Refund Creation">
+      {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
+      {content}
     </PosShell>
   );
 }

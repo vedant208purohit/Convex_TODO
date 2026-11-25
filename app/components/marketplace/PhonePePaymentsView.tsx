@@ -210,9 +210,10 @@ export function PhonePePaymentsView({
 
   // Real PhonePe Connection
   const phonePeConnections = useQuery(api.paymentGateways.listConnections, { provider: "phonepe" });
-  const activeConnection =
-    phonePeConnections?.find((c) => c.provider === "phonepe" && c.status === "connected") ||
-    phonePeConnections?.[0];
+  const activeConnection = Array.isArray(phonePeConnections)
+    ? phonePeConnections.find((c) => c.provider === "phonepe" && c.status === "connected") ||
+    phonePeConnections[0]
+    : null;
 
   const envMode = activeConnection?.accountMode === "test" ? "Sandbox" : "Production";
 
@@ -221,8 +222,16 @@ export function PhonePePaymentsView({
     api.paymentGateways.listTransactions,
     activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
   );
+  const liveRefundsData = useQuery(
+    api.paymentGateways.listRefunds,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
+  );
+  const liveSettlementsData = useQuery(
+    api.paymentGateways.listSettlements,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
+  );
 
-  // Use real transactions if they exist; allow fallback to demo seed when zero records
+  // Use real transactions from Convex; empty array when zero records
   const allTransactions: PaymentTransactionItem[] = useMemo(() => {
     if (liveTxnData?.transactions && liveTxnData.transactions.length > 0) {
       return liveTxnData.transactions.map((t: any): PaymentTransactionItem => {
@@ -240,21 +249,23 @@ export function PhonePePaymentsView({
           t.metadata?.orderType === "TakeAway"
             ? "Takeaway"
             : t.metadata?.orderType === "Delivery" || t.metadata?.orderType === "ScheduledDelivery"
-            ? "Online Delivery"
-            : "Dine-in";
+              ? "Online Delivery"
+              : "Dine-in";
 
-        const orderIdFormatted = t.metadata?.orderNumber
-          ? `#ORD-${t.metadata.orderNumber}`
+        const rawOrderNum = t.metadata?.orderNumber;
+        const cleanOrderNum = rawOrderNum ? String(rawOrderNum).replace(/^[#\s]*(ORD-)?/i, "") : "";
+        const orderIdFormatted = cleanOrderNum
+          ? `#ORD-${cleanOrderNum}`
           : `#ORD-${String(t.internalOrderId || "").slice(-4) || "8891"}`;
 
         const methodFormatted =
           t.paymentMethod === "card"
             ? "PhonePe Cards"
             : t.paymentMethod === "dynamic_qr"
-            ? "PhonePe Dynamic QR"
-            : t.paymentMethod === "netbanking"
-            ? "NetBanking"
-            : "PhonePe UPI Intent";
+              ? "PhonePe Dynamic QR"
+              : t.paymentMethod === "netbanking"
+                ? "NetBanking"
+                : "PhonePe UPI Intent";
 
         return {
           id: t.providerPaymentId || `TXN-${t._id.slice(-7)}`,
@@ -288,7 +299,7 @@ export function PhonePePaymentsView({
         };
       });
     }
-    return DEFAULT_PHONEPE_TRANSACTIONS;
+    return [];
   }, [liveTxnData]);
 
   // Filter States
@@ -302,8 +313,9 @@ export function PhonePePaymentsView({
   const pageSize = 10;
 
   // Selection & Details Drawer State
-  const [selectedTxnId, setSelectedTxnId] = useState<string>("TXN-9847102");
-  const [isDetailsDrawerOpen, setIsDetailsDrawerOpen] = useState(false);
+  const txnIdFromUrl = searchParams?.get("txnId");
+  const [selectedTxnId, setSelectedTxnId] = useState<string>(txnIdFromUrl || "TXN-9847102");
+  const [isDetailsDrawerOpen, setIsDetailsDrawerOpen] = useState(Boolean(txnIdFromUrl));
 
   // Sync state & Toast
   const [isSyncing, setIsSyncing] = useState(false);
@@ -378,7 +390,7 @@ export function PhonePePaymentsView({
       filteredTransactions.find((t) => t.id === selectedTxnId) ||
       allTransactions.find((t) => t.id === selectedTxnId) ||
       allTransactions[0] ||
-      DEFAULT_PHONEPE_TRANSACTIONS[0]
+      null
     );
   }, [filteredTransactions, allTransactions, selectedTxnId]);
 
@@ -430,6 +442,13 @@ export function PhonePePaymentsView({
       router.push(`/marketplace?flow=phonepe-refund-create&txnId=${selectedTransaction.id}`, { scroll: false });
     } else {
       router.push(`/marketplace/phonepe/refunds?txnId=${selectedTransaction.id}`);
+    }
+  };
+
+  const handleCopy = (text: string, label: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text);
+      setToast({ message: `${label} copied to clipboard!`, type: "success" });
     }
   };
 
@@ -488,9 +507,8 @@ export function PhonePePaymentsView({
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#060607] text-white font-medium text-xs hover:bg-black transition-colors shadow-2xs cursor-pointer disabled:opacity-60"
               >
                 <span
-                  className={`material-symbols-outlined text-[16px] text-white transition-transform ${
-                    isSyncing ? "animate-spin" : ""
-                  }`}
+                  className={`material-symbols-outlined text-[16px] text-white transition-transform ${isSyncing ? "animate-spin" : ""
+                    }`}
                 >
                   sync
                 </span>
@@ -516,7 +534,7 @@ export function PhonePePaymentsView({
               >
                 <span>Payments</span>
                 <span className="bg-[#faf2ee] text-[#1c1b1b] text-[10px] font-semibold px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  {allTransactions.length}
+                  {liveTxnData?.total ?? allTransactions.length}
                 </span>
               </button>
               <button
@@ -526,7 +544,7 @@ export function PhonePePaymentsView({
               >
                 <span>Refunds</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  18
+                  {liveRefundsData?.total ?? 0}
                 </span>
               </button>
               <button
@@ -536,7 +554,7 @@ export function PhonePePaymentsView({
               >
                 <span>Settlements</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  14
+                  {liveSettlementsData?.total ?? 0}
                 </span>
               </button>
               <button
@@ -689,11 +707,10 @@ export function PhonePePaymentsView({
                             setSelectedTxnId(txn.id);
                             setIsDetailsDrawerOpen(true);
                           }}
-                          className={`transition-colors cursor-pointer ${
-                            isSelected
-                              ? "bg-[#faf2ee]/90 ring-1 ring-inset ring-[#060607]/20 border-l-2 border-l-[#060607]"
-                              : "hover:bg-[#faf2ee]/50"
-                          }`}
+                          className={`transition-colors cursor-pointer ${isSelected
+                            ? "bg-[#faf2ee]/90 ring-1 ring-inset ring-[#060607]/20 border-l-2 border-l-[#060607]"
+                            : "hover:bg-[#faf2ee]/50"
+                            }`}
                         >
                           <td className="py-3 px-4 font-mono font-medium text-[#060607]">{txn.id}</td>
                           <td className="py-3 px-3 font-mono font-semibold text-[#1c1b1b]">{txn.orderId}</td>
@@ -810,11 +827,10 @@ export function PhonePePaymentsView({
                       key={pNum}
                       type="button"
                       onClick={() => setCurrentPage(pNum)}
-                      className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
-                        currentPage === pNum
-                          ? "bg-[#060607] text-white"
-                          : "bg-white text-[#1c1b1b] hover:bg-[#faf2ee] border border-[#e0d8d5]/60"
-                      }`}
+                      className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${currentPage === pNum
+                        ? "bg-[#060607] text-white"
+                        : "bg-white text-[#1c1b1b] hover:bg-[#faf2ee] border border-[#e0d8d5]/60"
+                        }`}
                     >
                       {pNum}
                     </button>
@@ -841,26 +857,53 @@ export function PhonePePaymentsView({
               className="absolute inset-0 bg-black/30 backdrop-blur-xs transition-opacity"
               onClick={() => setIsDetailsDrawerOpen(false)}
             />
-            <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
-              <div className="w-screen max-w-md bg-white shadow-2xl border-l border-[#e0d8d5] p-6 overflow-y-auto flex flex-col space-y-5 animate-in slide-in-from-right duration-200">
+            <div className="fixed inset-y-0 right-0 max-w-full flex pl-6 sm:pl-10">
+              <div className="w-screen max-w-lg sm:max-w-xl bg-white shadow-2xl border-l border-[#e0d8d5] p-6 overflow-y-auto overflow-x-hidden flex flex-col space-y-5 animate-in slide-in-from-right duration-200">
                 {/* Panel Header */}
-                <div className="flex items-center justify-between pb-3.5 border-b border-[#e0d8d5]/50">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#5f259f] flex items-center justify-center text-white font-bold text-xs">
+                <div className="flex items-center justify-between pb-3.5 border-b border-[#e0d8d5]/50 gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-[#5f259f] flex items-center justify-center text-white font-bold text-xs shrink-0">
                       पे
                     </div>
-                    <div>
-                      <h2 className="font-headline font-semibold text-sm text-[#1c1b1b] leading-tight">
+                    <div className="min-w-0">
+                      <h2 className="font-headline font-semibold text-sm text-[#1c1b1b] leading-tight truncate">
                         Transaction Details
                       </h2>
-                      <span className="font-mono text-[10px] text-[#645d58]">
-                        {selectedTransaction.id} · {selectedTransaction.serverStaff}
-                      </span>
+                      <div className="flex items-center gap-1 font-mono text-[10px] text-[#645d58] truncate">
+                        <span className="truncate max-w-[150px] sm:max-w-[200px]" title={selectedTransaction.id}>
+                          {selectedTransaction.id}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedTransaction.id, "Transaction ID")}
+                          className="text-[#645d58] hover:text-[#1c1b1b] cursor-pointer shrink-0"
+                          title="Copy Transaction ID"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">content_copy</span>
+                        </button>
+                        {selectedTransaction.serverStaff && (
+                          <span className="shrink-0">· {selectedTransaction.serverStaff}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200 uppercase">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase border ${selectedTransaction.status === "Completed"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : selectedTransaction.status === "Refunded" || selectedTransaction.status === "Partially Refunded"
+                        ? "bg-purple-50 text-purple-700 border-purple-200"
+                        : selectedTransaction.status === "Pending"
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : "bg-rose-50 text-rose-700 border-rose-200"
+                      }`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${selectedTransaction.status === "Completed"
+                        ? "bg-emerald-600"
+                        : selectedTransaction.status === "Refunded" || selectedTransaction.status === "Partially Refunded"
+                          ? "bg-purple-600"
+                          : selectedTransaction.status === "Pending"
+                            ? "bg-amber-600 animate-pulse"
+                            : "bg-rose-600"
+                        }`} />
                       {selectedTransaction.status.toUpperCase()}
                     </span>
                     <button
@@ -875,7 +918,7 @@ export function PhonePePaymentsView({
                 </div>
 
                 {/* Amount Callout */}
-                <div className="bg-[#faf2ee] p-3.5 rounded-xl border border-[#e0d8d5]/50 flex items-center justify-between">
+                <div className="bg-[#faf2ee] p-4 rounded-xl border border-[#e0d8d5]/50 flex items-center justify-between">
                   <div className="flex flex-col">
                     <span className="text-[10px] font-semibold text-[#645d58] uppercase tracking-wider font-headline">
                       Captured Amount
@@ -883,6 +926,12 @@ export function PhonePePaymentsView({
                     <span className="font-headline text-2xl font-bold text-[#1c1b1b]">
                       ₹{selectedTransaction.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
+                    {(selectedTransaction.status === "Refunded" || selectedTransaction.status === "Partially Refunded") && (
+                      <span className="text-[11px] text-purple-700 font-medium flex items-center gap-1 mt-0.5">
+                        <span className="material-symbols-outlined text-[13px]">history</span>
+                        Reversal processed for this order
+                      </span>
+                    )}
                   </div>
                   <div className="text-right flex flex-col items-end gap-1">
                     <span className="font-mono text-[10px] text-[#1c1b1b] px-2 py-0.5 rounded bg-white border border-[#e0d8d5]/50 font-semibold">
@@ -900,31 +949,43 @@ export function PhonePePaymentsView({
                     <span className="material-symbols-outlined text-[14px]">restaurant</span>
                     <span>Restaurant Order Linkage</span>
                   </div>
-                  <div className="bg-[#faf2ee]/40 rounded-lg p-3 border border-[#e0d8d5]/40 space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#645d58]">Restaurant Order ID</span>
-                      <span className="font-mono font-bold text-[#1c1b1b]">{selectedTransaction.orderId}</span>
+                  <div className="bg-[#faf2ee]/40 rounded-lg p-3.5 border border-[#e0d8d5]/50 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#645d58] shrink-0">Restaurant Order ID</span>
+                      <div className="flex items-center gap-1 font-mono font-bold text-[#1c1b1b] truncate">
+                        <span className="truncate">{selectedTransaction.orderId}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedTransaction.orderId, "Restaurant Order ID")}
+                          className="text-[#645d58] hover:text-[#1c1b1b] cursor-pointer shrink-0"
+                          title="Copy Order ID"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">content_copy</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#645d58]">Table &amp; Area</span>
-                      <span className="font-medium text-[#1c1b1b]">{selectedTransaction.areaDetail}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#645d58] shrink-0">Table &amp; Area</span>
+                      <span className="font-medium text-[#1c1b1b] truncate text-right">{selectedTransaction.areaDetail}</span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#645d58]">Customer</span>
-                      <span className="font-medium text-[#1c1b1b]">
-                        {selectedTransaction.customerName} ({selectedTransaction.customerPhone})
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#645d58] shrink-0">Customer</span>
+                      <span className="font-medium text-[#1c1b1b] truncate text-right">
+                        {selectedTransaction.customerName} {selectedTransaction.customerPhone ? `(${selectedTransaction.customerPhone})` : ""}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#645d58]">Server / Staff</span>
-                      <span className="text-[#1c1b1b] font-medium">{selectedTransaction.serverStaff}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#645d58] shrink-0">Server / Staff</span>
+                      <span className="text-[#1c1b1b] font-medium truncate text-right">{selectedTransaction.serverStaff}</span>
                     </div>
-                    <div className="pt-2 border-t border-[#e0d8d5]/40">
-                      <span className="text-[11px] text-[#645d58] block mb-1 font-medium">Order Items Summary:</span>
-                      <p className="text-[11px] text-[#1c1b1b] bg-white p-2 rounded border border-[#e0d8d5]/40 leading-relaxed">
-                        {selectedTransaction.orderItemsSummary}
-                      </p>
-                    </div>
+                    {selectedTransaction.orderItemsSummary && (
+                      <div className="pt-2 border-t border-[#e0d8d5]/40">
+                        <span className="text-[11px] text-[#645d58] block mb-1 font-medium">Order Items Summary:</span>
+                        <p className="text-[11px] text-[#1c1b1b] bg-white p-2.5 rounded border border-[#e0d8d5]/40 leading-relaxed break-words">
+                          {selectedTransaction.orderItemsSummary}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -934,36 +995,60 @@ export function PhonePePaymentsView({
                     <span className="material-symbols-outlined text-[14px]">account_balance_wallet</span>
                     <span>PhonePe Gateway Parameters</span>
                   </div>
-                  <div className="space-y-1.5 text-xs font-sans">
-                    <div className="flex items-center justify-between py-1 border-b border-[#e0d8d5]/40">
-                      <span className="text-[#645d58]">PhonePe Transaction ID</span>
-                      <span className="font-mono font-medium text-[#1c1b1b]">{selectedTransaction.phonePeTxnId}</span>
+                  <div className="space-y-2 text-xs font-sans">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1.5 border-b border-[#e0d8d5]/40">
+                      <span className="text-[#645d58] shrink-0">PhonePe Transaction ID</span>
+                      <div className="flex items-center gap-1 min-w-0 justify-end">
+                        <span className="font-mono font-medium text-[#1c1b1b] truncate max-w-[220px] sm:max-w-[280px]" title={selectedTransaction.phonePeTxnId}>
+                          {selectedTransaction.phonePeTxnId}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedTransaction.phonePeTxnId, "PhonePe Transaction ID")}
+                          className="p-0.5 text-[#645d58] hover:text-[#1c1b1b] cursor-pointer shrink-0"
+                          title="Copy PhonePe Txn ID"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">content_copy</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between py-1 border-b border-[#e0d8d5]/40">
-                      <span className="text-[#645d58]">Provider Reference ID</span>
-                      <span className="font-mono font-semibold text-[#060607]">{selectedTransaction.providerRefId}</span>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1.5 border-b border-[#e0d8d5]/40">
+                      <span className="text-[#645d58] shrink-0">Provider Reference ID</span>
+                      <div className="flex items-center gap-1 min-w-0 justify-end">
+                        <span className="font-mono font-semibold text-[#060607] truncate max-w-[220px] sm:max-w-[280px]" title={selectedTransaction.providerRefId}>
+                          {selectedTransaction.providerRefId}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedTransaction.providerRefId, "Provider Reference ID")}
+                          className="p-0.5 text-[#645d58] hover:text-[#1c1b1b] cursor-pointer shrink-0"
+                          title="Copy Provider Ref ID"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">content_copy</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between py-1 border-b border-[#e0d8d5]/40">
-                      <span className="text-[#645d58]">Payment Instrument</span>
-                      <span className="font-mono text-[#1c1b1b] text-[11px]">{selectedTransaction.paymentInstrument}</span>
+                    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-[#e0d8d5]/40">
+                      <span className="text-[#645d58] shrink-0">Payment Instrument</span>
+                      <span className="font-mono text-[#1c1b1b] text-[11px] truncate text-right">{selectedTransaction.paymentInstrument}</span>
                     </div>
-                    <div className="flex items-center justify-between py-1 border-b border-[#e0d8d5]/40">
-                      <span className="text-[#645d58]">Gateway Response</span>
-                      <span className="font-mono text-xs font-semibold text-emerald-700">
+                    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-[#e0d8d5]/40">
+                      <span className="text-[#645d58] shrink-0">Gateway Response</span>
+                      <span className="font-mono text-xs font-semibold text-emerald-700 truncate text-right">
                         {selectedTransaction.gatewayResponse}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between py-1 border-b border-[#e0d8d5]/40">
-                      <span className="text-[#645d58]">Settlement Cycle</span>
-                      <span className="text-[#1c1b1b] text-[11px] font-medium">{selectedTransaction.settlementCycle}</span>
+                    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-[#e0d8d5]/40">
+                      <span className="text-[#645d58] shrink-0">Settlement Cycle</span>
+                      <span className="text-[#1c1b1b] text-[11px] font-medium truncate text-right">{selectedTransaction.settlementCycle}</span>
                     </div>
-                    <div className="flex items-center justify-between py-1 border-b border-[#e0d8d5]/40">
-                      <span className="text-[#645d58]">Created At</span>
-                      <span className="font-mono text-[11px] text-[#1c1b1b]">{selectedTransaction.createdAtFormatted}</span>
+                    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-[#e0d8d5]/40">
+                      <span className="text-[#645d58] shrink-0">Created At</span>
+                      <span className="font-mono text-[11px] text-[#1c1b1b] truncate text-right">{selectedTransaction.createdAtFormatted}</span>
                     </div>
-                    <div className="flex items-center justify-between py-1">
-                      <span className="text-[#645d58]">Completed At</span>
-                      <span className="font-mono text-[11px] text-[#1c1b1b]">
+                    <div className="flex items-center justify-between gap-2 py-1.5">
+                      <span className="text-[#645d58] shrink-0">Completed At</span>
+                      <span className="font-mono text-[11px] text-[#1c1b1b] truncate text-right">
                         {selectedTransaction.completedAtFormatted}
                       </span>
                     </div>
@@ -1000,6 +1085,15 @@ export function PhonePePaymentsView({
       </div>
     </div>
   );
+
+  if (embeddedInMarketplace) {
+    return (
+      <>
+        {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
+        {content}
+      </>
+    );
+  }
 
   return (
     <PosShell title="Payment Integrations" subtitle="PhonePe PG Payments">

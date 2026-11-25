@@ -123,6 +123,7 @@ export async function POST(req: NextRequest) {
     const requestedAmountMinor = body.amount !== undefined ? Number(body.amount) : undefined;
     const speed = body.speed || "normal";
     const notes = body.notes || {};
+    const retryRefundId = String(body.retryRefundId || notes?.retryOfRefundId || notes?.retryRefundId || "").trim();
 
     if (!paymentId) {
       return NextResponse.json(
@@ -226,6 +227,12 @@ export async function POST(req: NextRequest) {
           idempotencyKey,
           reason: notes?.reason || notes?.comment,
           speed: speed === "optimum" ? "optimum" : "normal",
+          metadata: {
+            ...notes,
+            retryRefundId: retryRefundId || undefined,
+            retryOfRefundId: retryRefundId || undefined,
+            idempotencyKey,
+          },
         }
       );
     } catch (reserveErr: any) {
@@ -306,16 +313,53 @@ export async function POST(req: NextRequest) {
         cleanNotes.idempotency_key = String(idempotencyKey).slice(0, 255);
       }
 
+      const resolvedEnv =
+        (connection.metadata as any)?.environment ||
+        (connection.accountMode === "test" ? "sandbox" : "production") ||
+        process.env.PHONEPE_ENVIRONMENT ||
+        "sandbox";
+      const resolvedAccountMode = connection.accountMode || (resolvedEnv === "production" ? "live" : "test");
+
+      const origOrderId =
+        txnEligibility.providerOrderId ||
+        (txnEligibility.metadata as any)?.merchantOrderId ||
+        (txnEligibility.metadata as any)?.originalMerchantOrderId ||
+        (txnEligibility.metadata as any)?.merchantTransactionId ||
+        (notes as any)?.originalMerchantOrderId ||
+        paymentId;
+
       refundResult = await adapter.createRefund(
         {
-          keyId: decrypted.keyId || (decrypted as any).clientId || "",
-          keySecret: decrypted.keySecret || (decrypted as any).clientSecret || "",
-          saltIndex: (decrypted as any).saltIndex || (decrypted as any).clientVersion || "1",
+          keyId:
+            decrypted.keyId ||
+            (decrypted as any).clientId ||
+            (decrypted as any).client_id ||
+            (decrypted as any).merchantId ||
+            connection.providerAccountId ||
+            process.env.PHONEPE_MERCHANT_ID ||
+            "",
+          keySecret:
+            decrypted.keySecret ||
+            (decrypted as any).clientSecret ||
+            (decrypted as any).client_secret ||
+            (decrypted as any).saltKey ||
+            process.env.PHONEPE_SALT_KEY ||
+            "",
+          saltIndex:
+            (decrypted as any).saltIndex ||
+            (decrypted as any).clientVersion ||
+            (decrypted as any).client_version ||
+            (decrypted as any).keyIndex ||
+            process.env.PHONEPE_SALT_INDEX ||
+            "1",
+          environment: resolvedEnv,
+          accountMode: resolvedAccountMode,
         },
         paymentId,
         {
           amount: effectiveAmountMinor,
           notes: cleanNotes,
+          originalMerchantOrderId: origOrderId,
         }
       );
     } catch (createErr: any) {
@@ -352,6 +396,7 @@ export async function POST(req: NextRequest) {
         metadata: {
           ...refundResult.metadata,
           idempotencyKey,
+          retryRefundId: retryRefundId || undefined,
         },
       }
     );

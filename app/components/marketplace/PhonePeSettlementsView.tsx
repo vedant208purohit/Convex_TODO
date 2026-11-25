@@ -24,6 +24,8 @@ export interface SettlementChannelBreakdown {
 export interface SettlementItem {
   id: string; // e.g. "STL_PP_20241024_01"
   dateAndCycle: string; // e.g. "24 Oct, 06:00 IST"
+  dateFormatted: string; // e.g. "24 Oct,"
+  cycleFormatted: string; // e.g. "06:00 IST"
   period: string; // e.g. "23 Oct 00:00 – 23 Oct 23:59 IST"
   txnsCount: number;
   grossAmount: number; // in Rupees, e.g. 145200.0
@@ -45,6 +47,8 @@ export const DEFAULT_PHONEPE_SETTLEMENTS: SettlementItem[] = [
   {
     id: "STL_PP_20241024_01",
     dateAndCycle: "24 Oct, 06:00 IST",
+    dateFormatted: "24 Oct,",
+    cycleFormatted: "06:00 IST",
     period: "23 Oct 00:00 – 23 Oct 23:59 IST",
     txnsCount: 184,
     grossAmount: 145200.0,
@@ -60,14 +64,16 @@ export const DEFAULT_PHONEPE_SETTLEMENTS: SettlementItem[] = [
     ifscCode: "HDFC0000240",
     transferType: "Automated Nodal NEFT",
     channels: [
-      { channel: "Dine-in POS (142)", count: 142, amount: 118400.0, bulletColor: "bg-primary" },
-      { channel: "Takeaway (28)", count: 28, amount: 18900.0, bulletColor: "bg-neutral-400" },
-      { channel: "Direct Delivery (14)", count: 14, amount: 7900.0, bulletColor: "bg-neutral-300" },
+      { channel: "Dine-in POS (142)", count: 142, amount: 118400.0, bulletColor: "bg-black" },
+      { channel: "Takeaway (28)", count: 28, amount: 18900.0, bulletColor: "bg-[#78716c]" },
+      { channel: "Direct Delivery (14)", count: 14, amount: 7900.0, bulletColor: "bg-[#d6d3d1]" },
     ],
   },
   {
     id: "STL_PP_20241023_01",
     dateAndCycle: "23 Oct, 06:00 IST",
+    dateFormatted: "23 Oct,",
+    cycleFormatted: "06:00 IST",
     period: "22 Oct 00:00 – 22 Oct 23:59 IST",
     txnsCount: 112,
     grossAmount: 89610.0,
@@ -83,14 +89,16 @@ export const DEFAULT_PHONEPE_SETTLEMENTS: SettlementItem[] = [
     ifscCode: "HDFC0000240",
     transferType: "Automated Nodal NEFT",
     channels: [
-      { channel: "Dine-in POS (85)", count: 85, amount: 68400.0, bulletColor: "bg-primary" },
-      { channel: "Takeaway (18)", count: 18, amount: 12500.0, bulletColor: "bg-neutral-400" },
-      { channel: "Direct Delivery (9)", count: 9, amount: 7510.0, bulletColor: "bg-neutral-300" },
+      { channel: "Dine-in POS (85)", count: 85, amount: 68400.0, bulletColor: "bg-black" },
+      { channel: "Takeaway (18)", count: 18, amount: 12500.0, bulletColor: "bg-[#78716c]" },
+      { channel: "Direct Delivery (9)", count: 9, amount: 7510.0, bulletColor: "bg-[#d6d3d1]" },
     ],
   },
   {
     id: "STL_PP_20241022_01",
     dateAndCycle: "22 Oct, 06:00 IST",
+    dateFormatted: "22 Oct,",
+    cycleFormatted: "06:00 IST",
     period: "21 Oct 00:00 – 21 Oct 23:59 IST",
     txnsCount: 89,
     grossAmount: 65250.0,
@@ -106,14 +114,16 @@ export const DEFAULT_PHONEPE_SETTLEMENTS: SettlementItem[] = [
     ifscCode: "HDFC0000240",
     transferType: "Automated Nodal NEFT",
     channels: [
-      { channel: "Dine-in POS (64)", count: 64, amount: 48200.0, bulletColor: "bg-primary" },
-      { channel: "Takeaway (15)", count: 15, amount: 9800.0, bulletColor: "bg-neutral-400" },
-      { channel: "Direct Delivery (10)", count: 10, amount: 6250.0, bulletColor: "bg-neutral-300" },
+      { channel: "Dine-in POS (64)", count: 64, amount: 48200.0, bulletColor: "bg-black" },
+      { channel: "Takeaway (15)", count: 15, amount: 9800.0, bulletColor: "bg-[#78716c]" },
+      { channel: "Direct Delivery (10)", count: 10, amount: 6250.0, bulletColor: "bg-[#d6d3d1]" },
     ],
   },
   {
     id: "STL_PP_20241021_01",
     dateAndCycle: "21 Oct, 06:00 IST",
+    dateFormatted: "21 Oct,",
+    cycleFormatted: "06:00 IST",
     period: "20 Oct 00:00 – 20 Oct 23:59 IST",
     txnsCount: 145,
     grossAmount: 114100.0,
@@ -129,9 +139,9 @@ export const DEFAULT_PHONEPE_SETTLEMENTS: SettlementItem[] = [
     ifscCode: "HDFC0000240",
     transferType: "Automated Nodal NEFT",
     channels: [
-      { channel: "Dine-in POS (110)", count: 110, amount: 89100.0, bulletColor: "bg-primary" },
-      { channel: "Takeaway (22)", count: 22, amount: 14200.0, bulletColor: "bg-neutral-400" },
-      { channel: "Direct Delivery (13)", count: 13, amount: 9000.0, bulletColor: "bg-neutral-300" },
+      { channel: "Dine-in POS (110)", count: 110, amount: 89100.0, bulletColor: "bg-black" },
+      { channel: "Takeaway (22)", count: 22, amount: 14200.0, bulletColor: "bg-[#78716c]" },
+      { channel: "Direct Delivery (13)", count: 13, amount: 9000.0, bulletColor: "bg-[#d6d3d1]" },
     ],
   },
 ];
@@ -146,22 +156,83 @@ export function PhonePeSettlementsView({
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("Completed");
+  const [statusFilter, setStatusFilter] = useState<string>("All");
   const [dateRangeFilter, setDateRangeFilter] = useState("Last 7 Days");
-  const [selectedSettlementId, setSelectedSettlementId] = useState<string>("STL_PP_20241024_01");
+  const [selectedSettlementId, setSelectedSettlementId] = useState<string>("");
   const [isSyncing, setIsSyncing] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  // Convex Subscriptions for live status check
-  const activeConn = useQuery(api.paymentGateways.getActivePaymentGateway, {});
+  // Convex Subscriptions
+  const organizations = useQuery(api.organizations.list);
+  const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
+
+  const liveSettlementsData = useQuery(
+    api.paymentGateways.listSettlements,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
+  );
+  const liveTxnData = useQuery(
+    api.paymentGateways.listTransactions,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
+  );
+  const liveRefundsData = useQuery(
+    api.paymentGateways.listRefunds,
+    activeOrg ? { organizationId: activeOrg._id, provider: "phonepe" } : "skip"
+  );
 
   const showToast = (message: string, type: "success" | "error" | "info" = "success") => {
     setToast({ message, type });
   };
 
+  // Real Settlements from Database
+  const allSettlements: SettlementItem[] = useMemo(() => {
+    if (liveSettlementsData?.settlements && liveSettlementsData.settlements.length > 0) {
+      return liveSettlementsData.settlements.map((item: any): SettlementItem => {
+        const grossAmount = (item.amountMinor || 0) / 100;
+        const refundsAmount = item.feesMinor ? item.feesMinor / 100 : 0;
+        const chargesAmount = item.taxMinor ? item.taxMinor / 100 : 0;
+        const netAmount = (item.netAmountMinor || item.amountMinor || 0) / 100;
+        const dateObj = new Date(item.settlementDate || item.createdAt);
+        const dateFormatted = dateObj.toLocaleDateString("en-IN", { day: "numeric", month: "short" }) + ",";
+        const cycleFormatted = "06:00 IST";
+        const ifscCode = item.metadata?.ifscCode || "HDFC0000001";
+        const transferType = item.metadata?.transferType || "Automated Nodal NEFT";
+        const channels = item.metadata?.channels || [
+          { channel: "Dine-in POS", amount: grossAmount, bulletColor: "bg-[#060607]" },
+        ];
+
+        return {
+          id: item.providerSettlementId || item._id,
+          dateAndCycle: `${dateFormatted} ${cycleFormatted}`,
+          dateFormatted,
+          cycleFormatted,
+          txnsCount: item.txnsCount || item.metadata?.txnsCount || 1,
+          grossAmount,
+          refundsAmount,
+          refundsCount: item.refundsCount || item.metadata?.refundsCount || 0,
+          chargesAmount,
+          netAmount,
+          status:
+            item.status === "processed" || item.status === "settled"
+              ? "Completed"
+              : item.status === "failed"
+              ? "Failed"
+              : "Processing",
+          utrReference: item.utrOrReference || item.utr || "N/A",
+          period: item.period || "Daily T+1 Cycle",
+          linkedAccount: item.metadata?.bankAccount || "PhonePe Escrow Nodal A/C",
+          accountHolder: item.metadata?.accountHolder || "Bistrot de l'Aina Operations",
+          ifscCode,
+          transferType,
+          channels,
+        };
+      });
+    }
+    return [];
+  }, [liveSettlementsData]);
+
   // Filter settlements
   const filteredSettlements = useMemo(() => {
-    return DEFAULT_PHONEPE_SETTLEMENTS.filter((item) => {
+    return allSettlements.filter((item) => {
       if (statusFilter !== "All" && item.status.toLowerCase() !== statusFilter.toLowerCase()) {
         return false;
       }
@@ -173,15 +244,41 @@ export function PhonePeSettlementsView({
       }
       return true;
     });
-  }, [searchQuery, statusFilter]);
+  }, [allSettlements, searchQuery, statusFilter]);
 
   const selectedSettlement = useMemo(() => {
     return (
       filteredSettlements.find((s) => s.id === selectedSettlementId) ||
-      DEFAULT_PHONEPE_SETTLEMENTS.find((s) => s.id === selectedSettlementId) ||
-      DEFAULT_PHONEPE_SETTLEMENTS[0]
+      allSettlements.find((s) => s.id === selectedSettlementId) ||
+      allSettlements[0] ||
+      null
     );
-  }, [selectedSettlementId, filteredSettlements]);
+  }, [selectedSettlementId, filteredSettlements, allSettlements]);
+
+  // Financial KPIs
+  const totalCollected = useMemo(
+    () => allSettlements.reduce((sum, s) => sum + s.grossAmount, 0),
+    [allSettlements]
+  );
+  const totalRefunds = useMemo(
+    () => allSettlements.reduce((sum, s) => sum + s.refundsAmount, 0),
+    [allSettlements]
+  );
+  const totalCharges = useMemo(
+    () => allSettlements.reduce((sum, s) => sum + s.chargesAmount, 0),
+    [allSettlements]
+  );
+  const totalNet = useMemo(
+    () => allSettlements.reduce((sum, s) => sum + s.netAmount, 0),
+    [allSettlements]
+  );
+  const pendingSettlements = useMemo(
+    () =>
+      allSettlements
+        .filter((s) => s.status === "Processing")
+        .reduce((sum, s) => sum + s.netAmount, 0),
+    [allSettlements]
+  );
 
   // Actions
   const handleCopyUtr = (utr: string) => {
@@ -225,7 +322,7 @@ export function PhonePeSettlementsView({
   };
 
   const handleViewBankLedger = () => {
-    showToast("Opening PhonePe Nodal Bank Escrow Ledger for Bistrot de l'Aïna...", "info");
+    showToast("Opening PhonePe Nodal Bank Escrow Ledger for Bistrot de l'Aina...", "info");
   };
 
   const handleTabClick = (tab: "Overview" | "Settings" | "Payments" | "Refunds" | "Settlements") => {
@@ -281,10 +378,10 @@ export function PhonePeSettlementsView({
                 type="button"
                 onClick={handleSyncNow}
                 disabled={isSyncing}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#060607] text-white font-medium text-xs hover:bg-black transition-colors shadow-2xs cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#e0d8d5] text-[#1c1b1b] font-medium text-xs hover:bg-[#faf2ee] transition-colors shadow-2xs cursor-pointer disabled:opacity-60"
               >
                 <span
-                  className={`material-symbols-outlined text-[16px] text-white transition-transform ${
+                  className={`material-symbols-outlined text-[16px] text-[#1c1b1b] transition-transform ${
                     isSyncing ? "animate-spin" : ""
                   }`}
                 >
@@ -295,7 +392,7 @@ export function PhonePeSettlementsView({
             </div>
           </div>
 
-          {/* Navigation Tabs */}
+          {/* Navigation Tabs - Exactly matching screenshot */}
           <div className="border-t border-[#e0d8d5]/50 -mx-6 -mb-6 px-6 pt-1">
             <div className="flex items-center gap-6 overflow-x-auto text-xs font-headline">
               <button
@@ -312,7 +409,7 @@ export function PhonePeSettlementsView({
               >
                 <span>Payments</span>
                 <span className="bg-[#faf2ee] text-[#1c1b1b] text-[10px] font-semibold px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  1,482
+                  {liveTxnData?.total ?? 0}
                 </span>
               </button>
               <button
@@ -322,7 +419,7 @@ export function PhonePeSettlementsView({
               >
                 <span>Refunds</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  18
+                  {liveRefundsData?.total ?? 0}
                 </span>
               </button>
               <button
@@ -332,15 +429,15 @@ export function PhonePeSettlementsView({
               >
                 <span>Settlements</span>
                 <span className="bg-[#faf2ee] text-[#645d58] text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#e0d8d5]/50">
-                  14
+                  {liveSettlementsData?.total ?? allSettlements.length}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={() => handleTabClick("Settings")}
-                className="py-3 font-medium text-[#645d58] hover:text-[#1c1b1b] transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                className="py-3 font-medium text-[#645d58] hover:text-[#1c1b1b] transition-colors whitespace-nowrap cursor-pointer"
               >
-                <span>Settings</span>
+                Settings
               </button>
             </div>
           </div>
@@ -354,11 +451,11 @@ export function PhonePeSettlementsView({
               <span className="font-headline text-[10px] uppercase tracking-wider font-semibold">
                 Total Collected
               </span>
-              <span className="material-symbols-outlined text-[18px]">payments</span>
+              <span className="material-symbols-outlined text-[18px]">credit_card</span>
             </div>
             <div>
               <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">
-                ₹4,82,650.00
+                ₹{totalCollected.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <p className="text-[11px] text-[#645d58] mt-1">Gross sales via PhonePe</p>
             </div>
@@ -374,9 +471,9 @@ export function PhonePeSettlementsView({
             </div>
             <div>
               <div className="font-headline text-2xl font-bold text-rose-700 tracking-tight">
-                -₹8,930.00
+                -₹{totalRefunds.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
-              <p className="text-[11px] text-[#645d58] mt-1">18 customer reversals</p>
+              <p className="text-[11px] text-[#645d58] mt-1">{liveRefundsData?.total ?? 0} customer reversals</p>
             </div>
           </div>
 
@@ -389,8 +486,8 @@ export function PhonePeSettlementsView({
               <span className="material-symbols-outlined text-[18px]">receipt</span>
             </div>
             <div>
-              <div className="font-headline text-2xl font-bold text-[#645d58] tracking-tight">
-                -₹2,410.00
+              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">
+                -₹{totalCharges.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <p className="text-[11px] text-[#645d58] mt-1">0% UPI promo / cards MDR</p>
             </div>
@@ -406,11 +503,11 @@ export function PhonePeSettlementsView({
             </div>
             <div>
               <div className="font-headline text-2xl font-bold text-white tracking-tight">
-                ₹4,71,310.00
+                ₹{totalNet.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
-              <p className="text-[11px] text-neutral-400 mt-1 flex items-center gap-1">
+              <p className="text-[11px] text-neutral-400 mt-1 flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-[14px]">account_balance</span>
-                HDFC Bank **** 9102
+                Escrow Nodal Bank
               </p>
             </div>
           </div>
@@ -421,11 +518,11 @@ export function PhonePeSettlementsView({
               <span className="font-headline text-[10px] uppercase tracking-wider font-semibold">
                 Pending Settlements
               </span>
-              <span className="material-symbols-outlined text-[18px] text-amber-700">schedule</span>
+              <span className="material-symbols-outlined text-[18px]">schedule</span>
             </div>
             <div>
-              <div className="font-headline text-2xl font-bold text-amber-800 tracking-tight">
-                ₹34,250.00
+              <div className="font-headline text-2xl font-bold text-[#1c1b1b] tracking-tight">
+                ₹{pendingSettlements.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <p className="text-[11px] text-[#645d58] mt-1">Tomorrow&apos;s 06:00 AM cycle</p>
             </div>
@@ -438,7 +535,7 @@ export function PhonePeSettlementsView({
           <div className="xl:col-span-8 flex flex-col gap-4 bg-white rounded-xl p-5 shadow-xs border border-[#e0d8d5]/60">
             {/* Filter & Search Toolbar */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-1 max-w-md">
+              <div className="flex items-center gap-2 flex-1 max-w-xs">
                 <div className="relative flex items-center w-full bg-[#faf2ee]/50 rounded-lg px-3 py-1.5 border border-[#e0d8d5]">
                   <span className="material-symbols-outlined text-[#645d58] text-[18px] mr-2">
                     search
@@ -453,7 +550,7 @@ export function PhonePeSettlementsView({
                   {searchQuery && (
                     <button
                       onClick={() => setSearchQuery("")}
-                      className="text-[#645d58] hover:text-[#1c1b1b] ml-1"
+                      className="text-[#645d58] hover:text-[#1c1b1b] ml-1 cursor-pointer"
                       type="button"
                     >
                       <span className="material-symbols-outlined text-[16px]">close</span>
@@ -462,17 +559,17 @@ export function PhonePeSettlementsView({
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                <div className="flex items-center bg-[#faf2ee]/50 border border-[#e0d8d5] rounded-lg px-2.5 py-1.5 gap-1.5">
-                  <span className="text-xs text-[#645d58]">Status:</span>
+                <div className="flex items-center bg-white border border-[#e0d8d5] rounded-lg px-2.5 py-1.5 gap-1.5 text-xs text-[#1c1b1b]">
+                  <span className="text-[#645d58]">Status:</span>
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
                     className="bg-transparent text-xs font-semibold text-[#1c1b1b] focus:outline-none cursor-pointer"
                   >
-                    <option value="All">All</option>
                     <option value="Completed">Completed</option>
                     <option value="Processing">Processing</option>
                     <option value="Failed">Failed</option>
+                    <option value="All">All</option>
                   </select>
                 </div>
                 <button
@@ -481,7 +578,7 @@ export function PhonePeSettlementsView({
                     setDateRangeFilter(nextRange);
                     showToast(`Filter updated to ${nextRange}`, "info");
                   }}
-                  className="inline-flex items-center gap-1 bg-white border border-[#e0d8d5] px-2.5 py-1.5 rounded-lg text-[#1c1b1b] hover:bg-[#faf2ee] text-xs font-medium shadow-2xs transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-white border border-[#e0d8d5] px-2.5 py-1.5 rounded-lg text-[#1c1b1b] hover:bg-[#faf2ee] text-xs font-medium shadow-2xs transition-colors cursor-pointer"
                   type="button"
                 >
                   <span className="material-symbols-outlined text-[16px]">calendar_today</span>
@@ -490,7 +587,7 @@ export function PhonePeSettlementsView({
                 </button>
                 <button
                   onClick={handleExportCsv}
-                  className="inline-flex items-center gap-1 bg-white border border-[#e0d8d5] px-2.5 py-1.5 rounded-lg text-[#1c1b1b] hover:bg-[#faf2ee] text-xs font-medium shadow-2xs transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-white border border-[#e0d8d5] px-2.5 py-1.5 rounded-lg text-[#1c1b1b] hover:bg-[#faf2ee] text-xs font-medium shadow-2xs transition-colors cursor-pointer"
                   type="button"
                 >
                   <span className="material-symbols-outlined text-[16px]">download</span>
@@ -499,10 +596,10 @@ export function PhonePeSettlementsView({
               </div>
             </div>
 
-            {/* Table Responsive Container */}
+            {/* Table Responsive Container - 7 columns exactly matching screenshot */}
             <div className="overflow-x-auto rounded-lg border border-[#e0d8d5]/50">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#faf2ee]/60 border-b border-[#e0d8d5]/50 text-[11px] font-semibold text-[#645d58] uppercase tracking-wider">
+                <thead className="bg-[#faf2ee]/60 border-b border-[#e0d8d5]/50 text-[10px] font-bold text-[#645d58] uppercase tracking-wider font-headline">
                   <tr>
                     <th className="py-3 px-3 font-semibold">Settlement ID</th>
                     <th className="py-3 px-3 font-semibold">Date &amp; Cycle</th>
@@ -511,21 +608,28 @@ export function PhonePeSettlementsView({
                     <th className="py-3 px-3 font-semibold text-right">Refunds</th>
                     <th className="py-3 px-3 font-semibold text-right">Charges</th>
                     <th className="py-3 px-3 font-semibold text-right">Net Settled</th>
-                    <th className="py-3 px-3 font-semibold text-center">Status</th>
-                    <th className="py-3 px-3 font-semibold">UTR Reference</th>
-                    <th className="py-3 px-3 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e0d8d5]/30">
                   {filteredSettlements.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-[#645d58] text-xs">
-                        No settlements match your search criteria.
+                      <td colSpan={7} className="py-12 text-center text-[#645d58]">
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <span className="material-symbols-outlined text-4xl text-[#645d58]/40">
+                            account_balance
+                          </span>
+                          <span className="font-headline font-semibold text-sm text-[#1c1b1b]">
+                            No PhonePe settlements recorded yet
+                          </span>
+                          <span className="text-xs text-[#645d58] max-w-sm">
+                            Automated daily T+1 bank payouts and nodal escrow reconciliations from PhonePe will appear here.
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   ) : (
                     filteredSettlements.map((item) => {
-                      const isSelected = item.id === selectedSettlement.id;
+                      const isSelected = selectedSettlement ? item.id === selectedSettlement.id : false;
                       return (
                         <tr
                           key={item.id}
@@ -538,55 +642,31 @@ export function PhonePeSettlementsView({
                         >
                           <td className="py-3.5 px-3 font-semibold text-[#1c1b1b]">
                             <div className="flex items-center gap-1.5">
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  isSelected ? "bg-[#060607]" : "bg-transparent"
-                                }`}
-                              ></span>
-                              {item.id}
+                              {isSelected ? (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#060607]"></span>
+                              ) : (
+                                <span className="w-1.5 h-1.5"></span>
+                              )}
+                              <span>{item.id}</span>
                             </div>
                           </td>
-                          <td className="py-3.5 px-3 text-[#645d58] text-[11px]">
-                            {item.dateAndCycle}
+                          <td className="py-3.5 px-3 text-[#645d58] text-[11px] leading-tight" title={item.dateAndCycle}>
+                            <div>{item.dateAndCycle}</div>
                           </td>
                           <td className="py-3.5 px-3 text-right font-medium text-[#1c1b1b]">
                             {item.txnsCount}
                           </td>
                           <td className="py-3.5 px-3 text-right font-medium text-[#1c1b1b]">
-                            ₹{item.grossAmount.toLocaleString("en-IN")}
+                            ₹{item.grossAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                           <td className="py-3.5 px-3 text-right font-medium text-rose-700">
-                            -₹{Math.abs(item.refundsAmount).toLocaleString("en-IN")}
+                            -₹{Math.abs(item.refundsAmount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                           <td className="py-3.5 px-3 text-right font-medium text-[#645d58]">
-                            -₹{Math.abs(item.chargesAmount).toLocaleString("en-IN")}
+                            -₹{Math.abs(item.chargesAmount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                           <td className="py-3.5 px-3 text-right font-bold text-[#1c1b1b]">
-                            ₹{item.netAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="py-3.5 px-3 text-center">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-semibold border border-emerald-200">
-                              {item.status}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-3 font-mono text-[11px] text-[#645d58]">
-                            {item.utrReference}
-                          </td>
-                          <td className="py-3.5 px-3 text-right">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedSettlementId(item.id);
-                              }}
-                              className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                                isSelected
-                                  ? "bg-[#060607] text-white"
-                                  : "bg-white border border-[#e0d8d5] text-[#1c1b1b] hover:bg-[#faf2ee]"
-                              }`}
-                              type="button"
-                            >
-                              View
-                            </button>
+                            ₹{item.netAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                         </tr>
                       );
@@ -599,21 +679,20 @@ export function PhonePeSettlementsView({
             {/* Table Pagination */}
             <div className="flex items-center justify-between pt-2 text-[#645d58] text-xs">
               <span>
-                Showing{" "}
-                <strong className="text-[#1c1b1b] font-semibold">{filteredSettlements.length}</strong> of{" "}
-                <strong className="text-[#1c1b1b] font-semibold">14</strong> automated settlements
+                Showing <strong className="text-[#1c1b1b] font-semibold">{filteredSettlements.length}</strong> of{" "}
+                <strong className="text-[#1c1b1b] font-semibold">{allSettlements.length}</strong> automated settlements
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
                 <button
-                  className="px-3 py-1.5 rounded-lg bg-white border border-[#e0d8d5] text-[#645d58] hover:text-[#1c1b1b] hover:bg-[#faf2ee] transition-colors disabled:opacity-50 shadow-2xs text-xs"
+                  className="text-xs text-[#a8a29e] cursor-not-allowed"
                   disabled={true}
                   type="button"
                 >
                   Previous
                 </button>
                 <button
-                  onClick={() => showToast("Pagination: You are viewing recent settlements.", "info")}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-[#e0d8d5] text-[#1c1b1b] hover:bg-[#faf2ee] transition-colors shadow-2xs text-xs font-medium"
+                  onClick={() => showToast("Pagination: Viewing recent settlements.", "info")}
+                  className="text-xs text-[#1c1b1b] font-semibold hover:underline cursor-pointer"
                   type="button"
                 >
                   Next
@@ -623,89 +702,91 @@ export function PhonePeSettlementsView({
           </div>
 
           {/* RIGHT: Settlement Details Inspector Panel (4 cols on XL) */}
-          <div className="xl:col-span-4 flex flex-col space-y-5 bg-white rounded-xl p-5 shadow-md border border-[#e0d8d5]/60 sticky top-24">
-            {/* Inspector Header */}
-            <div className="flex items-center justify-between pb-3.5 border-b border-[#e0d8d5]/50">
-              <div className="flex flex-col">
-                <span className="text-[10px] uppercase tracking-wider text-[#645d58] font-semibold font-headline">
-                  Inspector
-                </span>
-                <h2 className="font-headline text-sm font-semibold text-[#1c1b1b] leading-tight">
-                  Settlement Details
-                </h2>
-              </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-200">
-                {selectedSettlement.status.toUpperCase()}
-              </span>
-            </div>
+          <div className="xl:col-span-4 flex flex-col space-y-4 bg-white rounded-xl p-5 shadow-xs border border-[#e0d8d5]/60 sticky top-24">
+            {selectedSettlement ? (
+              <>
+                {/* Inspector Header */}
+                <div className="flex items-center justify-between pb-3 border-b border-[#e0d8d5]/50">
+                  <div className="flex flex-col">
+                    <span className="text-[10px] uppercase tracking-wider text-[#645d58] font-bold font-headline">
+                      Inspector
+                    </span>
+                    <h2 className="font-headline text-base font-semibold text-[#1c1b1b] leading-tight">
+                      Settlement Details
+                    </h2>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-200">
+                    {selectedSettlement.status.toUpperCase()}
+                  </span>
+                </div>
 
-            {/* Summary Header Box */}
-            <div className="bg-[#faf2ee]/60 rounded-xl p-4 border border-[#e0d8d5]/60 flex flex-col gap-1">
-              <span className="text-xs text-[#645d58]">Net Amount Credited</span>
-              <div className="font-headline text-3xl font-bold text-[#1c1b1b] tracking-tight leading-none">
-                ₹{selectedSettlement.netAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-              </div>
-              <div className="flex items-center gap-1.5 text-[#645d58] text-[11px] mt-1">
-                <span className="material-symbols-outlined text-[15px]">date_range</span>
-                <span>Period: {selectedSettlement.period}</span>
-              </div>
-            </div>
+                {/* Summary Header Box */}
+                <div className="flex flex-col gap-1 pb-1">
+                  <span className="text-xs text-[#645d58]">Net Amount Credited</span>
+                  <div className="font-headline text-3xl font-bold text-[#1c1b1b] tracking-tight leading-none">
+                    ₹{selectedSettlement.netAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[#645d58] text-[11px] mt-1.5">
+                    <span className="material-symbols-outlined text-[15px]">calendar_today</span>
+                    <span>Period: {selectedSettlement.period}</span>
+                  </div>
+                </div>
 
-            {/* Calculation Breakdown Card (Settlement Formula) */}
-            <div className="bg-white rounded-xl p-4 border border-[#e0d8d5]/60 flex flex-col space-y-2">
-              <span className="text-[10px] text-[#645d58] uppercase font-semibold font-headline tracking-wider">
-                Settlement Formula
-              </span>
-              <div className="flex items-center justify-between text-xs pt-1">
-                <span className="text-[#1c1b1b] flex items-center gap-1">
-                  <span className="font-bold text-emerald-700">(+)</span>
-                  Total Successful Payments ({selectedSettlement.txnsCount})
-                </span>
-                <span className="font-medium text-[#1c1b1b]">
-                  ₹{selectedSettlement.grossAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#1c1b1b] flex items-center gap-1">
-                  <span className="font-bold text-rose-700">(-)</span>
-                  Customer Refunds ({selectedSettlement.refundsCount})
-                </span>
-                <span className="font-medium text-rose-700">
-                  -₹{Math.abs(selectedSettlement.refundsAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs pb-1">
-                <span className="text-[#1c1b1b] flex items-center gap-1">
-                  <span className="font-bold text-[#645d58]">(-)</span>
-                  PhonePe MDR &amp; Fees
-                </span>
-                <span className="font-medium text-[#645d58]">
-                  -₹{Math.abs(selectedSettlement.chargesAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-              <div className="pt-2 flex items-center justify-between text-xs font-bold border-t border-[#e0d8d5]/60">
-                <span className="text-[#1c1b1b] flex items-center gap-1">
-                  <span className="font-bold">(=)</span>
-                  Net Transferred to Bank
-                </span>
-                <span className="text-emerald-900 font-bold">
-                  ₹{selectedSettlement.netAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-            </div>
+                {/* Calculation Breakdown Card (Settlement Formula) */}
+                <div className="p-3.5 rounded-xl bg-[#faf2ee]/40 border border-[#e0d8d5]/50 flex flex-col space-y-2">
+                  <span className="text-[10px] text-[#645d58] uppercase font-bold font-headline tracking-wider">
+                    Settlement Formula
+                  </span>
+                  <div className="flex items-center justify-between text-xs pt-1">
+                    <span className="text-[#1c1b1b] flex items-center gap-1.5">
+                      <span className="font-bold text-emerald-700">(+)</span>
+                      Total Successful Payments ({selectedSettlement.txnsCount})
+                    </span>
+                    <span className="font-medium text-[#1c1b1b]">
+                      ₹{selectedSettlement.grossAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#1c1b1b] flex items-center gap-1.5">
+                      <span className="font-bold text-rose-700">(-)</span>
+                      Customer Refunds ({selectedSettlement.refundsCount})
+                    </span>
+                    <span className="font-medium text-rose-700">
+                      -₹{Math.abs(selectedSettlement.refundsAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs pb-1">
+                    <span className="text-[#1c1b1b] flex items-center gap-1.5">
+                      <span className="font-bold text-[#645d58]">(-)</span>
+                      PhonePe MDR &amp; Fees
+                    </span>
+                    <span className="font-medium text-[#645d58]">
+                      -₹{Math.abs(selectedSettlement.chargesAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="pt-2 flex items-center justify-between text-xs font-bold border-t border-[#e0d8d5]/60">
+                    <span className="text-[#1c1b1b] flex items-center gap-1.5">
+                      <span className="font-bold">(=)</span>
+                      Net Transferred to Bank
+                    </span>
+                    <span className="text-[#1c1b1b] font-bold">
+                      ₹{selectedSettlement.netAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </div>
 
             {/* Bank Destination Info */}
-            <div className="bg-white rounded-xl p-4 border border-[#e0d8d5]/60 flex flex-col space-y-2">
-              <span className="text-[10px] text-[#645d58] uppercase font-semibold font-headline tracking-wider mb-0.5">
+            <div className="p-3.5 rounded-xl bg-[#faf2ee]/40 border border-[#e0d8d5]/50 flex flex-col space-y-2 text-xs">
+              <span className="text-[10px] text-[#645d58] uppercase font-bold font-headline tracking-wider mb-0.5">
                 Bank Destination
               </span>
-              <div className="flex items-start justify-between text-xs">
+              <div className="flex items-start justify-between">
                 <span className="text-[#645d58]">Linked Account</span>
                 <span className="font-medium text-[#1c1b1b] text-right">
                   {selectedSettlement.linkedAccount}
                 </span>
               </div>
-              <div className="flex items-start justify-between text-xs">
+              <div className="flex items-start justify-between">
                 <span className="text-[#645d58]">Account Holder</span>
                 <span
                   className="font-medium text-[#1c1b1b] text-right truncate max-w-[200px]"
@@ -714,13 +795,13 @@ export function PhonePeSettlementsView({
                   {selectedSettlement.accountHolder}
                 </span>
               </div>
-              <div className="flex items-start justify-between text-xs">
+              <div className="flex items-start justify-between">
                 <span className="text-[#645d58]">IFSC Code</span>
                 <span className="font-mono text-xs text-[#1c1b1b] font-semibold">
-                  {selectedSettlement.ifscCode}
+                  {selectedSettlement.ifscCode || "HDFC0000001"}
                 </span>
               </div>
-              <div className="flex items-start justify-between text-xs">
+              <div className="flex items-start justify-between">
                 <span className="text-[#645d58]">UTR Reference</span>
                 <div className="flex items-center gap-1">
                   <span className="font-mono text-xs text-[#1c1b1b] font-semibold">
@@ -728,7 +809,7 @@ export function PhonePeSettlementsView({
                   </span>
                   <button
                     onClick={() => handleCopyUtr(selectedSettlement.utrReference)}
-                    className="text-[#645d58] hover:text-[#1c1b1b]"
+                    className="text-[#645d58] hover:text-[#1c1b1b] cursor-pointer"
                     title="Copy UTR"
                     type="button"
                   >
@@ -736,51 +817,61 @@ export function PhonePeSettlementsView({
                   </button>
                 </div>
               </div>
-              <div className="flex items-start justify-between text-xs">
+              <div className="flex items-start justify-between">
                 <span className="text-[#645d58]">Transfer Type</span>
                 <span className="font-medium text-[#1c1b1b]">
-                  {selectedSettlement.transferType}
+                  {selectedSettlement.transferType || "NEFT / Nodal Direct"}
                 </span>
               </div>
             </div>
 
             {/* Channel Breakdown */}
-            <div className="bg-white rounded-xl p-4 border border-[#e0d8d5]/60 flex flex-col space-y-2">
-              <span className="text-[10px] text-[#645d58] uppercase font-semibold font-headline tracking-wider mb-0.5">
-                Sales Channels in Cycle
-              </span>
-              {selectedSettlement.channels.map((ch, idx) => (
-                <div key={idx} className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${ch.bulletColor}`}></span>
-                    <span className="text-[#1c1b1b]">{ch.channel}</span>
+            {(selectedSettlement.channels && selectedSettlement.channels.length > 0) && (
+              <div className="p-3.5 rounded-xl bg-[#faf2ee]/40 border border-[#e0d8d5]/50 flex flex-col space-y-2 text-xs">
+                <span className="text-[10px] text-[#645d58] uppercase font-bold font-headline tracking-wider mb-0.5">
+                  Sales Channels in Cycle
+                </span>
+                {selectedSettlement.channels.map((ch, idx) => (
+                  <div key={idx} className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full ${ch.bulletColor}`}></span>
+                      <span className="text-[#1c1b1b]">{ch.channel}</span>
+                    </div>
+                    <span className="font-semibold text-[#1c1b1b]">
+                      ₹{ch.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </span>
                   </div>
-                  <span className="font-semibold text-[#1c1b1b]">
-                    ₹{ch.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             {/* Footer Actions */}
-            <div className="flex flex-col gap-2 pt-1">
+            <div className="flex flex-col gap-2 pt-2">
               <button
                 onClick={handleDownloadAdvisoryPdf}
-                className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-[#060607] hover:bg-black text-white text-xs font-semibold shadow-2xs transition-all active:scale-[0.98]"
+                className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-white border border-[#e0d8d5] hover:bg-[#faf2ee] text-[#1c1b1b] text-xs font-semibold shadow-2xs transition-all cursor-pointer"
                 type="button"
               >
-                <span className="material-symbols-outlined text-[17px]">picture_as_pdf</span>
+                <span className="material-symbols-outlined text-[16px]">description</span>
                 <span>Download Settlement Advisory (PDF)</span>
               </button>
               <button
                 onClick={handleViewBankLedger}
-                className="inline-flex items-center justify-center gap-1 py-1 text-center text-xs text-[#645d58] hover:text-[#1c1b1b] transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 py-1 text-center text-xs text-[#645d58] hover:text-[#1c1b1b] transition-colors cursor-pointer"
                 type="button"
               >
                 <span className="material-symbols-outlined text-[15px]">open_in_new</span>
                 <span>View Raw Bank Ledger</span>
               </button>
             </div>
+            </>
+          ) : (
+            <div className="py-16 text-center text-[#645d58] text-xs flex flex-col items-center justify-center gap-2">
+              <span className="material-symbols-outlined text-4xl text-[#645d58]/30">receipt_long</span>
+              <span className="font-headline font-semibold text-[#1c1b1b]">No settlement selected</span>
+              <span className="text-[#645d58] text-[11px]">Select a settlement to inspect formula and bank payout info.</span>
+            </div>
+          )}
           </div>
         </div>
       </div>

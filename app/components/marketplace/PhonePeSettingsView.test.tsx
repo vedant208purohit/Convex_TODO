@@ -126,16 +126,10 @@ describe("PhonePeSettingsView — Screen 2 Verification", () => {
     expect(html).toContain("Transactions");
     expect(html).toContain("Refunds");
     expect(html).toContain("Settlements");
-    expect(html).toContain("142ms avg");
+    expect(html).toContain("Connected • Real-time");
 
-    // 4 Recent Events
-    expect(html).toContain("Refund Completed");
-    expect(html).toContain("₹500.00");
-    expect(html).toContain("Payment Captured");
-    expect(html).toContain("₹2,499.00");
-    expect(html).toContain("Webhook Heartbeat Acknowledged");
-    expect(html).toContain("Settlement Dispatched");
-    expect(html).toContain("₹1,42,850.00");
+    // Empty state when no events recorded
+    expect(html).toContain("No recent PhonePe gateway events recorded yet.");
   });
 
   it("renders Danger Zone card with disconnect action", () => {
