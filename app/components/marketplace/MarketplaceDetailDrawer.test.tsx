@@ -328,5 +328,57 @@ describe("MarketplaceDetailDrawer — Screen 2 Reference Verification", () => {
     expect(html).toContain("bg-[#5F259F]");
     expect(html).toContain("Install");
   });
+
+  it("renders Vouchers & Gift Cards Details Drawer matching the stitch specifications", () => {
+    const mockVouchersApp: MarketplaceApp = {
+      id: "app-vg",
+      slug: "vouchers-gift-cards",
+      title: "Vouchers & Gift Cards",
+      subtitle: "Customer Engagement & Prepaid Revenue Architecture",
+      vendor: "OFFICIAL PREST ADD-ON",
+      category: "Customer Engagement",
+      description: "Prepaid revenue engine.",
+      badge: "Official Prest Add-on",
+      iconName: "confirmation_number",
+      rating: "4.9/5",
+      version: "v2.4",
+      statusText: "Not Installed",
+      statusType: "available",
+      priceText: "₹4,999",
+      priceAmount: 4999,
+      actionText: "Purchase & Activate",
+      actionType: "purchase",
+      isInstalled: false,
+    };
+
+    const html = renderToStaticMarkup(
+      <MarketplaceDetailDrawer
+        isOpen={true}
+        app={mockVouchersApp}
+        walletBalance={14500}
+        onClose={vi.fn()}
+        onActionClick={vi.fn()}
+        isPurchased={false}
+      />
+    );
+
+    expect(html).toContain("PREST OFFICIAL ADD-ON");
+    expect(html).toContain("VERSION 2.4");
+    expect(html).toContain("Vouchers &amp; Gift Cards");
+    expect(html).toContain("The Prepaid Revenue Model");
+    expect(html).toContain("Guest Deposits");
+    expect(html).toContain("₹4,500");
+    expect(html).toContain("Voucher Issued");
+    expect(html).toContain("₹5,000");
+    expect(html).toContain("Operating Capabilities");
+    expect(html).toContain("Sell Prepaid Gift Vouchers");
+    expect(html).toContain("WhatsApp &amp; Digital Gifting Bot");
+    expect(html).toContain("PREST Module Interoperability");
+    expect(html).toContain("Cashier POS");
+    expect(html).toContain("Customer QR Ordering");
+    expect(html).toContain("Transparent Hospitality Pricing");
+    expect(html).toContain("Purchase &amp; Activate Add-on");
+    expect(html).toContain("Cancel / Close");
+  });
 });
 
