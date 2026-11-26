@@ -691,79 +691,99 @@ describe("Loyalty & Rewards Screens Suite", () => {
     });
   });
 
-  describe("Screen 7: LoyaltySettingsView (Global Program Foundation)", () => {
-    it("renders the Global Loyalty Program Settings header with live indicator and store name", () => {
+  describe("Screen 7: LoyaltySettingsView (Points Redemption Rules)", () => {
+    it("renders the Points Redemption Rules header with live indicator and store terminals note", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Loyalty Program Settings");
-      expect(html).toContain("Program Foundation Settings");
-      expect(html).toContain("Live Config");
-      expect(html).toContain("v2.4");
+      expect(html).toContain("Set Points Redemption Rules");
+      expect(html).toContain("POS &amp; QR Synchronized");
+      expect(html).toContain("Audit Log");
+      expect(html).toContain("Reset Defaults");
+      expect(html).toContain("Save Redemption Rules");
     });
 
-    it("renders Section 1: Program Identity & Branding with icon options", () => {
+    it("renders Redemption Rule Name & Description section", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("What Should Your Rewards Be Called?");
-      expect(html).toContain("Rewards Program Name");
-      expect(html).toContain("Points Name");
-      expect(html).toContain("Short Program Description");
-      expect(html).toContain("Choose a Program Icon");
-      expect(html).toContain("Live Receipt / QR Greeting Preview");
-      expect(html).toContain("Royal Points");
+      expect(html).toContain("Redemption Rule Name &amp; Description");
+      expect(html).toContain("Primary Rule");
+      expect(html).toContain("Standard POS &amp; QR Bill Redemption");
     });
 
-    it("renders Section 2: Points Conversion & Value", () => {
+    it("renders Section 1: How Much Are Your Points Worth with quick presets", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
       expect(html).toContain("How Much Are Your Points Worth?");
-      expect(html).toContain("Default Earning Rate");
-      expect(html).toContain("Points Redemption Value");
-      expect(html).toContain("Customer Example");
+      expect(html).toContain("Auto-Calculated");
+      expect(html).toContain("Points Amount");
+      expect(html).toContain("Value in Bill Currency");
+      expect(html).toContain("Quick Presets:");
+      expect(html).toContain("10 Pts = ₹1.00");
     });
 
-    it("renders Section 3: Points Expiry & Validity Period", () => {
+    it("renders Section 2: Minimum Points Customers Can Use with Operational Cashier Care", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("How Long Can Customers Keep Their Points?");
-      expect(html).toContain("Points Expire After a Set Number of Days");
-      expect(html).toContain("Points Never Expire");
-      expect(html).toContain("Expiry Reminders (SMS &amp; WhatsApp)");
+      expect(html).toContain("Minimum Points Customers Can Use");
+      expect(html).toContain("Minimum Points Threshold");
+      expect(html).toContain("Operational Cashier Care");
+      expect(html).toContain("Avoids billing delays on micro-discounts");
     });
 
-    it("renders Section 4: Birthday Auto-Bonus", () => {
+    it("renders Section 3: Tiered Bill Range Limits Table", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Give Customers Birthday Points");
-      expect(html).toContain("Bonus Points Awarded");
-      expect(html).toContain("Delivery Timing");
-      expect(html).toContain("Points Validity Window");
+      expect(html).toContain("How Much Of The Order Can Customers Pay Using Points?");
+      expect(html).toContain("Margin Safe");
+      expect(html).toContain("Same Limit for Every Order");
+      expect(html).toContain("Tiered Limits by Bill Range");
+      expect(html).toContain("Bill Tier Rule Table");
+      expect(html).toContain("Tier 1");
+      expect(html).toContain("Tier 2");
+      expect(html).toContain("Tier 3");
+      expect(html).toContain("Add Bill Tier Range");
     });
 
-    it("renders Section 5: Bill Redemption Limits & Guardrails", () => {
+    it("renders Section 4: Maximum Discount Rupee Ceiling", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Let Customers Use Points on Their Bill");
-      expect(html).toContain("Minimum Points to Redeem");
-      expect(html).toContain("Minimum Bill Threshold");
-      expect(html).toContain("Maximum Bill Coverage Cap");
-      expect(html).toContain("Eligible Dining Channels");
-      expect(html).toContain("Allow with Coupon Promos");
-      expect(html).toContain("Cashier Manual Override");
+      expect(html).toContain("Maximum Discount From Points (Currency Ceiling)");
+      expect(html).toContain("Set a maximum discount cap per restaurant order");
     });
 
-    it("renders Section 6: Customer Notifications Matrix", () => {
+    it("renders Section 5: Minimum Food & Beverage Bill Required", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Keep Customers Updated");
-      expect(html).toContain("Welcome to Rewards");
-      expect(html).toContain("Points Earned on Order");
-      expect(html).toContain("Points Used on Bill");
-      expect(html).toContain("Birthday Bonus Awarded");
-      expect(html).toContain("Points Expiring Soon");
+      expect(html).toContain("Minimum Food &amp; Beverage Bill Required");
+      expect(html).toContain("No minimum bill required");
+      expect(html).toContain("Minimum Order Required");
     });
 
-    it("renders right-hand sticky sidebar with pass preview, simulator, and active summary", () => {
+    it("renders Section 6: Qualifying Restaurant Order Types", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("VIP Guest Card");
-      expect(html).toContain("Gold Tier");
-      expect(html).toContain("Bill Redemption Simulator");
-      expect(html).toContain("Live POS");
-      expect(html).toContain("Settings Summary");
-      expect(html).toContain("Net Payable Bill");
+      expect(html).toContain("Which Restaurant Order Types Qualify?");
+      expect(html).toContain("Cashier POS");
+      expect(html).toContain("Table QR Dine-In");
+      expect(html).toContain("Takeaway Pick-up");
+      expect(html).toContain("Direct Delivery");
+    });
+
+    it("renders Section 7: Billing Conditions, Stacking Rules & Statutory Alcohol Exclusion", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Restaurant Billing Conditions &amp; Stacking Rules");
+      expect(html).toContain("Allow points with promotional discount coupons");
+      expect(html).toContain("Allow points with PREST gift vouchers / prepaid cards");
+      expect(html).toContain("Allow partial points redemption");
+      expect(html).toContain("Allow floor manager override with cashier PIN");
+      expect(html).toContain("Exclude Alcohol &amp; Statutory Liquor from Points Discount");
+    });
+
+    it("renders Section 8: Live POS Bill Simulation & Receipt Preview", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Live Order Calculation Simulation");
+      expect(html).toContain("Interactive Simulator");
+      expect(html).toContain("Simulation Order Food Total");
+      expect(html).toContain("Customer Point Balance");
+      expect(html).toContain("Applicable Tier Limit");
+      expect(html).toContain("Actual Points Redemption Applied");
+      expect(html).toContain("Final Bill Payable by Guest");
+      expect(html).toContain("Redemption Summary");
+      expect(html).toContain("POS Cashier Receipt Preview");
+      expect(html).toContain("PREST FINE DINE");
+      expect(html).toContain("14 Handhelds Ready");
     });
 
     it("dynamically formats currency based on store organization", () => {
