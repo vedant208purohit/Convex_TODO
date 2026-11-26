@@ -5510,8 +5510,7 @@ snapshots:
       '@jridgewell/remapping': 2.3.5
       enhanced-resolve: 5.27.0
       jiti: 2.7.0
-      lightningcss: 1.33.0
-      magic-string: 1.4.5
+      .30.21
       source-map-js: 1.2.4
       tailwindcss: 4.3.5
 

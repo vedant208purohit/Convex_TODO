@@ -26,6 +26,13 @@ export function LoyaltyActivationView() {
   );
   const isAlreadyLive = loyaltyInstallation?.status === "live" || loyaltyInstallation?.status === "active";
 
+  // If already live and completed setup, redirect seamlessly to the Loyalty Dashboard
+  React.useEffect(() => {
+    if (isAlreadyLive) {
+      router.replace("/marketplace/loyalty");
+    }
+  }, [isAlreadyLive, router]);
+
   // Action 1: Start Program Setup (Routes to Global Settings Foundation first)
   const handleStartSetup = async () => {
     try {
@@ -86,7 +93,7 @@ export function LoyaltyActivationView() {
 
         <div className="hidden sm:flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-stone-200/80 shadow-xs text-[10px] font-bold uppercase tracking-wider text-stone-600">
-            <span className="w-2 h-2 rounded-full bg-[#fe932c] animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
             Setup in Progress
           </span>
           <Link
@@ -101,7 +108,7 @@ export function LoyaltyActivationView() {
       {/* Centered Editorial Stage Header */}
       <div className="max-w-3xl mx-auto w-full text-center mb-10 flex flex-col items-center">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-stone-200/80 shadow-xs text-stone-800 text-[10px] font-bold uppercase tracking-wider mb-3">
-          <span className="material-symbols-outlined text-[15px] text-[#904d00]">stars</span>
+          <span className="material-symbols-outlined text-[15px] text-[#0c0a09]">stars</span>
           <span>MARKETPLACE ADD-ON ACTIVATION</span>
         </div>
         <h1 className="font-serif text-3xl sm:text-4xl text-stone-900 font-semibold tracking-tight mb-2">
@@ -121,7 +128,7 @@ export function LoyaltyActivationView() {
             <span>Tier 1 Ledger Sync</span>
           </div>
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#eff4ff]/80 text-stone-800 text-xs font-medium border border-blue-100 shadow-xs">
-            <span className="material-symbols-outlined text-[16px] text-[#904d00]">flash_on</span>
+            <span className="material-symbols-outlined text-[16px] text-blue-600">flash_on</span>
             <span>Real-time POS Integration</span>
           </div>
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#eff4ff]/80 text-stone-800 text-xs font-medium border border-blue-100 shadow-xs">
@@ -139,7 +146,7 @@ export function LoyaltyActivationView() {
           <div className="absolute -top-3.5 left-6 sm:left-8">
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-black text-white text-[10px] font-bold uppercase tracking-wider shadow-xs">
               <span
-                className="material-symbols-outlined text-[13px] text-[#fe932c]"
+                className="material-symbols-outlined text-[13px] text-white"
                 style={{ fontVariationSettings: "'FILL' 1" }}
               >
                 hotel_class
@@ -359,7 +366,7 @@ export function LoyaltyActivationView() {
       <div className="max-w-5xl mx-auto w-full mb-8 p-6 rounded-2xl bg-[#eff4ff]/60 border border-blue-100 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-white border border-stone-200/60 flex items-center justify-center shadow-xs flex-shrink-0">
-            <span className="material-symbols-outlined text-[24px] text-[#904d00]">
+            <span className="material-symbols-outlined text-[24px] text-[#0c0a09]">
               card_membership
             </span>
           </div>

@@ -40,5 +40,10 @@
     "vitest": "^4.1.11",
     "wrangler": "^4.165.0"
   },
+  "pnpm": {
+    "overrides": {
+      "magic-string": "0.30.21"
+    }
+  },
   "packageManager": "pnpm@11.21.0"
 }
