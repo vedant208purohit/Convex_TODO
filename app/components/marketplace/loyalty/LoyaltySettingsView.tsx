@@ -349,7 +349,7 @@ export function LoyaltySettingsView() {
   }, [channelPos, channelTableQr, channelTakeaway, channelDelivery]);
 
   return (
-    <div className="flex flex-col w-full pb-20 font-sans max-w-7xl mx-auto text-[#0c0a09]">
+    <div className="flex flex-col w-full pb-20 font-sans px-6 lg:px-8 text-[#0c0a09]">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-5 right-5 z-50 bg-[#0c0a09] text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl shadow-xl flex items-center gap-2 border border-stone-800 animate-fade-in">
