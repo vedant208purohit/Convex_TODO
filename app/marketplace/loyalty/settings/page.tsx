@@ -4,13 +4,13 @@ import { PosShell } from "@/app/components/PosShell";
 import { LoyaltySettingsView } from "@/app/components/marketplace/loyalty/LoyaltySettingsView";
 
 export const metadata: Metadata = {
-  title: "Loyalty Program Settings | PREST POS",
-  description: "Configure global rewards currency, earning rate, points conversion, expiry, and redemption guardrails.",
+  title: "Set Points Redemption Rules | PREST POS",
+  description: "Configure burn thresholds, order protection caps, and cashier stacking rules across POS terminals.",
 };
 
 export default function LoyaltySettingsPage() {
   return (
-    <PosShell title="Marketplace" subtitle="Loyalty Program Settings">
+    <PosShell title="Settings" subtitle="Points Redemption Rules">
       <Suspense
         fallback={
           <div className="min-h-screen flex items-center justify-center bg-[#fdf8f7]">
