@@ -18,8 +18,9 @@ interface MarketplaceHeaderProps {
 }
 
 const CATEGORIES: { label: string; value: MarketplaceCategory }[] = [
-  { label: "All Apps (12)", value: "all" },
+  { label: "All Apps", value: "all" },
   { label: "Payments", value: "Payments" },
+  { label: "Customer Engagement", value: "Customer Engagement" },
   { label: "Communication", value: "Communication" },
   { label: "Delivery & Shipping", value: "Delivery & Shipping" },
   { label: "Analytics", value: "Analytics" },

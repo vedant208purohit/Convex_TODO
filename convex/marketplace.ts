@@ -91,6 +91,90 @@ export const DEFAULT_CATALOG_LISTINGS = [
     displayOrder: 1,
   },
   {
+    slug: "vouchers-gift-cards",
+    title: "Vouchers & Gift Cards",
+    subtitle: "Customer gift vouchers, custom deals, WhatsApp sharing, and QR balance redemption.",
+    vendor: "OFFICIAL PREST ADD-ON",
+    category: "Customer Engagement",
+    description:
+      "Let customers purchase gift vouchers for your restaurant, share them via WhatsApp, and redeem them at cashier POS or table QR ordering. Create special offers like Pay ₹4,500 and Get ₹5,000 to attract advance revenue.",
+    badge: "Official Prest Add-on",
+    iconName: "confirmation_number",
+    rating: "4.9/5",
+    version: "v2.1.0 Enterprise",
+    statusText: "Not Installed",
+    statusType: "available",
+    priceText: "₹4,999 One-time activation",
+    priceAmount: 4999,
+    isOneTime: true,
+    actionText: "Purchase & Activate",
+    actionType: "purchase",
+    practicalFeatures: [
+      {
+        icon: "card_giftcard",
+        title: "Gift Vouchers & Promos",
+        description:
+          "Sell branded digital gift cards online and at billing counters with custom denominations.",
+      },
+      {
+        icon: "percent",
+        title: "Custom Offers & Value Deals",
+        description:
+          "Create incentivized advance payment deals (e.g., Pay ₹4,500, Get ₹5,000 Dining Credit).",
+      },
+      {
+        icon: "qr_code_2",
+        title: "Unique Dynamic QR Codes",
+        description:
+          "Anti-fraud single-use and balance-tracked cryptographic QR codes on every voucher.",
+      },
+      {
+        icon: "share",
+        title: "WhatsApp Instant Sharing",
+        description:
+          "One-click voucher dispatch to friends, family, and corporate bulk recipients.",
+      },
+      {
+        icon: "point_of_sale",
+        title: "Cashier POS & Table QR Sync",
+        description:
+          "Redeem partial or full balance seamlessly during checkout or guest self-ordering.",
+      },
+      {
+        icon: "sync_alt",
+        title: "Partial Balance Sync",
+        description:
+          "Automatic multi-visit redemption audit trails with instant remaining balance reconciliation.",
+      },
+    ],
+    prerequisites: [
+      {
+        icon: "check_circle",
+        title: "PREST POS Register Terminal",
+        detail:
+          "Active cashier counter or waiter tablet with camera or barcode/QR scanner.",
+      },
+      {
+        icon: "check_circle",
+        title: "WhatsApp Business or SMS Integration",
+        detail:
+          "Configured communication channel for voucher link distribution.",
+      },
+    ],
+    permissions: [
+      "Voucher Issuance",
+      "POS Balance Deduction",
+      "Customer Messaging",
+    ],
+    terms: {
+      licenseType: "One-time Lifetime Organization License",
+      platformSurcharge: "0% Prest platform surcharge",
+      taxes: "All applicable GST taxes included",
+    },
+    isPublished: true,
+    displayOrder: 0.5,
+  },
+  {
     slug: "whatsapp-business",
     title: "WhatsApp Business",
     subtitle: "Customer messaging, table reservations, and concierge channel.",
@@ -606,19 +690,20 @@ export const INITIAL_LEDGER_SEEDS = [
  * Ensures global marketplace listings exist; seeds them if missing.
  */
 export async function ensureCatalogSeeded(ctx: MutationCtx | QueryCtx) {
-  const existingCount = (await ctx.db.query("marketplaceListings").take(1)).length;
-  if (existingCount > 0) return;
-
   if (!("insert" in ctx.db)) return; // QueryCtx cannot insert
   const mutationDb = (ctx as MutationCtx).db;
 
+  const existingListings = await mutationDb.query("marketplaceListings").collect();
+  const existingSlugs = new Set(existingListings.map((l) => l.slug));
   const now = Date.now();
   for (const item of DEFAULT_CATALOG_LISTINGS) {
-    await mutationDb.insert("marketplaceListings", {
-      ...item,
-      createdAt: now,
-      updatedAt: now,
-    });
+    if (!existingSlugs.has(item.slug)) {
+      await mutationDb.insert("marketplaceListings", {
+        ...item,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
   }
 }
 
@@ -813,7 +898,7 @@ export const listCatalog = query({
       .withIndex("by_published", (q) => q.eq("isPublished", true))
       .collect();
 
-    // Fallback to static catalog if table hasn't been seeded by mutation yet
+    // Fallback or merge static catalog for any unseeded items
     if (listings.length === 0) {
       listings = DEFAULT_CATALOG_LISTINGS.map((l, idx) => ({
         ...l,
@@ -822,6 +907,19 @@ export const listCatalog = query({
         createdAt: Date.now(),
         updatedAt: Date.now(),
       }));
+    } else {
+      const existingSlugs = new Set(listings.map((l) => l.slug));
+      for (const [idx, defaultItem] of DEFAULT_CATALOG_LISTINGS.entries()) {
+        if (!existingSlugs.has(defaultItem.slug)) {
+          listings.push({
+            ...defaultItem,
+            _id: `fake_id_default_${defaultItem.slug}` as unknown as Id<"marketplaceListings">,
+            _creationTime: Date.now(),
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          } as any);
+        }
+      }
     }
 
     // 3. Fetch current organization's installations
@@ -1008,6 +1106,8 @@ export const listCatalog = query({
         prerequisites: l.prerequisites,
         permissions: l.permissions,
         terms: l.terms,
+        tags: (l as any).tags,
+        displayOrder: (l as any).displayOrder ?? 99,
         configuration:
           l.slug === "stripe" && stripeConn
             ? {
@@ -1080,7 +1180,7 @@ export const listCatalog = query({
         break;
       case "recommended":
       default:
-        // Preserves default curated order
+        apps.sort((a, b) => ((a as any).displayOrder ?? 99) - ((b as any).displayOrder ?? 99));
         break;
     }
 
