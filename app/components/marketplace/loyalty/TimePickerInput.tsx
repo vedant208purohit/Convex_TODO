@@ -260,7 +260,7 @@ export function TimePickerInput({
               </span>
             </div>
             <div className="flex items-center gap-1">
-              <span className="px-2 py-0.5 rounded bg-[#faf2ee] text-[#0c0a09] text-[10px] font-bold border border-[#ffdcc3]">
+              <span className="px-2 py-0.5 rounded bg-[#faf2ee] text-[#0c0a09] text-[10px] font-bold border border-[#e7e5e4]">
                 {formatTime12(tempHour, tempMinute, tempPeriod)}
               </span>
               <button

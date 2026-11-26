@@ -397,7 +397,7 @@ export function LoyaltyRuleStep2View() {
         </div>
 
         <div className="hidden md:flex items-center gap-2 bg-[#faf2ee] px-3.5 py-1.5 rounded-lg border border-[#e7e5e4]">
-          <span className="w-2 h-2 rounded-full bg-[#fe932c]" />
+          <span className="w-2 h-2 rounded-full bg-[#0c0a09]" />
           <span className="text-[10px] font-bold uppercase tracking-wider text-[#5e5e5e]">
             Step 2 of 6 Active
           </span>
@@ -771,7 +771,7 @@ export function LoyaltyRuleStep2View() {
                                 <div className="flex items-center gap-1.5">
                                   <span>Tier {idx + 1}</span>
                                   {isFocusTier && (
-                                    <span className="px-1.5 py-0.5 rounded bg-[#ffdcc3] text-[#2f1500] text-[9px] font-bold tracking-wider uppercase">
+                                    <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-900 text-[9px] font-bold tracking-wider uppercase">
                                       Active Focus
                                     </span>
                                   )}
@@ -906,7 +906,7 @@ export function LoyaltyRuleStep2View() {
 
               {/* Simulation Banner */}
               <div className="bg-[#faf2ee] p-4 rounded-xl flex items-start gap-3 border border-[#e7e5e4]/70 mt-1">
-                <div className="w-7 h-7 rounded-full bg-[#ffdcc3] text-[#2f1500] flex items-center justify-center shrink-0 mt-0.5">
+                <div className="w-7 h-7 rounded-full bg-stone-200 text-stone-900 flex items-center justify-center shrink-0 mt-0.5">
                   <span className="material-symbols-outlined text-[18px]">
                     lightbulb
                   </span>
@@ -1047,7 +1047,7 @@ export function LoyaltyRuleStep2View() {
                     multipliers, and eligibility spend thresholds.
                   </p>
                 </div>
-                <span className="px-2.5 py-1 rounded bg-[#ffdcc3] text-[#2f1500] text-[10px] font-bold uppercase tracking-wider self-start sm:self-auto">
+                <span className="px-2.5 py-1 rounded bg-stone-200 text-stone-900 text-[10px] font-bold uppercase tracking-wider self-start sm:self-auto">
                   Selected Days Active
                 </span>
               </div>
@@ -1554,11 +1554,11 @@ export function LoyaltyRuleStep2View() {
                             <td className="py-3 px-4 font-semibold text-[#0c0a09]">
                               <div className="flex items-center gap-1.5">
                                 <span
-                                  className={`w-2 h-2 rounded-full ${isPopular ? "bg-[#fe932c]" : "bg-[#0c0a09]"}`}
+                                  className={`w-2 h-2 rounded-full ${isPopular ? "bg-[#0c0a09]" : "bg-[#0c0a09]"}`}
                                 />
                                 <span>Tier {idx + 1}</span>
                                 {isPopular && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[#ffdcc3] text-[#2f1500] text-[9px] font-bold tracking-wider uppercase">
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-900 text-[9px] font-bold tracking-wider uppercase">
                                     Popular
                                   </span>
                                 )}
@@ -1655,7 +1655,7 @@ export function LoyaltyRuleStep2View() {
 
               {/* Sub-Section 5: Real-time Simulation Callout */}
               <div className="bg-[#faf2ee] p-4 rounded-xl flex items-start gap-3 border border-[#e7e5e4]/70">
-                <div className="w-7 h-7 rounded-full bg-[#ffdcc3] text-[#2f1500] flex items-center justify-center shrink-0 mt-0.5">
+                <div className="w-7 h-7 rounded-full bg-stone-200 text-stone-900 flex items-center justify-center shrink-0 mt-0.5">
                   <span className="material-symbols-outlined text-[18px]">
                     lightbulb
                   </span>
@@ -1879,7 +1879,7 @@ export function LoyaltyRuleStep2View() {
                         <span className="flex items-center gap-1.5">
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
-                              idx === 1 ? "bg-[#fe932c]" : "bg-stone-300"
+                              idx === 1 ? "bg-[#0c0a09]" : "bg-stone-300"
                             }`}
                           />
                           Tier {idx + 1} ({currencySymbol}
@@ -1950,7 +1950,7 @@ export function LoyaltyRuleStep2View() {
 
             {/* Hospitality Insight Tip Card */}
             <div className="bg-[#0c0a09] text-white p-4 rounded-xl shadow-xs flex flex-col gap-1.5 mt-1">
-              <div className="flex items-center gap-1.5 text-[#ffdcc3]">
+              <div className="flex items-center gap-1.5 text-stone-300">
                 <span className="material-symbols-outlined text-[18px]">
                   insights
                 </span>

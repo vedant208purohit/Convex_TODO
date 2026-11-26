@@ -282,7 +282,7 @@ export function LoyaltyRuleStep1View() {
           <div className="bg-white rounded-xl p-5 sm:p-6 shadow-xs border border-stone-200/70">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-stone-100">
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-[#fe932c]" />
+                <span className="w-2 h-2 rounded-full bg-[#0c0a09]" />
                 <h2 className="font-serif text-lg sm:text-xl font-bold text-stone-900">
                   1. Give Your Rule a Name
                 </h2>
@@ -367,7 +367,7 @@ export function LoyaltyRuleStep1View() {
           <div className="bg-white rounded-xl p-5 sm:p-6 shadow-xs border border-stone-200/70">
             <div className="flex items-center justify-between pb-3 mb-2 border-b border-stone-100">
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-[#fe932c]" />
+                <span className="w-2 h-2 rounded-full bg-[#0c0a09]" />
                 <h2 className="font-serif text-lg sm:text-xl font-bold text-stone-900">
                   2. Which Customers Should Get These Points?
                 </h2>
@@ -404,7 +404,7 @@ export function LoyaltyRuleStep1View() {
                     </span>
                   </div>
                   {selectedSegment === "all" && (
-                    <span className="w-5 h-5 rounded-full bg-[#fe932c] text-white flex items-center justify-center shadow-xs">
+                    <span className="w-5 h-5 rounded-full bg-[#0c0a09] text-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[14px] font-bold">
                         check
                       </span>
@@ -455,7 +455,7 @@ export function LoyaltyRuleStep1View() {
                     </span>
                   </div>
                   {selectedSegment === "first_time" && (
-                    <span className="w-5 h-5 rounded-full bg-[#fe932c] text-white flex items-center justify-center shadow-xs">
+                    <span className="w-5 h-5 rounded-full bg-[#0c0a09] text-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[14px] font-bold">
                         check
                       </span>
@@ -506,7 +506,7 @@ export function LoyaltyRuleStep1View() {
                     </span>
                   </div>
                   {selectedSegment === "returning" && (
-                    <span className="w-5 h-5 rounded-full bg-[#fe932c] text-white flex items-center justify-center shadow-xs">
+                    <span className="w-5 h-5 rounded-full bg-[#0c0a09] text-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[14px] font-bold">
                         check
                       </span>
@@ -557,7 +557,7 @@ export function LoyaltyRuleStep1View() {
                     </span>
                   </div>
                   {selectedSegment === "loyalty_members" && (
-                    <span className="w-5 h-5 rounded-full bg-[#fe932c] text-white flex items-center justify-center shadow-xs">
+                    <span className="w-5 h-5 rounded-full bg-[#0c0a09] text-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[14px] font-bold">
                         check
                       </span>
@@ -608,7 +608,7 @@ export function LoyaltyRuleStep1View() {
                     </span>
                   </div>
                   {selectedSegment === "selected_custom" && (
-                    <span className="w-5 h-5 rounded-full bg-[#fe932c] text-white flex items-center justify-center shadow-xs">
+                    <span className="w-5 h-5 rounded-full bg-[#0c0a09] text-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[14px] font-bold">
                         check
                       </span>
@@ -646,7 +646,7 @@ export function LoyaltyRuleStep1View() {
                     </span>
                   </div>
                   <div className="flex flex-col items-end gap-0.5">
-                    <span className="text-[9px] uppercase tracking-wider bg-[#fe932c]/20 text-[#904d00] px-1.5 py-0.5 rounded font-bold">
+                    <span className="text-[9px] uppercase tracking-wider bg-stone-200 text-stone-700 px-1.5 py-0.5 rounded font-bold">
                       Coming Soon
                     </span>
                     <span className="text-[9px] uppercase tracking-wider text-stone-400">
@@ -667,7 +667,7 @@ export function LoyaltyRuleStep1View() {
 
             {/* Eligibility Notice Banner */}
             <div className="mt-4 p-3.5 rounded-xl bg-blue-50/70 border border-blue-100 flex items-start gap-2.5 text-stone-800">
-              <span className="material-symbols-outlined text-[#fe932c] text-[20px] shrink-0 mt-0.5">
+              <span className="material-symbols-outlined text-blue-600 text-[20px] shrink-0 mt-0.5">
                 info
               </span>
               <div className="text-xs leading-relaxed text-stone-700">
@@ -800,7 +800,7 @@ export function LoyaltyRuleStep1View() {
               {/* Rule Pipeline Status */}
               <div className="pt-2 flex items-center justify-between text-xs text-stone-600">
                 <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#fe932c] animate-pulse" />
+                  <span className="w-2 h-2 rounded-full bg-[#0c0a09] animate-pulse" />
                   <span className="font-medium">Setup Progress</span>
                 </div>
                 <span className="font-bold text-stone-900">Step 1 of 6</span>
@@ -844,8 +844,8 @@ export function LoyaltyRuleStep1View() {
           </div>
 
           {/* Operational Insight Card */}
-          <div className="bg-[#fffbf7] rounded-xl p-4 border border-[#ffdcc3] shadow-xs">
-            <div className="flex items-center gap-1.5 text-[#904d00] mb-1">
+          <div className="bg-[#eff4ff]/60 rounded-xl p-4 border border-blue-100 shadow-xs">
+            <div className="flex items-center gap-1.5 text-stone-900 mb-1">
               <span className="material-symbols-outlined text-[18px]">
                 lightbulb
               </span>
@@ -857,8 +857,8 @@ export function LoyaltyRuleStep1View() {
               High-ticket bonuses motivate tables to add fine wine or curated
               desserts to breach the target tier.
             </p>
-            <div className="mt-2.5 pt-2 border-t border-[#ffdcc3]/60 flex items-center gap-2">
-              <div className="w-1.5 h-1.5 rounded-full bg-[#904d00]" />
+            <div className="mt-2.5 pt-2 border-t border-blue-100/60 flex items-center gap-2">
+              <div className="w-1.5 h-1.5 rounded-full bg-blue-600" />
               <span className="text-[11px] text-stone-500 font-medium">
                 Standard fine dine upsell average: +18.4%
               </span>

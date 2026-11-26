@@ -30,10 +30,7 @@ export type AppBadge =
   | "Available"
   | "Popular"
   | "Partner"
-  | "Recommended for India"
-  | "Recommended for Restaurants"
-  | "Alternative"
-  | "Enterprise";
+  | "Recommended for India";
 
 export type AppStatusType =
   | "available"
