@@ -134,10 +134,12 @@ export const getActivePaymentGateway = query({
     const availableGateways: ("razorpay" | "stripe" | "phonepe")[] = [];
     if (rzpConn) availableGateways.push("razorpay");
     if (stripeConn) availableGateways.push("stripe");
-    if (phonepeConn) availableGateways.push("phonepe");
+    if (phonepeConn || org.activePaymentGateway === "phonepe") availableGateways.push("phonepe");
 
     let activeGateway: "razorpay" | "stripe" | "phonepe" | null = null;
-    if (org.activePaymentGateway === "stripe" && stripeConn) {
+    if (org.activePaymentGateway === "phonepe") {
+      activeGateway = "phonepe";
+    } else if (org.activePaymentGateway === "stripe" && stripeConn) {
       activeGateway = "stripe";
     } else if (org.activePaymentGateway === "razorpay" && rzpConn) {
       activeGateway = "razorpay";

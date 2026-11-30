@@ -98,7 +98,7 @@ export const createRazorpayOrder = mutation({
       )
       .first();
 
-    if (!rzpConn || rzpConn.status !== "connected") {
+    if ((!rzpConn || rzpConn.status !== "connected") && !org.razorPayKeyId) {
       throw new Error(
         "Razorpay payment gateway is not connected or active for this store. Please connect Razorpay in Marketplace."
       );
@@ -106,7 +106,7 @@ export const createRazorpayOrder = mutation({
 
     // Resolve credentials (Organization-specific custom keys with environment fallback)
     const keyId =
-      rzpConn.providerAccountId ||
+      rzpConn?.providerAccountId ||
       org.razorPayKeyId?.trim() ||
       process.env.RAZORPAY_KEY_ID?.trim() ||
       process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim() ||
