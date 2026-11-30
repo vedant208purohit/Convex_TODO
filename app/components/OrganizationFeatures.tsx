@@ -2120,12 +2120,13 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
   );
   const setActiveGatewayMutation = useMutation(api.paymentGateways.setActivePaymentGateway);
 
-  const [pendingGateway, setPendingGateway] = useState<"razorpay" | "stripe" | null>(null);
+  const [pendingGateway, setPendingGateway] = useState<"razorpay" | "stripe" | "phonepe" | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
 
-  const activeGateway = gatewayData?.activeGateway ?? (org?.activePaymentGateway as "razorpay" | "stripe" | null) ?? null;
+  const activeGateway = gatewayData?.activeGateway ?? (org?.activePaymentGateway as "razorpay" | "stripe" | "phonepe" | null) ?? null;
   const razorpayConn = gatewayData?.razorpay;
   const stripeConn = gatewayData?.stripe;
+  const phonepeConn = gatewayData?.phonepe;
 
   const isRazorpayConnected = Boolean(
     razorpayConn?.status === "connected" ||
@@ -2135,14 +2136,19 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
     stripeConn?.status === "connected" ||
     (org?.stripePublishableKey && org?.stripeSecretKey)
   );
+  const isPhonePeConnected = Boolean(phonepeConn?.status === "connected");
 
-  const handleActivateClick = (target: "razorpay" | "stripe") => {
+  const handleActivateClick = (target: "razorpay" | "stripe" | "phonepe") => {
     if (target === "razorpay" && !isRazorpayConnected) {
       showToast("Cannot activate Razorpay: gateway is not connected. Please connect credentials first.", "error");
       return;
     }
     if (target === "stripe" && !isStripeConnected) {
       showToast("Cannot activate Stripe: gateway is not connected. Please connect credentials first.", "error");
+      return;
+    }
+    if (target === "phonepe" && !isPhonePeConnected) {
+      showToast("Cannot activate PhonePe: gateway is not connected. Please connect credentials in Marketplace first.", "error");
       return;
     }
 
@@ -2159,7 +2165,14 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
     executeActivation(target);
   };
 
-  const executeActivation = async (provider: "razorpay" | "stripe" | "none") => {
+  const getGatewayDisplayName = (g: string | null) => {
+    if (g === "stripe") return "Stripe";
+    if (g === "phonepe") return "PhonePe PG";
+    if (g === "razorpay") return "Razorpay";
+    return "None";
+  };
+
+  const executeActivation = async (provider: "razorpay" | "stripe" | "phonepe" | "none") => {
     setIsSwitching(true);
     try {
       await setActiveGatewayMutation({
@@ -2169,7 +2182,7 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
       showToast(
         provider === "none"
           ? "Customer online payment gateway deactivated."
-          : `Active customer payment gateway switched to ${provider === "stripe" ? "Stripe" : "Razorpay"}.`
+          : `Active customer payment gateway switched to ${getGatewayDisplayName(provider)}.`
       );
       setPendingGateway(null);
     } catch (err: any) {
@@ -2196,7 +2209,7 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
       </div>
 
       {/* Neither Connected Warning */}
-      {!isRazorpayConnected && !isStripeConnected && (
+      {!isRazorpayConnected && !isStripeConnected && !isPhonePeConnected && (
         <div className="p-5 bg-[#fff8f5] border border-[#e0d8d5] rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-8 h-8 rounded-full bg-[#faebe3] text-[#9e2a2b] flex items-center justify-center shrink-0 mt-0.5">
@@ -2209,7 +2222,7 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
             <div>
               <p className="text-sm font-semibold text-[#141010]">No Payment Gateways Connected</p>
               <p className="text-xs text-[#5e5e5e] mt-0.5">
-                Connect your Razorpay or Stripe merchant account through the Marketplace before selecting a primary gateway.
+                Connect your PhonePe, Razorpay, or Stripe merchant account through the Marketplace before selecting a primary gateway.
               </p>
             </div>
           </div>
@@ -2226,7 +2239,7 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
       )}
 
       {/* Gateway Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         {/* ============================================================ */}
         {/* CARD 1: RAZORPAY */}
         {/* ============================================================ */}
@@ -2446,6 +2459,116 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
             )}
           </div>
         </div>
+
+        {/* ============================================================ */}
+        {/* CARD 3: PHONEPE */}
+        {/* ============================================================ */}
+        <div
+          className={`p-6 bg-white rounded-lg border transition-all relative flex flex-col justify-between ${
+            activeGateway === "phonepe"
+              ? "border-[#141010] ring-1 ring-[#141010] shadow-sm"
+              : "border-[#e7e5e4] hover:border-[#a8a29e]"
+          }`}
+        >
+          {activeGateway === "phonepe" && (
+            <span className="absolute top-3.5 right-3.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#141010] text-white uppercase tracking-wider">
+              <svg className="w-3 h-3 text-white" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+              </svg>
+              Active Gateway
+            </span>
+          )}
+
+          <div>
+            {/* Header info */}
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-lg bg-[#5f259f] text-white flex items-center justify-center font-bold text-base shadow-xs">
+                पे
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#141010]">PhonePe PG</h3>
+                <p className="text-[11px] text-[#78716c]">Direct UPI Intent, Dynamic QR, NetBanking & Cards</p>
+              </div>
+            </div>
+
+            {/* Status pills */}
+            <div className="flex items-center gap-2 mb-4">
+              {isPhonePeConnected ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#ecfdf5] border border-[#a7f3d0] text-emerald-800 text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                  Connected
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-stone-100 border border-stone-200 text-[#78716c] text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+                  Not Connected
+                </span>
+              )}
+
+              {isPhonePeConnected && (
+                <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider border ${
+                  phonepeConn?.accountMode === "live"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }`}>
+                  {phonepeConn?.accountMode === "live" ? "Live Mode" : "Test Mode"}
+                </span>
+              )}
+            </div>
+
+            {/* Merchant Details */}
+            <div className="space-y-1.5 py-3 border-t border-b border-[#f5f5f4] text-xs text-[#5e5e5e] mb-4">
+              <div className="flex justify-between">
+                <span>Account Name:</span>
+                <span className="font-mono text-[#141010] font-medium">
+                  {phonepeConn?.merchantName || org?.name || "Connected Merchant"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Merchant ID (MID):</span>
+                <span className="font-mono text-[#141010]">
+                  {phonepeConn?.providerAccountId || phonepeConn?.maskedKeyId || "—"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Supported Currencies:</span>
+                <span className="text-[#141010]">India (INR ₹)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Action button */}
+          <div className="pt-2">
+            {activeGateway === "phonepe" ? (
+              <div className="w-full py-2.5 bg-[#f5f5f4] text-[#141010] border border-[#e7e5e4] rounded text-xs font-semibold text-center flex items-center justify-center gap-1.5">
+                <svg className="w-4 h-4 text-emerald-600" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                </svg>
+                Currently Active Checkout Gateway
+              </div>
+            ) : isPhonePeConnected ? (
+              <button
+                type="button"
+                onClick={() => handleActivateClick("phonepe")}
+                disabled={isSwitching}
+                className="w-full py-2.5 bg-[#141010] text-white hover:bg-black rounded text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                <span>Select as Active Gateway</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => router.push("/marketplace?category=Payments")}
+                className="w-full py-2.5 border border-[#e7e5e4] bg-[#fafaf9] text-[#141010] hover:bg-white rounded text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5 text-[#78716c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+                <span>Connect in Marketplace</span>
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Confirmation Modal for Gateway Switch */}
@@ -2463,14 +2586,14 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
                   Switch Active Payment Gateway?
                 </h3>
                 <p className="text-xs text-[#78716c]">
-                  Active checkout gateway will change to {pendingGateway === "stripe" ? "Stripe" : "Razorpay"}.
+                  Active checkout gateway will change to {getGatewayDisplayName(pendingGateway)}.
                 </p>
               </div>
             </div>
 
             <p className="text-xs text-[#5e5e5e] leading-relaxed">
-              Switching from <strong>{activeGateway === "stripe" ? "Stripe" : "Razorpay"}</strong> to{" "}
-              <strong>{pendingGateway === "stripe" ? "Stripe" : "Razorpay"}</strong> will immediately route all customer checkouts in <code>pos-user</code> through {pendingGateway === "stripe" ? "Stripe" : "Razorpay"}.
+              Switching from <strong>{getGatewayDisplayName(activeGateway)}</strong> to{" "}
+              <strong>{getGatewayDisplayName(pendingGateway)}</strong> will immediately route all customer checkouts in <code>pos-user</code> through {getGatewayDisplayName(pendingGateway)}.
               Historical payments, refunds, and reconciliation data for your previous gateway will remain fully preserved in your ledger.
             </p>
 
@@ -2489,7 +2612,7 @@ function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
                 disabled={isSwitching}
                 className="px-4 py-2 bg-[#141010] hover:bg-black text-white rounded text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                {isSwitching ? "Activating..." : `Activate ${pendingGateway === "stripe" ? "Stripe" : "Razorpay"}`}
+                {isSwitching ? "Activating..." : `Activate ${getGatewayDisplayName(pendingGateway)}`}
               </button>
             </div>
           </div>

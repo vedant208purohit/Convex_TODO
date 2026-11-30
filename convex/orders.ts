@@ -2267,33 +2267,49 @@ export const confirmOrderPayment = mutation({
     if (!order) throw new Error("Order not found");
 
     const now = Date.now();
-    const payModeName = args.paymentMode || order.paymentMode || "Razorpay";
+    const payModeName = args.paymentMode || order.paymentMode || "PhonePe";
 
-    // Mark payment status Paid WITHOUT prematurely completing the order
-    await ctx.db.patch(order._id, {
-      paymentStatus: "Paid",
-      paymentMode: payModeName,
-      updatedAt: now,
-    });
+    // 1. Mark payment status Paid WITHOUT prematurely completing the order
+    if (order.paymentStatus !== "Paid" || order.paymentMode !== payModeName) {
+      await ctx.db.patch(order._id, {
+        paymentStatus: "Paid",
+        paymentMode: payModeName,
+        updatedAt: now,
+      });
+    }
 
-    // Record Credit entry in orderPayments
-    await ctx.db.insert("orderPayments", {
-      organizationId: order.organizationId,
-      orderId: order._id,
-      paymentModeName: payModeName,
-      paymentType: "Credit",
-      amount: order.totalAmount,
-      payAmount: order.totalAmount,
-      refundAmount: 0,
-      transactionReference: args.transactionReference,
-      createdAt: now,
-    });
+    // 2. Idempotently record Credit entry in orderPayments
+    const existingPayments = await ctx.db
+      .query("orderPayments")
+      .withIndex("by_order", (q) => q.eq("orderId", order._id))
+      .collect();
 
-    // Persist or reconcile record in shared polymorphic payment_transactions table idempotently
+    const alreadyRecordedPayment = existingPayments.some(
+      (p) =>
+        (args.transactionReference && p.transactionReference === args.transactionReference) ||
+        (order.paymentStatus === "Paid" && p.paymentType === "Credit")
+    );
+
+    if (!alreadyRecordedPayment) {
+      await ctx.db.insert("orderPayments", {
+        organizationId: order.organizationId,
+        orderId: order._id,
+        paymentModeName: payModeName,
+        paymentType: "Credit",
+        amount: order.totalAmount,
+        payAmount: order.totalAmount,
+        refundAmount: 0,
+        transactionReference: args.transactionReference,
+        createdAt: now,
+      });
+    }
+
+    // 3. Persist or reconcile record in shared polymorphic payment_transactions table idempotently
     try {
       const isStripe = payModeName.toLowerCase().includes("stripe");
       const isRazorpay = payModeName.toLowerCase().includes("razorpay");
-      const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : payModeName.toLowerCase();
+      const isPhonePe = payModeName.toLowerCase().includes("phonepe");
+      const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : isPhonePe ? "phonepe" : payModeName.toLowerCase();
       const providerPaymentId = args.transactionReference || `pay_${order._id}`;
 
       // Resolve connection for this organization and provider
@@ -2343,12 +2359,21 @@ export const confirmOrderPayment = mutation({
               .join(", ")} (${orderItems.length} item${orderItems.length > 1 ? "s" : ""})`
           : undefined;
 
-      const existingTxn = await ctx.db
+      let existingTxn = await ctx.db
         .query("payment_transactions")
         .withIndex("by_provider_payment_id", (q) =>
           q.eq("providerPaymentId", providerPaymentId)
         )
         .first();
+
+      if (!existingTxn && order._id) {
+        existingTxn = await ctx.db
+          .query("payment_transactions")
+          .withIndex("by_internal_order", (q) =>
+            q.eq("internalOrderId", order._id)
+          )
+          .first();
+      }
 
       const txnMetadata: Record<string, any> = {
         ...(existingTxn?.metadata || {}),
@@ -2356,7 +2381,9 @@ export const confirmOrderPayment = mutation({
         orderType: order.orderType,
         itemsCount: orderItems.length,
         itemsSummary,
+        ...(isPhonePe ? { phonePeTxnId: args.transactionReference, providerRefId: args.transactionReference, paymentInstrument: "UPI_INTENT" } : {}),
       };
+
       if (order.orderType === "DineIn") {
         txnMetadata.table = (order as any).table?.number || (order as any).tableId;
       } else {
@@ -2365,12 +2392,13 @@ export const confirmOrderPayment = mutation({
 
       if (existingTxn) {
         await ctx.db.patch(existingTxn._id, {
+          providerPaymentId,
           internalOrderId: order._id,
           amountMinor: order.totalAmount,
           currency,
           status: "captured",
           providerStatus: "succeeded",
-          paidAt: now,
+          paidAt: existingTxn.paidAt || now,
           customerName: order.customerName || existingTxn.customerName,
           customerEmail: order.customerEmail || existingTxn.customerEmail,
           customerPhone: order.customerPhone || existingTxn.customerPhone,
@@ -2386,7 +2414,7 @@ export const confirmOrderPayment = mutation({
           internalOrderId: order._id,
           amountMinor: order.totalAmount,
           currency,
-          paymentMethod: isStripe ? "card" : "upi",
+          paymentMethod: isStripe ? "card" : isPhonePe ? "PhonePe UPI Intent" : "upi",
           status: "captured",
           providerStatus: "succeeded",
           paidAt: now,

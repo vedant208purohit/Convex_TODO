@@ -44,6 +44,26 @@ const mockWhatsAppApp: MarketplaceApp = {
   isInstalled: false,
 };
 
+const mockPhonePeApp: MarketplaceApp = {
+  id: "app-4",
+  slug: "phonepe_gateway",
+  title: "PhonePe PG",
+  subtitle: "phonepe_gateway",
+  vendor: "phonepe_gateway",
+  category: "Payments",
+  description:
+    "Accept UPI, debit/credit cards and Net Banking through PhonePe payment infrastructure.",
+  badge: "Featured",
+  iconName: "phonepe",
+  statusText: "Not Installed",
+  statusType: "available",
+  priceText: "Free to Install",
+  priceAmount: 0,
+  actionText: "Install",
+  actionType: "install",
+  isInstalled: false,
+};
+
 describe("MarketplaceDetailDrawer — Screen 2 Reference Verification", () => {
   it("renders Razorpay Details Drawer matching the reference specifications", () => {
     const html = renderToStaticMarkup(
@@ -290,6 +310,23 @@ describe("MarketplaceDetailDrawer — Screen 2 Reference Verification", () => {
     expect(html).toContain("Manage Stripe");
     expect(html).toContain("tune");
     expect(html).toContain("Close");
+  });
+
+  it("renders PhonePe PG details in drawer with official branding and Install action", () => {
+    const html = renderToStaticMarkup(
+      <MarketplaceDetailDrawer
+        isOpen={true}
+        app={mockPhonePeApp}
+        walletBalance={14500}
+        onClose={vi.fn()}
+        onActionClick={vi.fn()}
+      />
+    );
+
+    expect(html).toContain("PhonePe PG");
+    expect(html).toContain('aria-label="PhonePe"');
+    expect(html).toContain("bg-[#5F259F]");
+    expect(html).toContain("Install");
   });
 });
 

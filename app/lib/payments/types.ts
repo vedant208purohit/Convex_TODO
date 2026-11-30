@@ -128,6 +128,8 @@ export interface CreateRefundOptions {
   speed?: "normal" | "optimum";
   notes?: Record<string, string>;
   receipt?: string;
+  originalMerchantOrderId?: string;
+  merchantOrderId?: string;
 }
 
 export interface RequestSettlementOptions {

@@ -53,6 +53,28 @@ export function StripeIcon({
   );
 }
 
+/**
+ * Official PhonePe brand logo mark vector (SVG).
+ */
+export function PhonePeIcon({
+  className = "w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px]",
+}: {
+  className?: string;
+}) {
+  return (
+    <svg
+      role="img"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-label="PhonePe"
+    >
+      <path d="M10.206 9.941h2.949v4.692c-.402.201-.938.268-1.34.268-1.072 0-1.609-.536-1.609-1.743V9.941zm13.47 4.816c-1.523 6.449-7.985 10.442-14.433 8.919C2.794 22.154-1.199 15.691.324 9.243 1.847 2.794 8.309-1.199 14.757.324c6.449 1.523 10.442 7.985 8.919 14.433zm-6.231-5.888a.887.887 0 0 0-.871-.871h-1.609l-3.686-4.222c-.335-.402-.871-.536-1.407-.402l-1.274.401c-.201.067-.268.335-.134.469l4.021 3.82H6.386c-.201 0-.335.134-.335.335v.67c0 .469.402.871.871.871h.938v3.217c0 2.413 1.273 3.82 3.418 3.82.67 0 1.206-.067 1.877-.335v2.145c0 .603.469 1.072 1.072 1.072h.938a.432.432 0 0 0 .402-.402V9.874h1.542c.201 0 .335-.134.335-.335v-.67z" />
+    </svg>
+  );
+}
+
 export function PayPalIcon({
   className = "w-5 h-5",
 }: {
@@ -76,7 +98,6 @@ export function AdyenIcon({
     </span>
   );
 }
-
 export function MarketplaceCard({
   app,
   onActionClick,
@@ -87,6 +108,10 @@ export function MarketplaceCard({
   const isHeroApp = app.slug === "prest-whatsapp-automation";
   const isRazorpay = app.slug === "razorpay" || app.iconName === "razorpay";
   const isStripe = app.slug === "stripe" || app.iconName === "stripe";
+  const isPhonePe =
+    app.slug === "phonepe_gateway" ||
+    app.slug === "phonepe-payment-gateway" ||
+    app.iconName === "phonepe";
   const isPayPal = app.slug === "paypal-commerce" || app.iconName === "paypal";
   const isAdyen = app.slug === "adyen" || app.iconName === "adyen";
 
@@ -147,8 +172,8 @@ export function MarketplaceCard({
     if (isPurchased || app.badge === "Installed") {
       return "bg-[#fdf8f7] text-[#0c0a09] border border-[#e7e5e4]";
     }
-    if (app.badge === "Featured") {
-      return "bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4]";
+    if (app.badge === "Featured" || badgeText === "Featured") {
+      return "bg-[#ebe1da] text-[#4c4641] border border-[#e7e5e4]";
     }
     if (app.badge === "Live") {
       return "bg-emerald-50 text-emerald-800 border border-emerald-200";
@@ -204,7 +229,9 @@ export function MarketplaceCard({
     ? "Connect your Stripe account to accept payments for eligible restaurant orders and manage payment activity directly through Prest."
     : isRazorpay
       ? "Accept UPI, Cards, Wallets, EMI and Net Banking payments."
-      : app.description;
+      : isPhonePe
+        ? "Accept UPI, debit/credit cards and Net Banking through PhonePe payment infrastructure."
+        : app.description;
 
   const getButtonContent = () => {
     if (isRazorpay) {
@@ -225,6 +252,14 @@ export function MarketplaceCard({
         );
       }
       return <span>Connect</span>;
+    }
+    if (isPhonePe && !isPurchased && (app.actionType === "install" || app.actionText === "Install")) {
+      return (
+        <>
+          <span className="material-symbols-outlined text-[16px]">add</span>
+          <span>Install</span>
+        </>
+      );
     }
     if (isPurchased && isHeroApp) {
       return (
@@ -301,6 +336,9 @@ export function MarketplaceCard({
     if (isRazorpay) {
       return "w-full py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-[#0c0a09] hover:bg-[#262626] active:bg-[#171717] active:scale-[0.98] text-white font-medium text-xs sm:text-sm tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer border border-[#0c0a09] hover:border-[#262626] shadow-xs";
     }
+    if (isPhonePe && !isPurchased && (app.actionType === "install" || app.actionText === "Install")) {
+      return "w-full py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-[#0c0a09] hover:bg-[#262626] active:bg-[#171717] active:scale-[0.98] text-white font-medium text-xs sm:text-sm tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer border border-[#0c0a09] hover:border-[#262626] shadow-xs";
+    }
     if (!isPurchased && isHeroApp) {
       return "w-full py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-[#0c0a09] text-white font-medium text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 hover:bg-[#262626] transition-all shadow-xs cursor-pointer";
     }
@@ -332,12 +370,16 @@ export function MarketplaceCard({
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <div
               className={`w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
-                isHeroApp || isStripe
-                  ? "bg-[#0c0a09] text-white"
-                  : "bg-[#fdf8f7] text-[#0c0a09] border border-[#e7e5e4]"
+                isPhonePe
+                  ? "bg-[#5F259F] text-white shadow-sm"
+                  : isHeroApp || isStripe
+                    ? "bg-[#0c0a09] text-white"
+                    : "bg-[#fdf8f7] text-[#0c0a09] border border-[#e7e5e4]"
               }`}
             >
-              {isStripe ? (
+              {isPhonePe ? (
+                <PhonePeIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px] text-white" />
+              ) : isStripe ? (
                 <StripeIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px] text-white" />
               ) : isRazorpay ? (
                 <RazorpayIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px]" />
@@ -353,7 +395,7 @@ export function MarketplaceCard({
             </div>
             <div className="min-w-0 flex-1">
               <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold block truncate">
-                {app.vendor}
+                {isPhonePe ? "phonepe_gateway" : app.vendor}
               </span>
               <h3 className="font-garamond text-[17px] sm:text-[19px] lg:text-[20px] font-semibold text-[#0c0a09] leading-tight mt-0.5 break-words">
                 {app.title}

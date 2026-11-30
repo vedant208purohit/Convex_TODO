@@ -692,5 +692,95 @@ describe("Polymorphic Payment Gateway Schema & Data Model Tests", () => {
     const decrypted = await decryptCredentials(encrypted.encryptedString);
     expect(decrypted.keySecret).toBe(rawSecret);
   });
+
+  // -------------------------------------------------------------------------
+  // 18. setActivePaymentGateway supports razorpay, stripe, phonepe, and none
+  // -------------------------------------------------------------------------
+  test("18. setActivePaymentGateway accepts all 4 provider values: razorpay, stripe, phonepe, none", async () => {
+    const { t, admin, orgId } = await setupTestStore();
+
+    // Setup connected connections for each provider
+    await admin.mutation(api.paymentGateways.saveConnection, {
+      organizationId: orgId,
+      provider: "razorpay",
+      connectionType: "api_key",
+      providerAccountId: "rzp_test_12345",
+      accountMode: "test",
+      status: "connected",
+      rawCredentials: { keyId: "rzp_test_12345", keySecret: "secret_123" },
+    });
+
+    await admin.mutation(api.paymentGateways.saveConnection, {
+      organizationId: orgId,
+      provider: "stripe",
+      connectionType: "api_key",
+      providerAccountId: "acct_stripe_test",
+      accountMode: "test",
+      status: "connected",
+      rawCredentials: { keyId: "pk_test_stripe", keySecret: "sk_test_stripe" },
+    });
+
+    await admin.mutation(api.paymentGateways.saveConnection, {
+      organizationId: orgId,
+      provider: "phonepe",
+      connectionType: "api_key",
+      providerAccountId: "PGTESTPAYUAT",
+      accountMode: "test",
+      status: "connected",
+      rawCredentials: { keyId: "PGTESTPAYUAT", keySecret: "phonepe_salt_key" },
+    });
+
+    // 1. Set to razorpay
+    await admin.mutation(api.paymentGateways.setActivePaymentGateway, {
+      organizationId: orgId,
+      provider: "razorpay",
+    });
+    let active = await admin.query(api.paymentGateways.getActivePaymentGateway, {
+      organizationId: orgId,
+    });
+    expect(active?.activeGateway).toBe("razorpay");
+
+    // 2. Set to stripe
+    await admin.mutation(api.paymentGateways.setActivePaymentGateway, {
+      organizationId: orgId,
+      provider: "stripe",
+    });
+    active = await admin.query(api.paymentGateways.getActivePaymentGateway, {
+      organizationId: orgId,
+    });
+    expect(active?.activeGateway).toBe("stripe");
+
+    // 3. Set to phonepe
+    await admin.mutation(api.paymentGateways.setActivePaymentGateway, {
+      organizationId: orgId,
+      provider: "phonepe",
+    });
+    active = await admin.query(api.paymentGateways.getActivePaymentGateway, {
+      organizationId: orgId,
+    });
+    expect(active?.activeGateway).toBe("phonepe");
+
+    // 4. Set to none
+    await admin.mutation(api.paymentGateways.setActivePaymentGateway, {
+      organizationId: orgId,
+      provider: "none",
+    });
+    active = await admin.query(api.paymentGateways.getActivePaymentGateway, {
+      organizationId: orgId,
+    });
+    expect(active?.activeGateway).toBeNull();
+
+    const updatedOrg = await t.run(async (ctx) => await ctx.db.get(orgId));
+    expect(updatedOrg?.activePaymentGateway).toBe("none");
+
+    // 5. Invalid provider value is rejected by schema validator
+    await expect(
+      admin.mutation(api.paymentGateways.setActivePaymentGateway, {
+        organizationId: orgId,
+        provider: "unsupported_gateway" as any,
+      })
+    ).rejects.toThrow();
+  });
 });
+
 

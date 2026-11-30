@@ -5,7 +5,13 @@
  * under the PREST POS tenant architecture.
  */
 
-export const SUPPORTED_PAYMENT_PROVIDERS = ["razorpay", "stripe", "paypal"] as const;
+export const SUPPORTED_PAYMENT_PROVIDERS = [
+  "razorpay",
+  "stripe",
+  "paypal",
+  "phonepe",
+  "phonepe_gateway",
+] as const;
 export type PaymentProvider = (typeof SUPPORTED_PAYMENT_PROVIDERS)[number] | (string & {});
 
 export const PAYMENT_CONNECTION_TYPES = ["api_key", "oauth"] as const;

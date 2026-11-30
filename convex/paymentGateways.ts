@@ -125,28 +125,46 @@ export const getActivePaymentGateway = query({
     const stripeConn = connections.find(
       (c) => c.provider === "stripe" && c.status === "connected"
     );
+    const phonepeConn = connections.find(
+      (c) =>
+        (c.provider === "phonepe" || c.provider === "phonepe_gateway") &&
+        c.status === "connected"
+    );
 
-    const availableGateways: ("razorpay" | "stripe")[] = [];
+    const availableGateways: ("razorpay" | "stripe" | "phonepe")[] = [];
     if (rzpConn) availableGateways.push("razorpay");
     if (stripeConn) availableGateways.push("stripe");
+    if (phonepeConn) availableGateways.push("phonepe");
 
-    let activeGateway: "razorpay" | "stripe" | null = null;
+    let activeGateway: "razorpay" | "stripe" | "phonepe" | null = null;
     if (org.activePaymentGateway === "stripe" && stripeConn) {
       activeGateway = "stripe";
     } else if (org.activePaymentGateway === "razorpay" && rzpConn) {
       activeGateway = "razorpay";
+    } else if (org.activePaymentGateway === "phonepe" && phonepeConn) {
+      activeGateway = "phonepe";
     } else if (org.activePaymentGateway === "none") {
       activeGateway = null;
     } else {
       const defaultConn = connections.find(
         (c) => c.isDefault && c.status === "connected"
       );
-      if (defaultConn && (defaultConn.provider === "stripe" || defaultConn.provider === "razorpay")) {
-        activeGateway = defaultConn.provider as "razorpay" | "stripe";
-      } else if (stripeConn && !rzpConn) {
+      if (
+        defaultConn &&
+        (defaultConn.provider === "stripe" ||
+          defaultConn.provider === "razorpay" ||
+          defaultConn.provider === "phonepe" ||
+          defaultConn.provider === "phonepe_gateway")
+      ) {
+        activeGateway = (
+          defaultConn.provider === "phonepe_gateway" ? "phonepe" : defaultConn.provider
+        ) as "razorpay" | "stripe" | "phonepe";
+      } else if (stripeConn && !rzpConn && !phonepeConn) {
         activeGateway = "stripe";
       } else if (rzpConn) {
         activeGateway = "razorpay";
+      } else if (phonepeConn) {
+        activeGateway = "phonepe";
       } else if (stripeConn) {
         activeGateway = "stripe";
       }
@@ -154,27 +172,28 @@ export const getActivePaymentGateway = query({
 
     const stripePublishableKey = stripeConn
       ? (stripeConn.metadata as any)?.publishableKey ||
-        (stripeConn.providerAccountId && stripeConn.providerAccountId.startsWith("pk_")
-          ? stripeConn.providerAccountId
-          : null) ||
-        org.stripePublishableKey ||
-        process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY ||
-        null
+      (stripeConn.providerAccountId && stripeConn.providerAccountId.startsWith("pk_")
+        ? stripeConn.providerAccountId
+        : null) ||
+      org.stripePublishableKey ||
+      process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY ||
+      null
       : null;
 
     const razorpayKeyId = rzpConn
       ? rzpConn.providerAccountId ||
-        org.razorPayKeyId ||
-        process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-        null
+      org.razorPayKeyId ||
+      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
+      null
       : null;
 
     return {
       activeGateway,
       availableGateways,
-      hasConnectedGateway: availableGateways.length > 0,
+      hasConnectedGateway: availableGateways.length > 0 || Boolean(phonepeConn),
       razorpay: rzpConn ? toPublicConnection(rzpConn) : null,
       stripe: stripeConn ? toPublicConnection(stripeConn) : null,
+      phonepe: phonepeConn ? toPublicConnection(phonepeConn) : null,
       publishableKey: stripePublishableKey,
       stripePublishableKey,
       razorpayKeyId,
@@ -189,7 +208,7 @@ export const getActivePaymentGateway = query({
 export const setActivePaymentGateway = mutation({
   args: {
     organizationId: v.optional(v.id("organizations")),
-    provider: v.union(v.literal("razorpay"), v.literal("stripe"), v.literal("none")),
+    provider: v.union(v.literal("razorpay"), v.literal("stripe"), v.literal("phonepe"), v.literal("none")),
   },
   handler: async (ctx, args) => {
     await requireAuth(ctx);
@@ -212,7 +231,7 @@ export const setActivePaymentGateway = mutation({
         );
       }
 
-      // Mark Stripe connection as default, unmark Razorpay
+      // Mark Stripe connection as default, unmark others
       for (const conn of connections) {
         if (conn.provider === "stripe") {
           await ctx.db.patch(conn._id, { isDefault: true, updatedAt: now });
@@ -231,9 +250,29 @@ export const setActivePaymentGateway = mutation({
         );
       }
 
-      // Mark Razorpay connection as default, unmark Stripe
+      // Mark Razorpay connection as default, unmark others
       for (const conn of connections) {
         if (conn.provider === "razorpay") {
+          await ctx.db.patch(conn._id, { isDefault: true, updatedAt: now });
+        } else if (conn.isDefault) {
+          await ctx.db.patch(conn._id, { isDefault: false, updatedAt: now });
+        }
+      }
+    } else if (args.provider === "phonepe") {
+      const phonepeConn = connections.find(
+        (c) =>
+          (c.provider === "phonepe" || c.provider === "phonepe_gateway") &&
+          c.status === "connected"
+      );
+      if (!phonepeConn) {
+        throw new Error(
+          "PhonePe cannot be activated because it is not connected. Please connect PhonePe first in Payments & Marketplace."
+        );
+      }
+
+      // Mark PhonePe connection as default, unmark others
+      for (const conn of connections) {
+        if (conn.provider === "phonepe" || conn.provider === "phonepe_gateway") {
           await ctx.db.patch(conn._id, { isDefault: true, updatedAt: now });
         } else if (conn.isDefault) {
           await ctx.db.patch(conn._id, { isDefault: false, updatedAt: now });
@@ -653,6 +692,83 @@ export const saveConnection = mutation({
       }
     }
 
+    // Keep marketplaceInstallations in sync for PhonePe
+    if (args.provider === "phonepe" || args.provider === "phonepe_gateway") {
+      const instStatus =
+        args.status === "connected"
+          ? "live"
+          : args.status === "needs_attention"
+            ? "attention"
+            : args.status === "disconnected"
+              ? "uninstalled"
+              : "installed";
+      const instStatusText =
+        args.status === "connected"
+          ? "Connected"
+          : args.status === "needs_attention"
+            ? "Connection Needs Attention"
+            : "Not Installed";
+      const instActionType =
+        args.status === "connected"
+          ? "open"
+          : args.status === "needs_attention"
+            ? "fix"
+            : "install";
+
+      const existingInst = await ctx.db
+        .query("marketplaceInstallations")
+        .withIndex("by_org_and_app", (q) =>
+          q.eq("organizationId", org._id).eq("appSlug", "phonepe_gateway")
+        )
+        .first();
+
+      if (existingInst) {
+        await ctx.db.patch(existingInst._id, {
+          status: instStatus,
+          statusText: instStatusText,
+          actionType: instActionType,
+          uninstalledAt: args.status === "disconnected" ? now : undefined,
+          configuration: {
+            connected: args.status === "connected",
+            status: args.status,
+            accountMode: args.accountMode,
+            merchantName: args.merchantName,
+            providerAccountId: args.providerAccountId,
+          },
+          updatedAt: now,
+        });
+      } else if (args.status !== "disconnected") {
+        const listing = await ctx.db
+          .query("marketplaceListings")
+          .withIndex("by_slug", (q) => q.eq("slug", "phonepe_gateway"))
+          .first();
+
+        if (listing) {
+          await ctx.db.insert("marketplaceInstallations", {
+            organizationId: org._id,
+            listingId: listing._id,
+            appSlug: "phonepe_gateway",
+            status: instStatus,
+            statusText: instStatusText,
+            actionType: instActionType,
+            isPaid: true,
+            licenseType: "subscription",
+            installedAt: now,
+            installedByUserId: "system",
+            configuration: {
+              connected: args.status === "connected",
+              status: args.status,
+              accountMode: args.accountMode,
+              merchantName: args.merchantName,
+              providerAccountId: args.providerAccountId,
+            },
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+    }
+
     return effectiveConnectionId;
   },
 });
@@ -729,7 +845,7 @@ export const recordTransaction = mutation({
         if (norm) {
           effectiveInternalOrderId = norm;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (!effectiveInternalOrderId && args.providerPaymentId) {
@@ -741,14 +857,14 @@ export const recordTransaction = mutation({
         if (payDoc?.orderId) {
           effectiveInternalOrderId = payDoc.orderId;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     let orderDoc: any = null;
     if (effectiveInternalOrderId) {
       try {
         orderDoc = await ctx.db.get(effectiveInternalOrderId as any);
-      } catch (_) {}
+      } catch (_) { }
     }
 
     const existingMetadata = existing?.metadata || {};
@@ -908,12 +1024,30 @@ export const recordRefund = mutation({
 
     // Enforce idempotency & match existing reservation if present
     const idempotencyKey = args.metadata?.idempotencyKey;
+    const retryRefundTarget = args.metadata?.retryRefundId || args.metadata?.retryOfRefundId;
     let existing = await ctx.db
       .query("payment_refunds")
       .withIndex("by_connection_and_provider_refund", (q) =>
         q.eq("connectionId", args.connectionId).eq("providerRefundId", args.providerRefundId)
       )
       .first();
+
+    if (!existing && retryRefundTarget) {
+      try {
+        const doc: any = await ctx.db.get(retryRefundTarget as any);
+        if (doc && doc.connectionId) {
+          existing = doc;
+        }
+      } catch { }
+      if (!existing) {
+        existing = await ctx.db
+          .query("payment_refunds")
+          .withIndex("by_connection_and_provider_refund", (q) =>
+            q.eq("connectionId", args.connectionId).eq("providerRefundId", retryRefundTarget)
+          )
+          .first();
+      }
+    }
 
     if (!existing && idempotencyKey) {
       const existingRefunds = await ctx.db
@@ -930,12 +1064,12 @@ export const recordRefund = mutation({
       const patchData: any = {
         transactionId: resolvedTransactionId ?? existing.transactionId,
         providerPaymentId: providerPaymentId || existing.providerPaymentId,
-        providerRefundId: args.providerRefundId, // Reconcile pending reservation ID with real Razorpay ID
+        providerRefundId: args.providerRefundId, // Reconcile pending reservation ID with real Razorpay/PhonePe ID
         providerStatus: args.providerStatus,
         speed: args.speed ?? existing.speed,
         processedAt: args.processedAt ?? (args.status === "processed" ? now : existing.processedAt),
-        errorCode: args.errorCode,
-        errorMessage: args.errorMessage,
+        errorCode: args.status === "processed" ? undefined : args.errorCode,
+        errorMessage: args.status === "processed" ? undefined : args.errorMessage,
         updatedAt: now,
       };
 
@@ -1029,6 +1163,7 @@ export const reserveRefund = mutation({
     providerPaymentId: v.string(),
     amountMinor: v.number(),
     idempotencyKey: v.string(),
+    retryRefundId: v.optional(v.string()),
     reason: v.optional(v.string()),
     speed: v.optional(v.string()),
     currency: v.optional(v.string()),
@@ -1038,6 +1173,51 @@ export const reserveRefund = mutation({
     await requireAuth(ctx);
     const org = await resolveStoreOrganization(ctx, args.organizationId);
     const now = Date.now();
+
+    // 0. If retryRefundId is explicitly provided (or passed in metadata), find and reuse that existing refund record
+    const targetRetryRefundId =
+      args.retryRefundId ||
+      args.metadata?.retryRefundId ||
+      args.metadata?.retryOfRefundId;
+
+    if (targetRetryRefundId) {
+      let toRetry: any = null;
+      try {
+        toRetry = await ctx.db.get(targetRetryRefundId as any);
+      } catch { }
+      if (!toRetry) {
+        toRetry = await ctx.db
+          .query("payment_refunds")
+          .withIndex("by_connection_and_provider_refund", (q) =>
+            q.eq("connectionId", args.connectionId).eq("providerRefundId", targetRetryRefundId)
+          )
+          .first();
+      }
+      if (toRetry) {
+        if (toRetry.status === "processed") {
+          return {
+            alreadyProcessed: true,
+            refundId: toRetry._id,
+            providerRefundId: toRetry.providerRefundId,
+            amountMinor: toRetry.amountMinor,
+            status: toRetry.status,
+          };
+        }
+        await ctx.db.patch(toRetry._id, {
+          status: "pending",
+          providerStatus: "RETRY_PENDING",
+          errorCode: undefined,
+          errorMessage: undefined,
+          updatedAt: now,
+        });
+        return {
+          alreadyProcessed: false,
+          refundId: toRetry._id,
+          idempotencyKey: args.idempotencyKey,
+          reused: true,
+        };
+      }
+    }
 
     // 1. Check existing refunds for this payment
     const existingRefunds = await ctx.db
@@ -1088,7 +1268,7 @@ export const reserveRefund = mutation({
     if (!txn) {
       try {
         txn = await ctx.db.get(args.providerPaymentId as any);
-      } catch {}
+      } catch { }
     }
 
     if (!txn || txn.organizationId !== org._id) {
@@ -1456,6 +1636,7 @@ export const listTransactions = query({
   args: {
     organizationId: v.optional(v.id("organizations")),
     connectionId: v.optional(v.id("payment_gateway_connections")),
+    provider: v.optional(v.string()),
     status: v.optional(v.string()),
     paymentMethod: v.optional(v.string()),
     from: v.optional(v.number()),
@@ -1505,6 +1686,16 @@ export const listTransactions = query({
 
     // Filter within store boundary
     records = records.filter((r) => r.organizationId === org._id);
+
+    // Exclude internal diagnostic/test events from financial payment lists
+    records = records.filter((r) => !r.metadata?.isDiagnostic && !r.providerPaymentId?.startsWith("diag_"));
+
+    if (args.provider) {
+      const p = args.provider.toLowerCase();
+      records = records.filter((r) =>
+        r.provider === p || (p === "phonepe" && (r.provider === "phonepe" || r.provider === "phonepe_gateway"))
+      );
+    }
 
     if (args.status) {
       records = records.filter((r) => r.status === args.status);
@@ -1589,7 +1780,7 @@ export const listTransactions = query({
               if (norm) {
                 effectiveOrderId = norm;
               }
-            } catch (_) {}
+            } catch (_) { }
           }
         }
 
@@ -1603,7 +1794,7 @@ export const listTransactions = query({
             if (payDoc?.orderId) {
               effectiveOrderId = payDoc.orderId;
             }
-          } catch (_) {}
+          } catch (_) { }
         }
 
         // 3. If still missing, check orderNumber within organization
@@ -1618,7 +1809,7 @@ export const listTransactions = query({
             if (ordByNum) {
               effectiveOrderId = ordByNum._id;
             }
-          } catch (_) {}
+          } catch (_) { }
         }
 
         // 4. Fetch linked order from database (Single Source of Truth)
@@ -1635,7 +1826,7 @@ export const listTransactions = query({
                 table = undefined;
               }
             }
-          } catch (_) {}
+          } catch (_) { }
         }
 
         // 5. Fallback if linkedOrder was not found
@@ -1852,6 +2043,7 @@ export const listRefunds = query({
   args: {
     organizationId: v.optional(v.id("organizations")),
     connectionId: v.optional(v.id("payment_gateway_connections")),
+    provider: v.optional(v.string()),
     status: v.optional(v.string()),
     providerPaymentId: v.optional(v.string()),
     from: v.optional(v.number()),
@@ -1900,6 +2092,16 @@ export const listRefunds = query({
     }
 
     records = records.filter((r) => r.organizationId === org._id);
+
+    // Exclude diagnostic events
+    records = records.filter((r) => !r.metadata?.isDiagnostic && !r.providerRefundId?.startsWith("diag_"));
+
+    if (args.provider) {
+      const p = args.provider.toLowerCase();
+      records = records.filter((r) =>
+        r.provider === p || (p === "phonepe" && (r.provider === "phonepe" || r.provider === "phonepe_gateway"))
+      );
+    }
 
     if (args.status) {
       records = records.filter((r) => r.status === args.status);
@@ -1950,6 +2152,7 @@ export const listSettlements = query({
   args: {
     organizationId: v.optional(v.id("organizations")),
     connectionId: v.optional(v.id("payment_gateway_connections")),
+    provider: v.optional(v.string()),
     status: v.optional(v.string()),
     from: v.optional(v.number()),
     to: v.optional(v.number()),
@@ -1991,6 +2194,16 @@ export const listSettlements = query({
     }
 
     records = records.filter((r) => r.organizationId === org._id);
+
+    // Exclude diagnostic events
+    records = records.filter((r) => !r.metadata?.isDiagnostic && !r.providerSettlementId?.startsWith("diag_"));
+
+    if (args.provider) {
+      const p = args.provider.toLowerCase();
+      records = records.filter((r) =>
+        r.provider === p || (p === "phonepe" && (r.provider === "phonepe" || r.provider === "phonepe_gateway"))
+      );
+    }
 
     if (args.status) {
       records = records.filter((r) => r.status === args.status);
@@ -2229,6 +2442,11 @@ export const getRegionalGatewayRouting = query({
     const stripeConn = connections.find(
       (c) => c.provider === "stripe" && c.status === "connected"
     );
+    const phonepeConn = connections.find(
+      (c) =>
+        (c.provider === "phonepe" || c.provider === "phonepe_gateway") &&
+        c.status === "connected"
+    );
 
     const isRazorpayConnected = Boolean(
       rzpConn || (org.razorPayKeyId && org.razorPayApiKey)
@@ -2236,6 +2454,7 @@ export const getRegionalGatewayRouting = query({
     const isStripeConnected = Boolean(
       stripeConn || (org.stripePublishableKey && org.stripeSecretKey)
     );
+    const isPhonePeConnected = Boolean(phonepeConn);
 
     const availableGateways = [
       {
@@ -2249,6 +2468,12 @@ export const getRegionalGatewayRouting = query({
         name: "Razorpay",
         status: isRazorpayConnected ? "connected" : "disconnected",
         isDefault: org.activePaymentGateway === "razorpay",
+      },
+      {
+        provider: "phonepe",
+        name: "PhonePe PG",
+        status: isPhonePeConnected ? "connected" : "disconnected",
+        isDefault: org.activePaymentGateway === "phonepe",
       },
     ];
 
@@ -2489,13 +2714,13 @@ function canTransitionTransaction(currentStatus: string, newStatus: string): boo
 /**
  * State transition safety matrix for refunds:
  * Terminal/processed states must not regress if delayed events arrive out-of-order.
+ * When a merchant retries a failed refund, transition to pending/processed is permitted.
  */
 function canTransitionRefund(currentStatus: string, newStatus: string): boolean {
   if (currentStatus === newStatus) return true;
   // If already processed, never regress to pending, failed, or cancelled
   if (currentStatus === "processed") return false;
-  // If failed or cancelled, do not regress to pending
-  if ((currentStatus === "failed" || currentStatus === "cancelled") && newStatus === "pending") return false;
+  // Previously failed or cancelled refunds CAN transition to pending (retry in flight) or processed (retry succeeded)
   return true;
 }
 
@@ -2546,8 +2771,13 @@ export const getDashboardAnalytics = query({
     }
 
     if (provider) {
-      txns = txns.filter((t) => t.provider === provider);
+      const p = provider.toLowerCase();
+      txns = txns.filter((t) =>
+        t.provider === p || (p === "phonepe" && (t.provider === "phonepe" || t.provider === "phonepe_gateway"))
+      );
     }
+    // Exclude internal diagnostic/test events from financial totals
+    txns = txns.filter((t) => !t.metadata?.isDiagnostic && !t.providerPaymentId?.startsWith("diag_"));
 
     // 3. Fetch refunds for this store organization within the query date range
     let refunds: any[];
@@ -2568,8 +2798,13 @@ export const getDashboardAnalytics = query({
     }
 
     if (provider) {
-      refunds = refunds.filter((r) => r.provider === provider);
+      const p = provider.toLowerCase();
+      refunds = refunds.filter((r) =>
+        r.provider === p || (p === "phonepe" && (r.provider === "phonepe" || r.provider === "phonepe_gateway"))
+      );
     }
+    // Exclude internal diagnostic/test events from financial totals
+    refunds = refunds.filter((r) => !r.metadata?.isDiagnostic && !r.providerRefundId?.startsWith("diag_"));
 
     let todayGrossMinor = 0;
     let monthGrossMinor = 0;
@@ -2890,12 +3125,25 @@ export const processWebhookEvent = mutation({
       )
       .first();
 
-    if (existingEvent && existingEvent.processingStatus === "processed") {
-      return {
-        eventId: existingEvent._id,
-        alreadyProcessed: true,
-        status: "processed",
-      };
+    if (existingEvent) {
+      if (existingEvent.processingStatus === "processed") {
+        return {
+          eventId: existingEvent._id,
+          alreadyProcessed: true,
+          status: "processed",
+        };
+      }
+      // If another execution is actively processing this exact event (within last 30s), prevent duplicate processing
+      if (
+        existingEvent.processingStatus === "processing" &&
+        now - existingEvent.updatedAt < 30000
+      ) {
+        return {
+          eventId: existingEvent._id,
+          alreadyProcessed: true,
+          status: "processing",
+        };
+      }
     }
 
     // 2. Resolve connection if not explicitly provided
@@ -2914,14 +3162,17 @@ export const processWebhookEvent = mutation({
 
     // 3. Upsert the payment_webhook_events record
     let eventCategory = "payment";
+    const lowerEvt = args.eventType.toLowerCase();
     if (
-      args.eventType.startsWith("refund.") ||
-      args.eventType.startsWith("charge.refunded")
+      lowerEvt.startsWith("refund.") ||
+      lowerEvt.startsWith("charge.refunded") ||
+      lowerEvt.includes("refund")
     ) {
       eventCategory = "refund";
     } else if (
-      args.eventType.startsWith("settlement.") ||
-      args.eventType.startsWith("payout.")
+      lowerEvt.startsWith("settlement.") ||
+      lowerEvt.startsWith("payout.") ||
+      lowerEvt.includes("settlement")
     ) {
       eventCategory = "settlement";
     }
@@ -3043,7 +3294,7 @@ export const processWebhookEvent = mutation({
                   }
                 }
               }
-            } catch {}
+            } catch { }
           }
 
           if (normalizedStatus === "captured") {
@@ -3132,10 +3383,10 @@ export const processWebhookEvent = mutation({
           eventType === "refund.failed" || refund.status === "failed"
             ? "failed"
             : eventType === "refund.processed" || refund.status === "processed"
-            ? "processed"
-            : refund.status === "cancelled"
-            ? "cancelled"
-            : "pending";
+              ? "processed"
+              : refund.status === "cancelled"
+                ? "cancelled"
+                : "pending";
 
         const txn = await ctx.db
           .query("payment_transactions")
@@ -3361,13 +3612,13 @@ export const processWebhookEvent = mutation({
                   }
                 }
               }
-            } catch {}
+            } catch { }
           }
 
           if (!linkedOrderDoc && existingTxn.internalOrderId) {
             try {
               linkedOrderDoc = await ctx.db.get(existingTxn.internalOrderId);
-            } catch {}
+            } catch { }
           }
 
           const existingMeta = existingTxn.metadata || {};
@@ -3445,7 +3696,7 @@ export const processWebhookEvent = mutation({
                   }
                 }
               }
-            } catch {}
+            } catch { }
           }
 
           const incomingInsertMeta: Record<string, any> = { ...(stripeObj.metadata || {}) };
@@ -3552,18 +3803,18 @@ export const processWebhookEvent = mutation({
             stripeObj.status === "succeeded"
               ? "processed"
               : stripeObj.status === "failed"
-              ? "failed"
-              : stripeObj.status === "canceled"
-              ? "cancelled"
-              : "pending";
+                ? "failed"
+                : stripeObj.status === "canceled"
+                  ? "cancelled"
+                  : "pending";
 
           const txn = providerPaymentId
             ? await ctx.db
-                .query("payment_transactions")
-                .withIndex("by_provider_and_payment_id", (q) =>
-                  q.eq("provider", args.provider).eq("providerPaymentId", providerPaymentId)
-                )
-                .first()
+              .query("payment_transactions")
+              .withIndex("by_provider_and_payment_id", (q) =>
+                q.eq("provider", args.provider).eq("providerPaymentId", providerPaymentId)
+              )
+              .first()
             : null;
 
           const resolvedConnectionId = connectionId || txn?.connectionId;
@@ -3685,8 +3936,8 @@ export const processWebhookEvent = mutation({
           payout.status === "paid"
             ? "processed"
             : payout.status === "failed" || payout.status === "canceled"
-            ? "failed"
-            : "pending";
+              ? "failed"
+              : "pending";
 
         if (existingSettlement) {
           await ctx.db.patch(existingSettlement._id, {
@@ -3713,6 +3964,406 @@ export const processWebhookEvent = mutation({
             createdAt: now,
             updatedAt: now,
           });
+        }
+      } else if (args.provider === "phonepe" || args.provider === "phonepe_gateway") {
+        let phonepeObj: any = parsedPayload;
+        if (parsedPayload && typeof parsedPayload.response === "string") {
+          try {
+            const decodedStr = Buffer.from(parsedPayload.response, "base64").toString("utf8");
+            phonepeObj = JSON.parse(decodedStr);
+          } catch {
+            phonepeObj = parsedPayload;
+          }
+        }
+
+        const dataObj = phonepeObj?.data || phonepeObj || {};
+        const isRefund =
+          args.eventType.toLowerCase().includes("refund") ||
+          (dataObj.merchantTransactionId || "").startsWith("RFD_") ||
+          (dataObj.merchantRefundId || "").startsWith("RFD_") ||
+          (phonepeObj?.code || "").includes("REFUND");
+
+        const isSettlement =
+          args.eventType.toLowerCase().includes("settlement") ||
+          (dataObj.merchantTransactionId || "").startsWith("STL_") ||
+          (phonepeObj?.code || "").includes("SETTLEMENT");
+
+        if (isRefund) {
+          const providerRefundId =
+            dataObj.merchantRefundId ||
+            dataObj.merchantTransactionId ||
+            dataObj.refundId ||
+            dataObj.transactionId ||
+            args.providerEventId;
+          const providerPaymentId =
+            dataObj.originalMerchantOrderId ||
+            dataObj.originalTransactionId ||
+            dataObj.parentTransactionId ||
+            dataObj.paymentId ||
+            "";
+
+          const rawCode = (phonepeObj?.code || dataObj.responseCode || args.eventType || "").toUpperCase();
+          const rawState = (dataObj.state || "").toUpperCase();
+          let refundStatus: "processed" | "pending" | "failed" = "pending";
+          if (
+            rawCode === "PAYMENT_SUCCESS" ||
+            rawState === "COMPLETED" ||
+            rawCode === "SUCCESS" ||
+            rawState === "SUCCESS" ||
+            rawCode.includes("SUCCESS") ||
+            phonepeObj?.success === true
+          ) {
+            refundStatus = "processed";
+          } else if (
+            rawCode === "PAYMENT_ERROR" ||
+            rawState === "FAILED" ||
+            rawCode.includes("FAILED") ||
+            rawCode.includes("ERROR") ||
+            phonepeObj?.success === false
+          ) {
+            refundStatus = "failed";
+          } else {
+            refundStatus = "pending";
+          }
+
+          const txn = providerPaymentId
+            ? await ctx.db
+              .query("payment_transactions")
+              .withIndex("by_provider_and_payment_id", (q) =>
+                q.eq("provider", args.provider).eq("providerPaymentId", providerPaymentId)
+              )
+              .first()
+            : null;
+
+          const resolvedConnectionId = connectionId || txn?.connectionId;
+          if (!resolvedConnectionId) {
+            throw new Error(`Cannot process refund: No connection found for provider ${args.provider}`);
+          }
+
+          let existingRefund = await ctx.db
+            .query("payment_refunds")
+            .withIndex("by_connection_and_provider_refund", (q) =>
+              q.eq("connectionId", resolvedConnectionId).eq("providerRefundId", providerRefundId)
+            )
+            .first();
+
+          if (!existingRefund && dataObj.merchantRefundId && dataObj.merchantRefundId !== providerRefundId) {
+            existingRefund = await ctx.db
+              .query("payment_refunds")
+              .withIndex("by_connection_and_provider_refund", (q) =>
+                q.eq("connectionId", resolvedConnectionId).eq("providerRefundId", dataObj.merchantRefundId)
+              )
+              .first();
+          }
+
+          if (!existingRefund && providerPaymentId) {
+            const allPaymentRefunds = await ctx.db
+              .query("payment_refunds")
+              .withIndex("by_provider_payment_id", (q) =>
+                q.eq("providerPaymentId", providerPaymentId)
+              )
+              .collect();
+
+            existingRefund = allPaymentRefunds.find(
+              (r) =>
+                r.providerRefundId === providerRefundId ||
+                r.providerRefundId === dataObj.merchantRefundId ||
+                r.metadata?.merchantRefundId === providerRefundId ||
+                r.metadata?.merchantRefundId === dataObj.merchantRefundId
+            ) || allPaymentRefunds[0] || null;
+          }
+
+          let refundDocId = existingRefund?._id;
+          if (existingRefund) {
+            const shouldUpdate = canTransitionRefund(existingRefund.status, refundStatus);
+            const patchData: any = {
+              providerRefundId: providerRefundId || existingRefund.providerRefundId,
+              providerStatus: rawState || rawCode || refundStatus,
+              updatedAt: now,
+            };
+            if (shouldUpdate) {
+              patchData.status = refundStatus;
+              if (refundStatus === "processed") {
+                patchData.processedAt = now;
+                patchData.errorCode = undefined;
+                patchData.errorMessage = undefined;
+              } else if (refundStatus === "failed") {
+                patchData.errorCode = rawCode;
+                patchData.errorMessage = dataObj.message || dataObj.responseCodeDescription || "Refund failed by provider";
+              }
+            }
+            await ctx.db.patch(existingRefund._id, patchData);
+          } else {
+            const amountMinor = typeof dataObj.amount === "number" ? dataObj.amount : 0;
+            refundDocId = await ctx.db.insert("payment_refunds", {
+              organizationId: org._id,
+              connectionId: resolvedConnectionId,
+              transactionId: txn?._id,
+              provider: args.provider,
+              providerRefundId,
+              providerPaymentId,
+              amountMinor,
+              currency: "INR",
+              reason: dataObj.notes?.reason || dataObj.reason || "Customer refund",
+              status: refundStatus,
+              providerStatus: rawState || rawCode || refundStatus,
+              speed: "normal",
+              initiatedAt: now,
+              processedAt: refundStatus === "processed" ? now : undefined,
+              metadata: dataObj,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+
+          if (txn) {
+            const allRefunds = await ctx.db
+              .query("payment_refunds")
+              .withIndex("by_provider_payment_id", (q) =>
+                q.eq("providerPaymentId", providerPaymentId)
+              )
+              .collect();
+
+            const totalRefunded = allRefunds
+              .filter(
+                (r) =>
+                  r.status === "processed" ||
+                  (r._id === refundDocId && refundStatus === "processed")
+              )
+              .reduce((sum, r) => sum + r.amountMinor, 0);
+
+            const isFullyRefunded = totalRefunded >= txn.amountMinor;
+            await ctx.db.patch(txn._id, {
+              refundedAmountMinor: totalRefunded,
+              status: isFullyRefunded ? "refunded" : totalRefunded > 0 ? "partially_refunded" : txn.status,
+              updatedAt: now,
+            });
+          }
+        } else if (isSettlement) {
+          const providerSettlementId =
+            dataObj.settlementId ||
+            dataObj.merchantTransactionId ||
+            args.providerEventId;
+
+          if (!connectionId) {
+            throw new Error(`Cannot process settlement: No connection found for provider ${args.provider}`);
+          }
+
+          const existingSettlement = await ctx.db
+            .query("payment_settlements")
+            .withIndex("by_connection_and_provider_settlement", (q) =>
+              q.eq("connectionId", connectionId!).eq("providerSettlementId", providerSettlementId)
+            )
+            .first();
+
+          const amountMinor = dataObj.amount || dataObj.grossAmount || 0;
+          const feesMinor = dataObj.fees || dataObj.charges || 0;
+          const taxMinor = dataObj.tax || 0;
+          const netAmountMinor = dataObj.netAmount || (amountMinor - feesMinor - taxMinor);
+
+          if (existingSettlement) {
+            await ctx.db.patch(existingSettlement._id, {
+              status: "processed",
+              providerStatus: "COMPLETED",
+              utrOrReference: dataObj.utr || existingSettlement.utrOrReference,
+              updatedAt: now,
+            });
+          } else {
+            await ctx.db.insert("payment_settlements", {
+              organizationId: org._id,
+              connectionId,
+              provider: args.provider,
+              providerSettlementId,
+              amountMinor,
+              currency: "INR",
+              feesMinor,
+              taxMinor,
+              netAmountMinor,
+              status: "processed",
+              providerStatus: "COMPLETED",
+              settlementDate: now,
+              utrOrReference: dataObj.utr || dataObj.utrReference,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+        } else {
+          // PhonePe Payment Processing
+          const providerPaymentId =
+            dataObj.transactionId ||
+            dataObj.merchantTransactionId ||
+            dataObj.phonePeTxnId ||
+            args.providerEventId;
+
+          const providerOrderId =
+            dataObj.merchantTransactionId ||
+            dataObj.merchantOrderId ||
+            dataObj.orderId ||
+            providerPaymentId;
+
+          const rawCode = (phonepeObj?.code || dataObj.responseCode || args.eventType || "").toUpperCase();
+          const rawState = (dataObj.state || "").toUpperCase();
+
+          let normalizedStatus: "authorized" | "captured" | "failed" | "pending" = "pending";
+          if (
+            rawCode === "PAYMENT_SUCCESS" ||
+            rawCode === "SUCCESS" ||
+            rawState === "COMPLETED" ||
+            rawState === "SUCCESS"
+          ) {
+            normalizedStatus = "captured";
+          } else if (
+            rawCode === "PAYMENT_ERROR" ||
+            rawCode === "PAYMENT_DECLINED" ||
+            rawCode === "PAYMENT_FAILED" ||
+            rawCode === "FAILED" ||
+            rawCode === "DECLINED" ||
+            rawState === "FAILED" ||
+            rawState === "DECLINED"
+          ) {
+            normalizedStatus = "failed";
+          } else {
+            normalizedStatus = "pending";
+          }
+
+          const amountMinor =
+            typeof dataObj.amount === "number"
+              ? dataObj.amount
+              : typeof parsedPayload.amount === "number"
+                ? parsedPayload.amount
+                : 0;
+
+          // Check if transaction already exists
+          let existingTxn = await ctx.db
+            .query("payment_transactions")
+            .withIndex("by_provider_and_payment_id", (q) =>
+              q.eq("provider", args.provider).eq("providerPaymentId", providerPaymentId)
+            )
+            .first();
+
+          if (!existingTxn && providerOrderId) {
+            existingTxn = await ctx.db
+              .query("payment_transactions")
+              .withIndex("by_provider_order_id", (q) =>
+                q.eq("providerOrderId", providerOrderId)
+              )
+              .first();
+          }
+
+          if (existingTxn) {
+            const shouldUpdateStatus = canTransitionTransaction(existingTxn.status, normalizedStatus);
+            const patchData: any = {
+              providerStatus: rawState || rawCode || existingTxn.providerStatus,
+              updatedAt: now,
+            };
+
+            if (shouldUpdateStatus) {
+              patchData.status = normalizedStatus;
+            }
+
+            if (normalizedStatus === "captured" && !existingTxn.paidAt) {
+              patchData.paidAt = now;
+            } else if (normalizedStatus === "failed" && !existingTxn.failedAt) {
+              patchData.failedAt = now;
+              patchData.errorCode = rawCode;
+              patchData.errorMessage = phonepeObj?.message || dataObj.message || "Payment failed";
+            }
+
+            const targetOrderId =
+              dataObj.notes?.orderId ||
+              dataObj.notes?.prestOrderId ||
+              dataObj.merchantOrderId;
+            if (targetOrderId) {
+              try {
+                const normOrderId = ctx.db.normalizeId("orders", targetOrderId);
+                if (normOrderId) {
+                  patchData.internalOrderId = normOrderId;
+                  if (normalizedStatus === "captured") {
+                    const targetOrder = await ctx.db.get(normOrderId);
+                    if (targetOrder && targetOrder.paymentStatus !== "Paid") {
+                      await ctx.db.patch(targetOrder._id, {
+                        paymentStatus: "Paid",
+                        paymentMode: "PhonePe",
+                        updatedAt: now,
+                      });
+                    }
+                  }
+                }
+              } catch { }
+            }
+
+            await ctx.db.patch(existingTxn._id, patchData);
+          } else {
+            if (!connectionId) {
+              throw new Error(`Cannot create transaction: No connection found for provider ${args.provider}`);
+            }
+
+            const paymentMethod =
+              dataObj.paymentInstrument?.type ||
+              (dataObj.paymentInstrument ? JSON.stringify(dataObj.paymentInstrument) : "PhonePe UPI");
+
+            let internalOrderId: any = undefined;
+            const targetOrderId =
+              dataObj.notes?.orderId ||
+              dataObj.notes?.prestOrderId ||
+              dataObj.merchantOrderId;
+            if (targetOrderId) {
+              try {
+                const normOrderId = ctx.db.normalizeId("orders", targetOrderId);
+                if (normOrderId) {
+                  internalOrderId = normOrderId;
+                  if (normalizedStatus === "captured") {
+                    const targetOrder = await ctx.db.get(normOrderId);
+                    if (targetOrder && targetOrder.paymentStatus !== "Paid") {
+                      await ctx.db.patch(targetOrder._id, {
+                        paymentStatus: "Paid",
+                        paymentMode: "PhonePe",
+                        updatedAt: now,
+                      });
+                    }
+                  }
+                }
+              } catch { }
+            }
+
+            const txnId = await ctx.db.insert("payment_transactions", {
+              organizationId: org._id,
+              connectionId,
+              provider: args.provider,
+              providerPaymentId,
+              providerOrderId,
+              internalOrderId,
+              customerName: dataObj.customerName || dataObj.notes?.name,
+              customerEmail: dataObj.customerEmail || dataObj.email,
+              customerPhone: dataObj.customerPhone || dataObj.mobileNumber,
+              amountMinor,
+              currency: "INR",
+              paymentMethod,
+              status: normalizedStatus,
+              providerStatus: rawState || rawCode || normalizedStatus,
+              paidAt: normalizedStatus === "captured" ? now : undefined,
+              failedAt: normalizedStatus === "failed" ? now : undefined,
+              errorCode: normalizedStatus === "failed" ? rawCode : undefined,
+              errorMessage: normalizedStatus === "failed" ? (phonepeObj?.message || "Payment failed") : undefined,
+              refundedAmountMinor: 0,
+              metadata: dataObj,
+              createdAt: now,
+              updatedAt: now,
+            });
+
+            // Link any orphaned refunds
+            const orphanedRefunds = await ctx.db
+              .query("payment_refunds")
+              .withIndex("by_provider_payment_id", (q) =>
+                q.eq("providerPaymentId", providerPaymentId)
+              )
+              .collect();
+            for (const rf of orphanedRefunds) {
+              if (!rf.transactionId) {
+                await ctx.db.patch(rf._id, { transactionId: txnId, updatedAt: now });
+              }
+            }
+          }
         }
       } else {
         await ctx.db.patch(eventRecordId, {
@@ -3920,12 +4571,14 @@ export const getIntegrationHealthData = query({
     if (args.connectionId) {
       conn = await ctx.db.get(args.connectionId);
     } else {
-      const connections = await ctx.db
+      let connections = await ctx.db
         .query("payment_gateway_connections")
-        .withIndex("by_org_and_provider", (q) =>
-          q.eq("organizationId", org._id).eq("provider", provider)
-        )
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
         .collect();
+      const p = provider.toLowerCase();
+      connections = connections.filter(
+        (c) => c.provider === p || (p === "phonepe" && (c.provider === "phonepe" || c.provider === "phonepe_gateway"))
+      );
       conn =
         connections.find((c) => c.status === "connected") ||
         connections.find((c) => c.status === "disconnected") ||
@@ -3937,12 +4590,15 @@ export const getIntegrationHealthData = query({
     // 2. Webhooks telemetry
     let webhookEvents: any[] = [];
     if (conn) {
-      webhookEvents = await ctx.db
+      const allEvents = await ctx.db
         .query("payment_webhook_events")
         .withIndex("by_org", (q) => q.eq("organizationId", org._id))
         .collect();
-      webhookEvents = webhookEvents.filter(
-        (e) => e.provider === provider && (!e.connectionId || e.connectionId === conn._id)
+      const p = provider.toLowerCase();
+      webhookEvents = allEvents.filter(
+        (e) =>
+          (e.provider === p || (p === "phonepe" && (e.provider === "phonepe" || e.provider === "phonepe_gateway"))) &&
+          (!e.connectionId || e.connectionId === conn._id)
       );
     }
 
@@ -3975,7 +4631,9 @@ export const getIntegrationHealthData = query({
     const hasWebhookSecret = Boolean(
       conn?.metadata?.webhookConfigured ||
       conn?.metadata?.webhookSecret ||
-      process.env.RAZORPAY_WEBHOOK_SECRET
+      conn?.metadata?.webhook_password ||
+      conn?.credentials?.webhook_password ||
+      (provider === "razorpay" && process.env.RAZORPAY_WEBHOOK_SECRET)
     );
 
     const verifiedEvents = webhookEvents.filter((e) => e.signatureVerified === true);
@@ -4094,11 +4752,17 @@ export const getIntegrationHealthData = query({
         });
       }
 
-      const txs = await ctx.db
+      const p = provider.toLowerCase();
+      const rawTxs = await ctx.db
         .query("payment_transactions")
         .withIndex("by_org", (q) => q.eq("organizationId", org._id))
         .order("desc")
-        .take(5);
+        .take(20);
+
+      const txs = rawTxs
+        .filter((tx) => !tx.metadata?.isDiagnostic && !tx.providerPaymentId?.startsWith("diag_"))
+        .filter((tx) => tx.provider === p || (p === "phonepe" && (tx.provider === "phonepe" || tx.provider === "phonepe_gateway")))
+        .slice(0, 5);
 
       for (const tx of txs) {
         recentActivity.push({
@@ -4111,11 +4775,16 @@ export const getIntegrationHealthData = query({
         });
       }
 
-      const stls = await ctx.db
+      const rawStls = await ctx.db
         .query("payment_settlements")
         .withIndex("by_org", (q) => q.eq("organizationId", org._id))
         .order("desc")
-        .take(5);
+        .take(20);
+
+      const stls = rawStls
+        .filter((stl) => !stl.metadata?.isDiagnostic && !stl.providerSettlementId?.startsWith("diag_"))
+        .filter((stl) => stl.provider === p || (p === "phonepe" && (stl.provider === "phonepe" || stl.provider === "phonepe_gateway")))
+        .slice(0, 5);
 
       for (const stl of stls) {
         recentActivity.push({
@@ -4128,20 +4797,25 @@ export const getIntegrationHealthData = query({
         });
       }
 
-      const rfs = await ctx.db
+      const rawRfs = await ctx.db
         .query("payment_refunds")
         .withIndex("by_org", (q) => q.eq("organizationId", org._id))
         .order("desc")
-        .take(5);
+        .take(20);
+
+      const rfs = rawRfs
+        .filter((rf) => !rf.metadata?.isDiagnostic && !rf.providerRefundId?.startsWith("diag_"))
+        .filter((rf) => rf.provider === p || (p === "phonepe" && (rf.provider === "phonepe" || rf.provider === "phonepe_gateway")))
+        .slice(0, 5);
 
       for (const rf of rfs) {
         recentActivity.push({
           id: `rf_${rf._id}`,
           type: "refund",
-          title: "Refund Processed",
-          description: `Refund #${rf.providerRefundId} of ${(rf.amountMinor / 100).toFixed(2)} processed.`,
+          title: rf.status === "processed" ? "Refund Processed" : rf.status === "failed" ? "Refund Failed" : "Refund Pending",
+          description: `Refund #${rf.providerRefundId} of ${(rf.amountMinor / 100).toFixed(2)} ${rf.status}.`,
           timestamp: rf.processedAt || rf.initiatedAt || rf.createdAt,
-          status: rf.status === "processed" ? "success" : "pending",
+          status: rf.status === "processed" ? "success" : rf.status === "failed" ? "failed" : "pending",
         });
       }
 
@@ -4386,8 +5060,8 @@ export const runScheduledSync: any = internalAction({
               item.status === "captured"
                 ? "captured"
                 : item.status === "failed"
-                ? "failed"
-                : "pending",
+                  ? "failed"
+                  : "pending",
             providerStatus: item.status,
             paidAt: item.created_at ? item.created_at * 1000 : undefined,
             refundedAmountMinor: item.amount_refunded || 0,
