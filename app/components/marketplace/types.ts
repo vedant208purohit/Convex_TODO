@@ -24,11 +24,16 @@ export type MarketplaceSortOption =
 export type AppBadge =
   | "Featured"
   | "Installed"
+  | "Connected"
   | "Live"
   | "Attention"
   | "Available"
   | "Popular"
-  | "Partner";
+  | "Partner"
+  | "Recommended for India"
+  | "Recommended for Restaurants"
+  | "Alternative"
+  | "Enterprise";
 
 export type AppStatusType =
   | "available"

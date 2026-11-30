@@ -459,7 +459,7 @@ export const createOrder = mutation({
     }
     const orgTimeZone = org?.organizationTimeZone || "Asia/Kolkata";
 
-    // 0. Service-Mode Feature Toggle Enforcement
+    // 0.1 Online Store Master Availability Guard
     if (
       args.orderSource === "PREST-QR" ||
       args.orderSource === "PREST-DIGITAL-STORE" ||
@@ -493,6 +493,23 @@ export const createOrder = mutation({
         }
         if (org.scheduledDelivery === false) {
           throw new Error("Scheduled delivery is currently disabled for this store.");
+        }
+      }
+
+      // Payment Gateway Connection & Availability Guard
+      if (args.paymentMode && (args.paymentMode === "Stripe" || args.paymentMode === "Razorpay")) {
+        const targetProvider = args.paymentMode.toLowerCase();
+        const gatewayConn = await ctx.db
+          .query("payment_gateway_connections")
+          .withIndex("by_org_and_provider", (q) =>
+            q.eq("organizationId", org._id).eq("provider", targetProvider)
+          )
+          .first();
+
+        if (!gatewayConn || gatewayConn.status !== "connected") {
+          throw new Error(
+            `Payment gateway '${args.paymentMode}' is not connected or active for this store. Please select a connected payment gateway.`
+          );
         }
       }
     } else {
@@ -914,10 +931,12 @@ export const createOrder = mutation({
       }
     }
 
-    let effectiveTableId: Id<"organizationTables"> | undefined = args.tableId;
+    // Only associate table for dine-in orders; delivery and takeaway are fulfilled independently of physical dining tables
+    let effectiveTableId: Id<"organizationTables"> | undefined =
+      args.orderType === "DineIn" ? args.tableId : undefined;
 
-    // If tableId was not passed directly or needs resolution from qrId
-    if (!effectiveTableId && autoQrId) {
+    // If tableId was not passed directly or needs resolution from qrId (strictly for DineIn orders)
+    if (!effectiveTableId && autoQrId && args.orderType === "DineIn") {
       const qrDoc = await ctx.db.get(autoQrId);
       if (qrDoc && qrDoc.tableId) {
         try {
@@ -1197,28 +1216,53 @@ export const listLiveOrders = query({
       .query("orders")
       .withIndex("by_org", (q) => q.eq("organizationId", orgId))
       .filter((q) => q.eq(q.field("isCompleted"), false))
-      .collect();
+      .order("desc")
+      .take(100);
+
+    if (activeOrders.length === 0) return [];
 
     const sortedOrders = activeOrders.sort((a, b) => b.createdAt - a.createdAt);
 
-    const result: Array<any> = [];
-    for (const order of sortedOrders) {
-      const items = await ctx.db
-        .query("orderItems")
-        .withIndex("by_order", (q) => q.eq("orderId", order._id))
-        .collect();
+    // Deduplicate table & waiter lookups across all active orders
+    const uniqueTableIds = Array.from(
+      new Set(sortedOrders.map((o) => o.tableId).filter((id): id is Id<"organizationTables"> => Boolean(id)))
+    );
+    const uniqueWaiterIds = Array.from(
+      new Set(sortedOrders.map((o) => o.waiterUserId).filter((id): id is string => Boolean(id && id.trim())))
+    );
 
-      const activities = await ctx.db
-        .query("orderActivities")
-        .withIndex("by_order", (q) => q.eq("orderId", order._id))
-        .collect();
+    // Fetch items, activities, and deduplicated tables/waiters concurrently in parallel
+    const [itemsList, activitiesList, tableDocs, waiterDocs] = await Promise.all([
+      Promise.all(
+        sortedOrders.map((order) =>
+          ctx.db
+            .query("orderItems")
+            .withIndex("by_order", (q) => q.eq("orderId", order._id))
+            .collect()
+        )
+      ),
+      Promise.all(
+        sortedOrders.map((order) =>
+          ctx.db
+            .query("orderActivities")
+            .withIndex("by_order", (q) => q.eq("orderId", order._id))
+            .collect()
+        )
+      ),
+      Promise.all(uniqueTableIds.map((id) => ctx.db.get(id))),
+      Promise.all(uniqueWaiterIds.map((id) => resolveWaiterInfo(ctx, id))),
+    ]);
 
-      let tableInfo: any = null;
-      if (order.tableId) {
-        tableInfo = await ctx.db.get(order.tableId);
-      }
+    const tableMap = new Map(uniqueTableIds.map((id, i) => [id, tableDocs[i]]));
+    const waiterMap = new Map(uniqueWaiterIds.map((id, i) => [id, waiterDocs[i]]));
 
-      result.push({
+    return sortedOrders.map((order, idx) => {
+      const items = itemsList[idx] || [];
+      const activities = activitiesList[idx] || [];
+      const tableInfo = order.tableId ? tableMap.get(order.tableId) : null;
+      const waiterInfo = order.waiterUserId ? waiterMap.get(order.waiterUserId) : null;
+
+      return {
         ...order,
         display_sub_total: (order.subTotal / 100).toFixed(2),
         display_tax_total: (order.taxTotal / 100).toFixed(2),
@@ -1231,11 +1275,10 @@ export const listLiveOrders = query({
         })),
         activities: activities.sort((a, b) => a.position - b.position),
         table: tableInfo ? { id: tableInfo._id, number: tableInfo.tableNumber } : null,
-        waiter: await resolveWaiterInfo(ctx, order.waiterUserId),
-      });
-    }
-
-    return result;
+        waiter: waiterInfo ?? null,
+        waiterName: waiterInfo?.name || null,
+      };
+    });
   },
 });
 
@@ -2245,6 +2288,119 @@ export const confirmOrderPayment = mutation({
       transactionReference: args.transactionReference,
       createdAt: now,
     });
+
+    // Persist or reconcile record in shared polymorphic payment_transactions table idempotently
+    try {
+      const isStripe = payModeName.toLowerCase().includes("stripe");
+      const isRazorpay = payModeName.toLowerCase().includes("razorpay");
+      const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : payModeName.toLowerCase();
+      const providerPaymentId = args.transactionReference || `pay_${order._id}`;
+
+      // Resolve connection for this organization and provider
+      const conn = await ctx.db
+        .query("payment_gateway_connections")
+        .withIndex("by_org_and_provider", (q) =>
+          q.eq("organizationId", order.organizationId).eq("provider", provider)
+        )
+        .first();
+
+      let connectionId = conn?._id;
+      if (!connectionId) {
+        const anyConn = await ctx.db
+          .query("payment_gateway_connections")
+          .withIndex("by_org", (q) => q.eq("organizationId", order.organizationId))
+          .first();
+        if (anyConn) {
+          connectionId = anyConn._id;
+        } else {
+          connectionId = await ctx.db.insert("payment_gateway_connections", {
+            organizationId: order.organizationId,
+            provider,
+            status: "connected",
+            accountMode: "test",
+            connectionType: "api_key",
+            isDefault: true,
+            connectedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+
+      const org = await ctx.db.get(order.organizationId);
+      const currency = (org?.defaultCurrency || "INR").toUpperCase();
+
+      // Query order items for summary
+      const orderItems = await ctx.db
+        .query("orderItems")
+        .withIndex("by_order", (q) => q.eq("orderId", order._id))
+        .collect();
+
+      const itemsSummary =
+        orderItems.length > 0
+          ? `${orderItems
+              .map((i) => `${i.itemName || "Item"}${i.quantity > 1 ? ` x${i.quantity}` : ""}`)
+              .join(", ")} (${orderItems.length} item${orderItems.length > 1 ? "s" : ""})`
+          : undefined;
+
+      const existingTxn = await ctx.db
+        .query("payment_transactions")
+        .withIndex("by_provider_payment_id", (q) =>
+          q.eq("providerPaymentId", providerPaymentId)
+        )
+        .first();
+
+      const txnMetadata: Record<string, any> = {
+        ...(existingTxn?.metadata || {}),
+        orderNumber: order.orderNumber,
+        orderType: order.orderType,
+        itemsCount: orderItems.length,
+        itemsSummary,
+      };
+      if (order.orderType === "DineIn") {
+        txnMetadata.table = (order as any).table?.number || (order as any).tableId;
+      } else {
+        delete txnMetadata.table;
+      }
+
+      if (existingTxn) {
+        await ctx.db.patch(existingTxn._id, {
+          internalOrderId: order._id,
+          amountMinor: order.totalAmount,
+          currency,
+          status: "captured",
+          providerStatus: "succeeded",
+          paidAt: now,
+          customerName: order.customerName || existingTxn.customerName,
+          customerEmail: order.customerEmail || existingTxn.customerEmail,
+          customerPhone: order.customerPhone || existingTxn.customerPhone,
+          metadata: txnMetadata,
+          updatedAt: now,
+        });
+      } else {
+        await ctx.db.insert("payment_transactions", {
+          organizationId: order.organizationId,
+          connectionId,
+          provider,
+          providerPaymentId,
+          internalOrderId: order._id,
+          amountMinor: order.totalAmount,
+          currency,
+          paymentMethod: isStripe ? "card" : "upi",
+          status: "captured",
+          providerStatus: "succeeded",
+          paidAt: now,
+          customerName: order.customerName,
+          customerEmail: order.customerEmail,
+          customerPhone: order.customerPhone,
+          metadata: txnMetadata,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    } catch (txErr: any) {
+      console.warn("Failed recording payment_transactions in confirmOrderPayment (non-fatal):", txErr?.message);
+    }
 
     return { success: true, orderId: order._id, paymentStatus: "Paid" };
   },
