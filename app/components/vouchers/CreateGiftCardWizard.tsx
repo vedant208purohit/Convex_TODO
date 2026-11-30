@@ -985,8 +985,19 @@ export function CreateGiftCardWizard({
                   {/* Inter-field transition marker */}
                   <div className="flex items-center gap-3">
                     <div className="h-[1px] flex-1 bg-[#e7e5e4]"></div>
-                    <div className="w-8 h-8 rounded-full bg-[#f5f3ef] border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] text-xs font-semibold shadow-2xs">
-                      <span className="material-symbols-outlined text-[18px]">add</span>
+                    <div className="w-8 h-8 rounded-full bg-[#f5f3ef] border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] shadow-2xs shrink-0">
+                      <svg
+                        className="w-3.5 h-3.5"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
                     </div>
                     <div className="h-[1px] flex-1 bg-[#e7e5e4]"></div>
                   </div>
@@ -1792,12 +1803,22 @@ export function CreateGiftCardWizard({
                           Sent immediately to purchaser with official tax invoice &amp; digital pass.
                         </span>
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={notifyPurchase}
-                        onChange={(e) => setNotifyPurchase(e.target.checked)}
-                        className="w-5 h-5 accent-[#0c0a09] cursor-pointer shrink-0"
-                      />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={notifyPurchase}
+                        onClick={() => setNotifyPurchase(!notifyPurchase)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                          notifyPurchase ? "bg-[#0c0a09]" : "bg-stone-300"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                            notifyPurchase ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
                     </div>
 
                     {/* Toggle 2 */}
@@ -1810,12 +1831,22 @@ export function CreateGiftCardWizard({
                           Delivery alert featuring personalized dining note &amp; Apple Wallet pass link.
                         </span>
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={notifyRecipient}
-                        onChange={(e) => setNotifyRecipient(e.target.checked)}
-                        className="w-5 h-5 accent-[#0c0a09] cursor-pointer shrink-0"
-                      />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={notifyRecipient}
+                        onClick={() => setNotifyRecipient(!notifyRecipient)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                          notifyRecipient ? "bg-[#0c0a09]" : "bg-stone-300"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                            notifyRecipient ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
                     </div>
 
                     {/* Toggle 3 */}
@@ -1828,12 +1859,22 @@ export function CreateGiftCardWizard({
                           Real-time debit receipt showing meal deduction, remaining balance &amp; store location.
                         </span>
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={notifyRedemption}
-                        onChange={(e) => setNotifyRedemption(e.target.checked)}
-                        className="w-5 h-5 accent-[#0c0a09] cursor-pointer shrink-0"
-                      />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={notifyRedemption}
+                        onClick={() => setNotifyRedemption(!notifyRedemption)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                          notifyRedemption ? "bg-[#0c0a09]" : "bg-stone-300"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                            notifyRedemption ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
                     </div>
 
                     {/* Toggle 4 */}
@@ -1846,12 +1887,22 @@ export function CreateGiftCardWizard({
                           Monthly summary digest and post-meal statement encouraging revisits.
                         </span>
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={notifyBalance}
-                        onChange={(e) => setNotifyBalance(e.target.checked)}
-                        className="w-5 h-5 accent-[#0c0a09] cursor-pointer shrink-0"
-                      />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={notifyBalance}
+                        onClick={() => setNotifyBalance(!notifyBalance)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                          notifyBalance ? "bg-[#0c0a09]" : "bg-stone-300"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                            notifyBalance ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
                     </div>
 
                     {/* Toggle 5 */}
@@ -1864,12 +1915,22 @@ export function CreateGiftCardWizard({
                           Proactive guest alerts dispatched 30 days, 7 days, and 24 hours prior to expiration.
                         </span>
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={notifyExpiry}
-                        onChange={(e) => setNotifyExpiry(e.target.checked)}
-                        className="w-5 h-5 accent-[#0c0a09] cursor-pointer shrink-0"
-                      />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={notifyExpiry}
+                        onClick={() => setNotifyExpiry(!notifyExpiry)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                          notifyExpiry ? "bg-[#0c0a09]" : "bg-stone-300"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                            notifyExpiry ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
                     </div>
                   </div>
 
@@ -2373,7 +2434,7 @@ export function CreateGiftCardWizard({
           </div>
 
           {/* Right Column: Sticky Summary Column (4 cols on desktop) */}
-          <aside className="lg:col-span-4 sticky top-20 space-y-4">
+          <aside className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
             {/* Step 4 Dedicated Live Pass Simulation and Summary Metrics */}
             {currentStep === 4 ? (
               <div className="space-y-4">
@@ -2899,16 +2960,16 @@ export function CreateGiftCardWizard({
           aria-label="Wizard actions"
           className="sticky bottom-0 z-40 bg-white/95 backdrop-blur-md py-3.5 px-4 sm:px-6 md:px-8 border-t border-[#e7e5e4] shadow-lg mt-auto -mx-4 sm:-mx-6 md:-mx-8 -mb-5 sm:-mb-6"
         >
-          <div className="w-full flex items-center justify-between gap-3 max-w-[1920px] mx-auto">
+          <div className="w-full flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 max-w-[1920px] mx-auto">
             {/* Left Secondary Actions */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
               <button
                 type="button"
                 onClick={() => {
                   if (currentStep > 1) handlePrevStep();
                   else router.push("/vouchers-gift-cards");
                 }}
-                className="px-3.5 py-2 rounded-xl bg-[#faf8f5] hover:bg-[#f1edec] text-[#0c0a09] text-xs font-medium border border-[#e7e5e4] transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-[#faf8f5] hover:bg-[#f1edec] text-[#0c0a09] text-xs font-medium border border-[#e7e5e4] transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <span className="material-symbols-outlined text-[16px]">
                   {currentStep > 1 ? "arrow_back" : "close"}
@@ -2918,7 +2979,7 @@ export function CreateGiftCardWizard({
               <button
                 type="button"
                 onClick={handleSaveDraft}
-                className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#faf8f5] text-[#0c0a09] text-xs font-medium border border-[#e7e5e4] transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#faf8f5] text-[#0c0a09] text-xs font-medium border border-[#e7e5e4] transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0"
               >
                 <span className="material-symbols-outlined text-[16px]">bookmark_border</span>
                 <span>Save as Draft</span>
@@ -2926,7 +2987,7 @@ export function CreateGiftCardWizard({
             </div>
 
             {/* Right Step Progression */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap sm:flex-nowrap">
               {currentStep === 4 ? (
                 <>
                   <button

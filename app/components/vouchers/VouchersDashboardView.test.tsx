@@ -22,12 +22,21 @@ vi.mock("../PosShell", () => ({
 }));
 
 describe("VouchersDashboardView", () => {
-  it("renders top breadcrumb navigation with back link to Marketplace", () => {
+  it("renders top breadcrumb navigation with Explore Products trail", () => {
     const html = renderToStaticMarkup(<VouchersDashboardView />);
 
     expect(html).toContain("Marketplace");
+    expect(html).toContain("Explore Products");
     expect(html).toContain("Vouchers &amp; Gift Cards");
     expect(html).toContain("chevron_right");
+  });
+
+  it("renders navigation tabs including Overall Analytics and Settings", () => {
+    const html = renderToStaticMarkup(<VouchersDashboardView />);
+
+    expect(html).toContain("Dashboard");
+    expect(html).toContain("Overall Analytics");
+    expect(html).toContain("Settings");
   });
 
   it("renders dashboard header, metrics and create offer CTA", () => {
@@ -41,7 +50,7 @@ describe("VouchersDashboardView", () => {
     expect(html).toContain("Remaining Balance");
   });
 
-  it("renders offers table and recent activity", () => {
+  it("renders offers table with status filters and recent activity", () => {
     const html = renderToStaticMarkup(<VouchersDashboardView />);
 
     expect(html).toContain("Your Voucher Offers");
