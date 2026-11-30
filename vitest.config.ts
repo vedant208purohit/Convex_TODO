@@ -10,5 +10,10 @@ export default defineConfig({
   test: {
     environment: "edge-runtime",
   },
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "./"),
+    },
+  },
 });
 
