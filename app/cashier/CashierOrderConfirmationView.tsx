@@ -59,6 +59,25 @@ export function CashierOrderConfirmationView({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onResetToNewOrder]);
 
+  const handlePrintClick = async () => {
+    if (onPrintThermal) {
+      try {
+        await onPrintThermal();
+      } catch (err) {
+        console.error("onPrintThermal failed, opening PDF fallback:", err);
+        openReceiptPdfInNewTab({
+          order: completedOrderData,
+          org: activeOrg,
+        });
+      }
+    } else {
+      openReceiptPdfInNewTab({
+        order: completedOrderData,
+        org: activeOrg,
+      });
+    }
+  };
+
   const amountDeductedPaise =
     voucherInfo?.redeemedAmount ||
     voucherInfo?.deductionPaise ||
@@ -326,11 +345,12 @@ export function CashierOrderConfirmationView({
               {/* Primary: Print Receipt & KOT */}
               <button
                 type="button"
-                onClick={onPrintThermal}
+                onClick={handlePrintClick}
                 disabled={isPrintingThermal}
-                className="w-full sm:flex-1 bg-black hover:bg-neutral-800 text-white font-medium py-3 px-5 rounded-xl transition duration-150 flex items-center justify-center space-x-2 text-sm shadow-sm active:scale-[0.99] cursor-pointer disabled:opacity-50"
+                style={{ color: "#ffffff", backgroundColor: "#000000" }}
+                className="w-full sm:flex-1 bg-black hover:bg-neutral-800 !text-white text-white font-medium py-3 px-5 rounded-xl transition duration-150 flex items-center justify-center space-x-2 text-sm shadow-sm active:scale-[0.99] cursor-pointer disabled:opacity-50"
               >
-                <svg className="w-4 h-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="w-4 h-4 !text-white text-white" style={{ color: "#ffffff" }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path
                     d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"
                     strokeLinecap="round"
@@ -338,7 +358,9 @@ export function CashierOrderConfirmationView({
                     strokeWidth="2"
                   />
                 </svg>
-                <span>{isPrintingThermal ? "Printing..." : "Print KOT & Customer Receipt"}</span>
+                <span className="!text-white text-white font-medium" style={{ color: "#ffffff" }}>
+                  {isPrintingThermal ? "Printing..." : "Print KOT & Customer Receipt"}
+                </span>
               </button>
 
               {/* Secondary: Start Next Order (F1) */}
