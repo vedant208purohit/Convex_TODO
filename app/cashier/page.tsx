@@ -1899,7 +1899,7 @@ function CashierPosContent() {
         printers?.find((p) => p.printerUseFor === "Station") ||
         printers?.[0];
 
-      await printThermalReceiptDocument(
+      const printed = await printThermalReceiptDocument(
         receiptStr,
         `Receipt ${completedOrderData.orderNumber || ""}`,
         targetPrinter
@@ -1911,8 +1911,20 @@ function CashierPosContent() {
             }
           : undefined
       );
+
+      // Fallback: if silent direct printing returned false or no printer window was dispatched, open PDF receipt
+      if (!printed) {
+        openReceiptPdfInNewTab({
+          order: completedOrderData,
+          org: activeOrg,
+        });
+      }
     } catch (err) {
-      console.error("Thermal print failed:", err);
+      console.error("Thermal print failed, opening PDF fallback:", err);
+      openReceiptPdfInNewTab({
+        order: completedOrderData,
+        org: activeOrg,
+      });
     } finally {
       setIsPrintingThermal(false);
     }
