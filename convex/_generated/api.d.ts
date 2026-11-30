@@ -70,6 +70,7 @@ import type * as surveyAttempts from "../surveyAttempts.js";
 import type * as surveyQuestions from "../surveyQuestions.js";
 import type * as surveys from "../surveys.js";
 import type * as taxation from "../taxation.js";
+import type * as telemetry from "../telemetry.js";
 import type * as userAddresses from "../userAddresses.js";
 import type * as workstation from "../workstation.js";
 
@@ -142,6 +143,7 @@ declare const fullApi: ApiFromModules<{
   surveyQuestions: typeof surveyQuestions;
   surveys: typeof surveys;
   taxation: typeof taxation;
+  telemetry: typeof telemetry;
   userAddresses: typeof userAddresses;
   workstation: typeof workstation;
 }>;

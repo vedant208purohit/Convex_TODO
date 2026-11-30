@@ -5,6 +5,7 @@ import { handleOrderCompletionTransfer } from "./providerPaymentTransfers";
 import { Id } from "./_generated/dataModel";
 import { validateActivePaymentMode } from "./paymentModes";
 import { resolveOrderItemStation } from "./stations";
+import { scheduleMutationLog } from "./telemetry";
 import {
   convertUnits,
   deductInventoryForOrderInternal,
@@ -1170,6 +1171,24 @@ export const createOrder = mutation({
       }
     }
 
+    scheduleMutationLog(ctx, {
+      application: "pos-default",
+      functionName: "orders:createOrder",
+      operation: "order_create",
+      organizationId: args.organizationId,
+      message: `Order #${orderNumber} created successfully (${args.orderType})`,
+      attributes: {
+        orderId,
+        orderNumber,
+        tokenNumber,
+        orderType: args.orderType,
+        orderSource: args.orderSource,
+        totalAmount: (totalAmount / 100).toFixed(2),
+        paymentStatus: resolvedPaymentStatus,
+        itemCount: lineItemConfigs.length,
+      },
+    });
+
     return {
       orderId,
       orderNumber,
@@ -1801,6 +1820,20 @@ export const updateOrderStatus = mutation({
     } catch (err) {
       console.error("Failed to resolve process notifications:", err);
     }
+
+    scheduleMutationLog(ctx, {
+      application: "pos-default",
+      functionName: "orders:updateOrderStatus",
+      operation: "order_status_update",
+      organizationId: order.organizationId,
+      message: `Order #${order.orderNumber} transitioned to status "${process.name}"`,
+      attributes: {
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        newStatus: process.name,
+        isCancelOrReject,
+      },
+    });
 
     return { success: true, statusName: process.name, notifications };
   },
