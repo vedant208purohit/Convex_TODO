@@ -39,6 +39,7 @@ import {
   CashierCustomerVoucherSection,
   AppliedVoucherState,
 } from "./CashierCustomerVoucherSection";
+import { CashierOrderConfirmationView } from "./CashierOrderConfirmationView";
 
 // ==========================================
 // DYNAMIC DIETARY MARK RENDERER
@@ -2394,6 +2395,11 @@ function CashierPosContent() {
         display_tax_total: (taxCalculation.taxExclusivePaise / 100).toFixed(2),
         display_discount_amount: (voucherDeductionPaise / 100).toFixed(2),
         display_total_amount: (remainingPayablePaise / 100).toFixed(2),
+        grossTotalPaise: totalPayablePaise,
+        voucherDeductionPaise,
+        remainingPayablePaise,
+        voucherRedemption: res.voucherRedemption,
+        appliedVoucherInfo: activeCart.appliedVoucher,
         taxInfoSnapshot: {
           tax_mode:
             taxCalculation.taxExclusivePaise > 0 ? "exclusive" : "inclusive",
@@ -2670,8 +2676,29 @@ function CashierPosContent() {
   }, [handlePrimaryStepAdvance]);
 
   // ==========================================
-  // RENDER
+  // RENDER (SCREEN 2: CONFIRMATION & VOUCHER DEDUCTION)
   // ==========================================
+
+  if (completedOrderData) {
+    return (
+      <>
+        {notificationToast && (
+          <div className="fixed top-4 right-4 z-50 bg-[#0c0a09] text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-2 animate-bounce">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span>{notificationToast}</span>
+          </div>
+        )}
+        <CashierOrderConfirmationView
+          completedOrderData={completedOrderData}
+          activeOrg={activeOrg}
+          cashierName={user?.fullName || user?.firstName || "Vedant Purohit"}
+          onResetToNewOrder={handleResetToNewOrder}
+          onPrintThermal={handlePrintThermalReceipt}
+          isPrintingThermal={isPrintingThermal}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="bg-[#f5f5f5] text-[#1c1b1b] font-sans antialiased h-screen flex flex-col overflow-hidden select-none">
@@ -6904,107 +6931,7 @@ function CashierPosContent() {
         </>
       )}
 
-      {/* ========================================================================= */}
-      {/* ORDER CONFIRMATION MODAL & RECEIPT PRINT TRIGGER                          */}
-      {/* ========================================================================= */}
-      {completedOrderData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-6 text-center animate-scaleUp font-sans">
-            <div
-              className={`w-14 h-14 ${
-                completedOrderData.paymentStatus === "Pending"
-                  ? "bg-amber-100 text-amber-700"
-                  : "bg-emerald-100 text-emerald-600"
-              } rounded-full flex items-center justify-center mx-auto text-2xl font-bold`}
-            >
-              {completedOrderData.paymentStatus === "Pending" ? "⏳" : "✓"}
-            </div>
 
-            <div>
-              <h3 className="text-xl font-bold font-serif text-[#141010]">
-                {completedOrderData.paymentStatus === "Pending"
-                  ? "Order Placed (Post-Paid)!"
-                  : "Order Settled & Confirmed!"}
-              </h3>
-              <p className="text-xs text-[#7a716b] mt-1">
-                {completedOrderData.orderNumber} • Token{" "}
-                {completedOrderData.tokenNumber}
-              </p>
-            </div>
-
-            <div className="p-4 bg-[#fdf8f7] rounded-xl border border-[#e7e5e4] text-left text-xs space-y-2">
-              <div className="flex justify-between">
-                <span className="text-[#7a716b]">
-                  {completedOrderData.paymentStatus === "Pending"
-                    ? "Amount Payable:"
-                    : "Total Paid:"}
-                </span>
-                <span className="font-bold text-[#141010]">
-                  {taxCalculation.currencySymbol}
-                  {formatCurrencyAmount(
-                    completedOrderData.display_total_amount
-                      ? parseFloat(completedOrderData.display_total_amount)
-                      : completedOrderData.totalAmount / 100,
-                    activeOrg?.country,
-                  )}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#7a716b]">Payment Status:</span>
-                {completedOrderData.paymentStatus === "Pending" ? (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
-                    Pending (Pay Later)
-                  </span>
-                ) : (
-                  <span className="font-semibold text-[#141010]">
-                    {completedOrderData.paymentMode}
-                  </span>
-                )}
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#7a716b]">Invoice / Token:</span>
-                <span className="font-mono text-emerald-700 font-bold">
-                  {completedOrderData.tokenNumber}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  openReceiptPdfInNewTab({
-                    order: completedOrderData,
-                    org: activeOrg,
-                  });
-                }}
-                className="flex-1 py-2.5 bg-[#f1edec] hover:bg-[#e7e5e4] text-[#141010] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-              >
-                Download PDF Invoice
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePrintThermalReceipt}
-                disabled={isPrintingThermal}
-                title="Print thermal receipt on roll printer"
-                className="flex-1 py-2.5 bg-[#141010] hover:bg-black text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50"
-              >
-                <span>🖨️</span>
-                <span>{isPrintingThermal ? "Printing..." : "Thermal Print"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleResetToNewOrder}
-                className="flex-1 py-2.5 bg-[#0c0a09] hover:bg-stone-900 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-              >
-                New Order (F5)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* ITEM CUSTOMIZATION MODAL (Defx-POS Layout & Dietary / Price Responsive)    */}

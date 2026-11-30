@@ -641,3 +641,44 @@ export const releaseVoucherRedemptionReservation = mutation({
     };
   },
 });
+
+/**
+ * 5. Query Authoritative Voucher Redemption Details for Confirmed Order (Screen 2)
+ */
+export const getOrderVoucherRedemptionDetails = query({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+    orderId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
+    const redemption = await ctx.db
+      .query("voucherRedemptions")
+      .withIndex("by_org_and_order_id", (q) =>
+        q.eq("organizationId", org._id).eq("orderId", args.orderId)
+      )
+      .first();
+
+    if (!redemption) {
+      return null;
+    }
+
+    const voucher = await ctx.db.get(redemption.voucherDocId);
+
+    return {
+      redemptionId: redemption.redemptionId,
+      voucherCode: redemption.voucherCode,
+      offerName: redemption.offerName,
+      redeemedAmount: redemption.redeemedAmount,
+      previousBalance: redemption.previousBalance,
+      remainingBalance: redemption.remainingBalance,
+      liveVoucherBalance: voucher ? voucher.remainingBalance : redemption.remainingBalance,
+      currency: redemption.currency,
+      redeemedAt: redemption.redeemedAt,
+      customerName: redemption.currentOwnerName || redemption.redeemedByName,
+      customerPhone: redemption.currentOwnerPhone || redemption.redeemedByPhone,
+      status: redemption.status,
+    };
+  },
+});
+
