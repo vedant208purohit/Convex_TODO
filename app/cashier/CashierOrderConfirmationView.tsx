@@ -29,22 +29,13 @@ export function CashierOrderConfirmationView({
     completedOrderData.orderNumber ||
     (completedOrderData.orderId ? String(completedOrderData.orderId).slice(-4).toUpperCase() : "ORD-9842");
 
-  // Query live authoritative redemption details from centralized shared engine
-  const orderLookupKey = completedOrderData.orderNumber || String(completedOrderData.orderId || completedOrderData._id || "");
-  const backendRedemption = useQuery(
-    api.voucherCashierRedemption.getOrderVoucherRedemptionDetails,
-    orderLookupKey && activeOrg?._id
-      ? {
-          explicitOrgId: activeOrg._id,
-          orderId: orderLookupKey,
-        }
-      : "skip"
-  );
+  // Authoritative voucher redemption info directly passed from transaction commit
+  const voucherInfo =
+    completedOrderData.voucherRedemption ||
+    completedOrderData.appliedVoucherInfo ||
+    null;
 
-  // Fallback to locally passed data or backend query
-  const voucherInfo = backendRedemption || completedOrderData.voucherRedemption || completedOrderData.appliedVoucherInfo || null;
-
-  // Query customer summary for live wallet balance
+  // Query customer summary for live wallet balance across all organization outlets
   const customerPhone = completedOrderData.customerPhone || "";
   const customerSummary = useQuery(
     api.voucherCashierCustomer.getCashierCustomerVoucherSummary,
@@ -68,23 +59,41 @@ export function CashierOrderConfirmationView({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onResetToNewOrder]);
 
-  const grossTotalPaise = completedOrderData.grossTotalPaise ||
-    (completedOrderData.subTotal ? completedOrderData.subTotal + (completedOrderData.taxTotal || 0) + (completedOrderData.deliveryCharge || 0) : null) ||
-    (completedOrderData.totalAmount ? completedOrderData.totalAmount + (voucherInfo?.redeemedAmount || 0) : 141725);
-
-  const amountDeductedPaise = voucherInfo?.redeemedAmount ||
+  const amountDeductedPaise =
+    voucherInfo?.redeemedAmount ||
+    voucherInfo?.deductionPaise ||
+    completedOrderData.voucherDeductionPaise ||
     (completedOrderData.discountAmount ? completedOrderData.discountAmount : 0);
+
+  const grossTotalPaise =
+    completedOrderData.grossTotalPaise ||
+    (completedOrderData.subTotal
+      ? completedOrderData.subTotal +
+        (completedOrderData.taxTotal || 0) +
+        (completedOrderData.deliveryCharge || 0)
+      : null) ||
+    (completedOrderData.totalAmount
+      ? completedOrderData.totalAmount + amountDeductedPaise
+      : 141725);
 
   const cashOrCardCollectedPaise = Math.max(0, grossTotalPaise - amountDeductedPaise);
 
-  const previousBalancePaise = voucherInfo?.previousBalance ||
-    (voucherInfo ? voucherInfo.remainingBalance + voucherInfo.redeemedAmount : 500000);
+  const previousBalancePaise =
+    voucherInfo?.previousBalance ||
+    voucherInfo?.voucherBalancePaise ||
+    (voucherInfo
+      ? (voucherInfo.remainingBalance ?? voucherInfo.remainingPaise ?? 0) +
+        amountDeductedPaise
+      : 500000);
 
-  const newLiveBalancePaise = customerSummary?.totalAvailableBalance !== undefined
-    ? customerSummary.totalAvailableBalance
-    : voucherInfo
-      ? voucherInfo.remainingBalance
-      : 358275;
+  const newLiveBalancePaise =
+    customerSummary?.totalAvailableBalance !== undefined
+      ? customerSummary.totalAvailableBalance
+      : voucherInfo?.remainingBalance !== undefined
+        ? voucherInfo.remainingBalance
+        : voucherInfo?.remainingPaise !== undefined
+          ? voucherInfo.remainingPaise
+          : 358275;
 
   const voucherCode = voucherInfo?.voucherCode || "GTS-GIFT-8K92-45PX";
   const voucherName = voucherInfo?.offerName || "PREST Gift Voucher";
