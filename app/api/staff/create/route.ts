@@ -3,6 +3,8 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../../../../convex/_generated/api";
 import crypto from "crypto";
+import { log } from "@/lib/logger";
+import { scheduleLogFlush } from "@/lib/posthog-server";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -16,6 +18,7 @@ const VALID_STAFF_ROLES = [
 ] as const;
 
 export async function POST(req: Request) {
+  scheduleLogFlush();
   try {
     // ----------------------------------------------------
     // 1. Authenticate Store Caller via Default Clerk B
@@ -319,6 +322,11 @@ export async function POST(req: Request) {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.success) {
+        log.warn("Staff creation failed at Master bridge", {
+          status: res.status,
+          code: data?.code,
+          role: normalizedRole,
+        });
         return NextResponse.json(
           {
             success: false,
@@ -328,6 +336,12 @@ export async function POST(req: Request) {
           { status: res.status || 400 }
         );
       }
+
+      log.info("Staff member created successfully", {
+        role: normalizedRole,
+        storeSlug: adminContext.slug,
+        adminUserId: userId,
+      });
 
       return NextResponse.json(
         {
@@ -340,6 +354,9 @@ export async function POST(req: Request) {
         { status: 201 }
       );
     } catch (networkErr: any) {
+      log.error("Failed to connect to Master staff creation bridge", networkErr instanceof Error ? networkErr : undefined, {
+        storeSlug: adminContext.slug,
+      });
       console.error("Failed to connect to Master staff creation bridge:", networkErr);
       return NextResponse.json(
         {
@@ -351,6 +368,7 @@ export async function POST(req: Request) {
       );
     }
   } catch (error: any) {
+    log.error("Store staff creation route unhandled error", error instanceof Error ? error : undefined);
     console.error("Store staff creation route error:", error);
     return NextResponse.json(
       {
