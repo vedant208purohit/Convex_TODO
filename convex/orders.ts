@@ -1108,6 +1108,7 @@ export const createOrder = mutation({
     }
 
     // 8.55 Commit Voucher Redemption Reservation if attached
+    let committedVoucherRedemption: any = undefined;
     if (args.voucherReservationId) {
       const reservation = await ctx.db
         .query("voucherRedemptionReservations")
@@ -1184,6 +1185,16 @@ export const createOrder = mutation({
               updatedAt: now,
             });
           }
+
+          committedVoucherRedemption = {
+            redemptionId,
+            voucherCode: voucher.voucherCode,
+            offerName: voucher.offerName,
+            redeemedAmount: reservation.reservedAmount,
+            previousBalance: voucher.remainingBalance,
+            remainingBalance: newRemainingBalance,
+            currency: voucher.currency,
+          };
         }
       }
     }
@@ -1281,6 +1292,7 @@ export const createOrder = mutation({
       orderNumber,
       tokenNumber,
       totalAmount: (totalAmount / 100).toFixed(2),
+      voucherRedemption: committedVoucherRedemption,
     };
   },
 });
