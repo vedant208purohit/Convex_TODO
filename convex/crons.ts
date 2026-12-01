@@ -14,4 +14,15 @@ crons.interval(
   (internal.paymentGateways as any).runScheduledSync
 );
 
+/**
+ * 30-minute automatic voucher offer lifecycle processing job.
+ * Automatically activates scheduled voucher offers reaching their sales window start time,
+ * and expires active voucher offers that have passed their sales period end time.
+ */
+crons.interval(
+  "voucher-offer-lifecycle-30m",
+  { minutes: 30 },
+  (internal.voucherOffers as any).processScheduledOfferLifecycle
+);
+
 export default crons;

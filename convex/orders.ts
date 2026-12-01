@@ -410,6 +410,7 @@ export const createOrder = mutation({
 
     paymentMode: v.optional(v.string()),
     specialNotes: v.optional(v.string()),
+    voucherReservationId: v.optional(v.string()), // Optional voucher redemption reservation to commit upon order creation
     items: v.array(
       v.object({
         itemId: v.id("items"),
@@ -1101,6 +1102,98 @@ export const createOrder = mutation({
       });
     }
 
+    // 8.55 Commit Voucher Redemption Reservation if attached
+    let committedVoucherRedemption: any = undefined;
+    if (args.voucherReservationId) {
+      const reservation = await ctx.db
+        .query("voucherRedemptionReservations")
+        .withIndex("by_org_and_reservation_id", (q) =>
+          q.eq("organizationId", args.organizationId).eq("reservationId", args.voucherReservationId!)
+        )
+        .first();
+
+      if (reservation && reservation.status === "active" && reservation.otpVerified && now <= reservation.expiresAt) {
+        const voucher = await ctx.db.get(reservation.voucherDocId);
+        if (voucher && voucher.remainingBalance >= reservation.reservedAmount) {
+          const newRemainingBalance = voucher.remainingBalance - reservation.reservedAmount;
+          const newRedeemedValue = voucher.redeemedValue + reservation.reservedAmount;
+          const newStatus = newRemainingBalance === 0 ? "fully_redeemed" : "partially_redeemed";
+          const redemptionId = `RDM-${now}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+          // Insert redemption record
+          await ctx.db.insert("voucherRedemptions", {
+            organizationId: args.organizationId,
+            redemptionId,
+            voucherCode: voucher.voucherCode,
+            voucherDocId: voucher._id,
+            offerId: voucher.offerId,
+            offerDocId: voucher.offerDocId,
+            offerVersion: voucher.offerVersion,
+            offerName: voucher.offerName,
+            orderId: orderNumber || orderId,
+            branch: "main",
+            channel: "POS",
+            redeemedAmount: reservation.reservedAmount,
+            previousBalance: voucher.remainingBalance,
+            remainingBalance: newRemainingBalance,
+            currency: voucher.currency,
+            originalBuyerName: voucher.buyerName,
+            originalBuyerPhone: voucher.buyerPhone,
+            currentOwnerName: voucher.currentOwnerName,
+            currentOwnerPhone: voucher.currentOwnerPhone,
+            redeemedByCustomerId: voucher.currentOwnerCustomerId,
+            redeemedByName: args.cashierUserId || voucher.currentOwnerName,
+            redeemedByPhone: voucher.currentOwnerPhone,
+            status: "completed",
+            redeemedAt: now,
+            createdAt: now,
+          });
+
+          // Deduct voucher balance
+          await ctx.db.patch(voucher._id, {
+            remainingBalance: newRemainingBalance,
+            redeemedValue: newRedeemedValue,
+            status: newStatus,
+            redemptionCount: (voucher.redemptionCount || 0) + 1,
+            lastRedeemedAt: now,
+            lastRedeemerName: args.cashierUserId || voucher.currentOwnerName,
+            updatedAt: now,
+          });
+
+          // Mark reservation committed
+          await ctx.db.patch(reservation._id, {
+            status: "committed",
+            orderId: orderNumber || orderId,
+            cashierUserId: args.cashierUserId,
+            updatedAt: now,
+          });
+
+          // Update offer statistics
+          const offer = await ctx.db.get(voucher.offerDocId);
+          if (offer) {
+            await ctx.db.patch(offer._id, {
+              stats: {
+                ...offer.stats,
+                totalRedeemed: offer.stats.totalRedeemed + 1,
+                totalValueRedeemed: offer.stats.totalValueRedeemed + reservation.reservedAmount,
+              },
+              updatedAt: now,
+            });
+          }
+
+          committedVoucherRedemption = {
+            redemptionId,
+            voucherCode: voucher.voucherCode,
+            offerName: voucher.offerName,
+            redeemedAmount: reservation.reservedAmount,
+            previousBalance: voucher.remainingBalance,
+            remainingBalance: newRemainingBalance,
+            currency: voucher.currency,
+          };
+        }
+      }
+    }
+
     // 8.6 Auto-sync customer to organizationUsers (matching defx-pos v1 set_order_user)
     if (args.customerPhone || args.customerName) {
       const cleanPhone = args.customerPhone?.replace(/\D/g, "");
@@ -1194,6 +1287,7 @@ export const createOrder = mutation({
       orderNumber,
       tokenNumber,
       totalAmount: (totalAmount / 100).toFixed(2),
+      voucherRedemption: committedVoucherRedemption,
     };
   },
 });

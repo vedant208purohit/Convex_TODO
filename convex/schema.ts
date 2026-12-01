@@ -2189,5 +2189,521 @@ postpaidOrderRequests: defineTable({
     .index("by_resource_type", ["resourceType"])
     .index("by_connection_and_resource", ["connectionId", "resourceType"]),
 
+  // =========================================================================
+  // VOUCHERS & GIFT CARDS MODULE DOMAIN (Subtask 01)
+  // Omnichannel Organization-Scoped Voucher & Gift Card Engine
+  // =========================================================================
+
+  voucherModuleSettings: defineTable({
+    organizationId: v.id("organizations"),
+    status: v.union(
+      v.literal("uninstalled"),
+      v.literal("purchase_pending"),
+      v.literal("active"),
+      v.literal("suspended")
+    ),
+    defaultCurrency: v.string(),
+    defaultCurrencySymbol: v.string(),
+    enabledFunctionality: v.object({
+      gifting: v.boolean(),
+      promotionalBonus: v.boolean(),
+      partialRedemption: v.boolean(),
+      multiVoucherPerOrder: v.boolean(),
+    }),
+    defaultVoucherPreferences: v.optional(
+      v.object({
+        validityType: v.string(),
+        defaultValidityDays: v.number(),
+        allowGifting: v.boolean(),
+      })
+    ),
+    moduleIdentifier: v.string(), // "vouchers-gift-cards"
+    installationId: v.optional(v.id("marketplaceInstallations")),
+    purchaseReference: v.optional(v.string()),
+    billingReference: v.optional(v.string()),
+    activatedAt: v.optional(v.number()),
+    activatedByUserId: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["organizationId", "status"]),
+
+  voucherOffers: defineTable({
+    organizationId: v.id("organizations"),
+    offerId: v.string(), // Unique human-readable business ID (e.g. "VO-1732525000-XYZ")
+    internalName: v.string(),
+    customerDisplayName: v.string(),
+    internalDescription: v.optional(v.string()),
+    customerDescription: v.optional(v.string()),
+    voucherImageUrl: v.optional(v.string()),
+    voucherImageAssetId: v.optional(v.id("organization_assets")),
+    voucherImageStorageId: v.optional(v.id("_storage")),
+    category: v.string(), // "promotional" | "seasonal" | "gift" | "loyalty" | "event" | "general"
+    status: v.union(
+      v.literal("draft"),
+      v.literal("scheduled"),
+      v.literal("active"),
+      v.literal("paused"),
+      v.literal("expired"),
+      v.literal("archived")
+    ),
+    currentPublishedVersion: v.optional(v.number()),
+    currentPublishedVersionId: v.optional(v.id("voucherOfferVersions")),
+    latestDraftVersion: v.number(),
+
+    // Financial Values (safe integers in minor units: paise, cents, fils)
+    purchasePrice: v.number(),
+    baseVoucherValue: v.number(),
+    bonusValue: v.number(),
+    totalVoucherValue: v.number(), // base + bonus (backend calculated & enforced)
+    currency: v.string(),
+
+    // Redemption Configuration
+    redemptionConfig: v.object({
+      partialRedemption: v.boolean(),
+      multipleRedemptions: v.boolean(),
+      minimumOrderValue: v.optional(v.number()),
+      minimumRedemptionAmount: v.optional(v.number()),
+      maximumRedemptionAmountPerOrder: v.optional(v.number()),
+      multipleVouchersPerOrder: v.boolean(),
+      allowWithOtherPromotions: v.boolean(),
+      allowWithCoupons: v.boolean(),
+      entireStoreEligible: v.boolean(),
+      applicableBranches: v.array(v.string()),
+      applicableSalesChannels: v.array(v.string()),
+      selectedCategoryIds: v.optional(v.array(v.id("categories"))),
+      selectedItemIds: v.optional(v.array(v.id("items"))),
+      excludedCategoryIds: v.optional(v.array(v.id("categories"))),
+      excludedItemIds: v.optional(v.array(v.id("items"))),
+    }),
+
+    // Validity and Purchase Limits
+    validityConfig: v.object({
+      offerStartDate: v.number(),
+      offerEndDate: v.optional(v.number()),
+      offerStartTime: v.optional(v.string()),
+      offerEndTime: v.optional(v.string()),
+      validityType: v.union(
+        v.literal("relative"),
+        v.literal("fixed"),
+        v.literal("no_expiry")
+      ),
+      validityDurationDays: v.optional(v.number()),
+      fixedExpiryDate: v.optional(v.number()),
+      totalIssueLimit: v.optional(v.number()),
+      maxPurchasesPerCustomer: v.optional(v.number()),
+      maxVouchersPerOrder: v.optional(v.number()),
+      customerEligibility: v.string(), // "all" | "new_customers" | "vip" | "registered_only"
+    }),
+
+    // Gifting Configuration
+    giftingConfig: v.object({
+      selfPurchaseEnabled: v.boolean(),
+      giftingEnabled: v.boolean(),
+      bothEnabled: v.boolean(),
+      recipientRestrictions: v.optional(v.string()),
+    }),
+
+    // Analytics foundation counters (zero initially, updated as real vouchers are sold/redeemed)
+    stats: v.object({
+      totalIssued: v.number(),
+      totalRedeemed: v.number(),
+      totalValueIssued: v.number(),
+      totalValueRedeemed: v.number(),
+    }),
+
+    createdBy: v.string(),
+    updatedBy: v.string(),
+    publishedAt: v.optional(v.number()),
+    scheduledAt: v.optional(v.number()),
+    pausedAt: v.optional(v.number()),
+    expiredAt: v.optional(v.number()),
+    archivedAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_offer_id", ["organizationId", "offerId"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_org_and_created", ["organizationId", "createdAt"])
+    .index("by_org_and_updated", ["organizationId", "updatedAt"])
+    .index("by_status", ["status"]),
+
+  voucherOfferVersions: defineTable({
+    organizationId: v.id("organizations"),
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    version: v.number(),
+    publishedAt: v.number(),
+    publishedBy: v.string(),
+    changeSummary: v.optional(v.string()),
+
+    financialSnapshot: v.object({
+      purchasePrice: v.number(),
+      baseVoucherValue: v.number(),
+      bonusValue: v.number(),
+      totalVoucherValue: v.number(),
+      currency: v.string(),
+    }),
+
+    redemptionConfig: v.object({
+      partialRedemption: v.boolean(),
+      multipleRedemptions: v.boolean(),
+      minimumOrderValue: v.optional(v.number()),
+      minimumRedemptionAmount: v.optional(v.number()),
+      maximumRedemptionAmountPerOrder: v.optional(v.number()),
+      multipleVouchersPerOrder: v.boolean(),
+      allowWithOtherPromotions: v.boolean(),
+      allowWithCoupons: v.boolean(),
+      entireStoreEligible: v.boolean(),
+      applicableBranches: v.array(v.string()),
+      applicableSalesChannels: v.array(v.string()),
+      selectedCategoryIds: v.optional(v.array(v.id("categories"))),
+      selectedItemIds: v.optional(v.array(v.id("items"))),
+      excludedCategoryIds: v.optional(v.array(v.id("categories"))),
+      excludedItemIds: v.optional(v.array(v.id("items"))),
+    }),
+
+    validityConfig: v.object({
+      offerStartDate: v.number(),
+      offerEndDate: v.optional(v.number()),
+      offerStartTime: v.optional(v.string()),
+      offerEndTime: v.optional(v.string()),
+      validityType: v.union(
+        v.literal("relative"),
+        v.literal("fixed"),
+        v.literal("no_expiry")
+      ),
+      validityDurationDays: v.optional(v.number()),
+      fixedExpiryDate: v.optional(v.number()),
+      totalIssueLimit: v.optional(v.number()),
+      maxPurchasesPerCustomer: v.optional(v.number()),
+      maxVouchersPerOrder: v.optional(v.number()),
+      customerEligibility: v.string(),
+    }),
+
+    giftingConfig: v.object({
+      selfPurchaseEnabled: v.boolean(),
+      giftingEnabled: v.boolean(),
+      bothEnabled: v.boolean(),
+      recipientRestrictions: v.optional(v.string()),
+    }),
+
+    metadataSnapshot: v.object({
+      internalName: v.string(),
+      customerDisplayName: v.string(),
+      category: v.string(),
+      voucherImageUrl: v.optional(v.string()),
+      voucherImageAssetId: v.optional(v.id("organization_assets")),
+      voucherImageStorageId: v.optional(v.id("_storage")),
+      internalDescription: v.optional(v.string()),
+      customerDescription: v.optional(v.string()),
+    }),
+
+    createdAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_offer_doc", ["offerDocId"])
+    .index("by_offer_and_version", ["offerDocId", "version"])
+    .index("by_org_and_offer_id", ["organizationId", "offerId"]),
+
+  voucherAuditLogs: defineTable({
+    organizationId: v.id("organizations"),
+    actorUserId: v.string(),
+    actorName: v.optional(v.string()),
+    actorRole: v.optional(v.string()),
+    action: v.string(),
+    entityType: v.string(), // "module" | "offer" | "offer_version" | "settings" | "voucher" | "purchase" | "redemption"
+    entityId: v.string(),
+    versionReference: v.optional(v.number()),
+    previousState: v.optional(v.any()),
+    newState: v.optional(v.any()),
+    metadata: v.optional(v.any()),
+    timestamp: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_action", ["organizationId", "action"])
+    .index("by_org_and_entity", ["organizationId", "entityType", "entityId"])
+    .index("by_timestamp", ["organizationId", "timestamp"]),
+
+  // =========================================================================
+  // VOUCHER TRANSACTIONS, ISSUANCE & REDEMPTIONS (Subtask 02)
+  // Omnichannel Administration, Monitoring & Analytics Domain
+  // =========================================================================
+
+  voucherPurchases: defineTable({
+    organizationId: v.id("organizations"),
+    purchaseId: v.string(), // e.g. "PUR-1732525000-1234"
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    offerVersion: v.number(),
+    offerVersionId: v.optional(v.id("voucherOfferVersions")),
+    offerName: v.string(),
+    buyerCustomerId: v.optional(v.id("customers")),
+    buyerName: v.string(),
+    buyerPhone: v.string(),
+    buyerEmail: v.optional(v.string()),
+
+    // Gifting details
+    isGift: v.boolean(),
+    recipientName: v.optional(v.string()),
+    recipientPhone: v.optional(v.string()),
+    recipientEmail: v.optional(v.string()),
+    giftMessage: v.optional(v.string()),
+
+    // Financial Values (safe integers in minor units)
+    purchaseAmount: v.number(), // Customer paid amount
+    baseVoucherValue: v.number(),
+    bonusValue: v.number(),
+    totalVoucherValue: v.number(), // base + bonus
+    currency: v.string(),
+
+    paymentMethod: v.string(), // "upi" | "card" | "netbanking" | "wallet" | "cash" | "razorpay" | "stripe"
+    paymentStatus: v.union(
+      v.literal("successful"),
+      v.literal("pending"),
+      v.literal("failed"),
+      v.literal("refunded")
+    ),
+    paymentReference: v.optional(v.string()),
+    voucherCode: v.optional(v.string()),
+    issuedVoucherId: v.optional(v.id("issuedVouchers")),
+    purchasedAt: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_purchase_id", ["organizationId", "purchaseId"])
+    .index("by_org_and_offer", ["organizationId", "offerId"])
+    .index("by_org_and_status", ["organizationId", "paymentStatus"])
+    .index("by_org_and_buyer_phone", ["organizationId", "buyerPhone"])
+    .index("by_org_and_purchased_at", ["organizationId", "purchasedAt"]),
+
+  issuedVouchers: defineTable({
+    organizationId: v.id("organizations"),
+    voucherCode: v.string(), // Unique code e.g. "VCHR-1732525000-5678"
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    offerVersion: v.number(),
+    offerVersionId: v.optional(v.id("voucherOfferVersions")),
+    offerName: v.string(),
+    purchaseId: v.string(),
+    purchaseDocId: v.optional(v.id("voucherPurchases")),
+
+    // Financial Values (safe integers in minor units)
+    originalValue: v.number(), // base + bonus
+    baseValue: v.number(),
+    bonusValue: v.number(),
+    redeemedValue: v.number(), // Cumulative redeemed minor units
+    remainingBalance: v.number(), // originalValue - redeemedValue
+    currency: v.string(),
+
+    // Voucher Lifecycle Status
+    status: v.union(
+      v.literal("active"),
+      v.literal("unused"),
+      v.literal("partially_redeemed"),
+      v.literal("fully_redeemed"),
+      v.literal("expired"),
+      v.literal("blocked")
+    ),
+    isBlocked: v.boolean(),
+    blockedReason: v.optional(v.string()),
+    blockedAt: v.optional(v.number()),
+    blockedByUserId: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+
+    // Distinct Customer Identities
+    buyerCustomerId: v.optional(v.id("customers")),
+    buyerName: v.string(),
+    buyerPhone: v.string(),
+    buyerEmail: v.optional(v.string()),
+
+    // Gifting & Claiming Relationships
+    isGift: v.boolean(),
+    giftedByCustomerId: v.optional(v.id("customers")),
+    giftedByName: v.optional(v.string()),
+    recipientName: v.optional(v.string()),
+    recipientPhone: v.optional(v.string()),
+    recipientEmail: v.optional(v.string()),
+    giftMessage: v.optional(v.string()),
+    giftDeliveryStatus: v.optional(v.string()), // "delivered" | "pending" | "failed"
+    deliveryChannel: v.optional(v.string()), // "whatsapp" | "sms" | "manual"
+    claimToken: v.optional(v.string()), // Unique secure random hex string for claiming
+    claimStatus: v.optional(v.string()), // "unclaimed" | "claimed"
+    claimedAt: v.optional(v.number()),
+    claimedByCustomerId: v.optional(v.id("customers")),
+    claimedByName: v.optional(v.string()),
+    claimedByPhone: v.optional(v.string()),
+
+    // Claim OTP verification security
+    otpHash: v.optional(v.string()),
+    otpExpiresAt: v.optional(v.number()),
+    otpAttempts: v.optional(v.number()),
+    otpCooldownUntil: v.optional(v.number()),
+
+    // Current Voucher Owner
+    currentOwnerCustomerId: v.optional(v.id("customers")),
+    currentOwnerName: v.string(),
+    currentOwnerPhone: v.string(),
+
+    // Redemption Aggregates
+    redemptionCount: v.number(),
+    lastRedeemedAt: v.optional(v.number()),
+    lastRedeemerName: v.optional(v.string()),
+
+    // Scoping copied from published terms
+    applicableBranches: v.array(v.string()),
+    applicableSalesChannels: v.array(v.string()),
+
+    issuedAt: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_code", ["organizationId", "voucherCode"])
+    .index("by_org_and_offer", ["organizationId", "offerId"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_org_and_buyer_phone", ["organizationId", "buyerPhone"])
+    .index("by_org_and_owner_phone", ["organizationId", "currentOwnerPhone"])
+    .index("by_org_and_recipient_phone", ["organizationId", "recipientPhone"])
+    .index("by_org_and_purchase_id", ["organizationId", "purchaseId"])
+    .index("by_org_and_expires_at", ["organizationId", "expiresAt"])
+    .index("by_org_and_issued_at", ["organizationId", "issuedAt"])
+    .index("by_claim_token", ["claimToken"])
+    .index("by_voucher_code", ["voucherCode"]),
+
+  voucherRedemptions: defineTable({
+    organizationId: v.id("organizations"),
+    redemptionId: v.string(), // e.g. "RDM-1732525000-9876"
+    voucherCode: v.string(),
+    voucherDocId: v.id("issuedVouchers"),
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    offerVersion: v.number(),
+    offerName: v.string(),
+    orderId: v.optional(v.string()),
+    orderDocId: v.optional(v.id("orders")),
+
+    // Financial Reconciliation (safe integers in minor units)
+    redeemedAmount: v.number(),
+    previousBalance: v.number(),
+    remainingBalance: v.number(), // previousBalance - redeemedAmount
+    currency: v.string(),
+
+    // Distinct Customer Identities
+    originalBuyerName: v.string(),
+    originalBuyerPhone: v.string(),
+    currentOwnerName: v.string(),
+    currentOwnerPhone: v.string(),
+    redeemedByCustomerId: v.optional(v.id("customers")),
+    redeemedByName: v.string(),
+    redeemedByPhone: v.string(),
+
+    branch: v.string(),
+    channel: v.string(), // "DineIn" | "TakeAway" | "Delivery" | "QROrdering" | "POS"
+    status: v.union(
+      v.literal("completed"),
+      v.literal("pending"),
+      v.literal("failed"),
+      v.literal("reversed")
+    ),
+
+    redeemedAt: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_redemption_id", ["organizationId", "redemptionId"])
+    .index("by_org_and_voucher", ["organizationId", "voucherCode"])
+    .index("by_org_and_voucher_doc", ["organizationId", "voucherDocId"])
+    .index("by_org_and_offer", ["organizationId", "offerId"])
+    .index("by_org_and_redeemer_phone", ["organizationId", "redeemedByPhone"])
+    .index("by_org_and_order_id", ["organizationId", "orderId"])
+    .index("by_org_and_branch", ["organizationId", "branch"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_org_and_redeemed_at", ["organizationId", "redeemedAt"])
+    .index("by_voucher_doc_id", ["voucherDocId"]),
+
+  // Temporary redemption hold/reservation during order building before final payment confirmation
+  voucherRedemptionReservations: defineTable({
+    organizationId: v.id("organizations"),
+    reservationId: v.string(), // "RES-1732525000-1234"
+    voucherCode: v.string(),
+    voucherDocId: v.id("issuedVouchers"),
+    customerPhone: v.string(),
+    reservedAmount: v.number(), // minor units held
+    currency: v.string(),
+    channel: v.string(), // "POS" | "QROrdering" | "web"
+    cashierUserId: v.optional(v.string()),
+    cashierName: v.optional(v.string()),
+    orderId: v.optional(v.string()),
+    cartSessionId: v.optional(v.string()), // links to active cashier cart / session
+    status: v.union(
+      v.literal("active"),
+      v.literal("committed"),
+      v.literal("released"),
+      v.literal("expired")
+    ),
+    otpVerified: v.boolean(),
+    otpHash: v.optional(v.string()),
+    otpExpiresAt: v.optional(v.number()),
+    otpAttempts: v.optional(v.number()),
+    expiresAt: v.number(), // 15-minute reservation TTL
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_reservation_id", ["organizationId", "reservationId"])
+    .index("by_org_and_voucher", ["organizationId", "voucherCode"])
+    .index("by_org_and_phone", ["organizationId", "customerPhone"])
+    .index("by_voucher_doc_and_status", ["voucherDocId", "status"])
+    .index("by_status_and_expires", ["status", "expiresAt"]),
+
+  // Immutable financial ledger entries for every balance mutation (issuance, redemption, reversal, expiry)
+  voucherLedgerEntries: defineTable({
+    organizationId: v.id("organizations"),
+    entryId: v.string(), // "VLE-1732525000-1234"
+    voucherCode: v.string(),
+    voucherDocId: v.id("issuedVouchers"),
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    transactionType: v.union(
+      v.literal("purchase"),
+      v.literal("issuance"),
+      v.literal("bonus_issuance"),
+      v.literal("gift_transfer"),
+      v.literal("claim"),
+      v.literal("redemption"),
+      v.literal("partial_redemption"),
+      v.literal("reversal"),
+      v.literal("refund"),
+      v.literal("expiry")
+    ),
+    amount: v.number(), // positive for additions, negative for deductions (minor units)
+    previousBalance: v.number(),
+    balanceAfter: v.number(),
+    currency: v.string(),
+    channel: v.string(), // "POS" | "QROrdering" | "CUSTOMER_WEBSITE" | "system"
+    orderId: v.optional(v.string()),
+    purchaseId: v.optional(v.string()),
+    redemptionId: v.optional(v.string()),
+    reversalReason: v.optional(v.string()),
+    actorCustomerId: v.optional(v.id("customers")),
+    actorPhone: v.optional(v.string()),
+    actorName: v.optional(v.string()),
+    actorUserId: v.optional(v.string()),
+    actorRole: v.optional(v.string()), // "cashier" | "customer" | "system"
+    timestamp: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_entry_id", ["organizationId", "entryId"])
+    .index("by_org_and_voucher", ["organizationId", "voucherCode"])
+    .index("by_org_and_phone", ["organizationId", "actorPhone"])
+    .index("by_org_and_order", ["organizationId", "orderId"])
+    .index("by_org_and_timestamp", ["organizationId", "timestamp"])
+    .index("by_voucher_doc", ["voucherDocId"]),
+
 }, { schemaValidation: false });
 

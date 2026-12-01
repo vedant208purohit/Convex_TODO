@@ -35,6 +35,11 @@ import {
   formatStoreDateTime,
   isIndiaCountry,
 } from "../../lib/constants/countries";
+import {
+  CashierCustomerVoucherSection,
+  AppliedVoucherState,
+} from "./CashierCustomerVoucherSection";
+import { CashierOrderConfirmationView } from "./CashierOrderConfirmationView";
 
 // ==========================================
 // DYNAMIC DIETARY MARK RENDERER
@@ -119,6 +124,7 @@ interface CartTab {
     zipCode: string;
     label?: string;
   };
+  appliedVoucher?: AppliedVoucherState | null;
 }
 
 // ==========================================
@@ -1151,6 +1157,13 @@ function CashierPosContent() {
   const deliveryFeePaise = taxCalculation.deliveryFeePaise;
   const totalPayablePaise = taxCalculation.totalPayablePaise;
 
+  // Voucher deduction calculations
+  const voucherDeductionPaise = activeCart?.appliedVoucher
+    ? Math.min(activeCart.appliedVoucher.amountPaise, totalPayablePaise)
+    : 0;
+  const remainingPayablePaise = Math.max(0, totalPayablePaise - voucherDeductionPaise);
+  const isVoucherFullyCovering = activeCart?.appliedVoucher != null && remainingPayablePaise === 0;
+
   // Synchronize Live State with Customer Front Display (CFD) via zero-latency BroadcastChannel
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1886,7 +1899,7 @@ function CashierPosContent() {
         printers?.find((p) => p.printerUseFor === "Station") ||
         printers?.[0];
 
-      await printThermalReceiptDocument(
+      const printed = await printThermalReceiptDocument(
         receiptStr,
         `Receipt ${completedOrderData.orderNumber || ""}`,
         targetPrinter
@@ -1898,8 +1911,20 @@ function CashierPosContent() {
             }
           : undefined
       );
+
+      // Fallback: if silent direct printing returned false or no printer window was dispatched, open PDF receipt
+      if (!printed) {
+        openReceiptPdfInNewTab({
+          order: completedOrderData,
+          org: activeOrg,
+        });
+      }
     } catch (err) {
-      console.error("Thermal print failed:", err);
+      console.error("Thermal print failed, opening PDF fallback:", err);
+      openReceiptPdfInNewTab({
+        order: completedOrderData,
+        org: activeOrg,
+      });
     } finally {
       setIsPrintingThermal(false);
     }
@@ -2317,8 +2342,14 @@ function CashierPosContent() {
             : undefined,
         specialNotes: resolvedNotes || undefined,
         orderSource: "Prest-Cashier",
-        paymentMode: isPostpaidOrder ? "Pending" : selectedPaymentMode,
+        paymentMode: isPostpaidOrder
+          ? "Pending"
+          : isVoucherFullyCovering
+            ? "Voucher"
+            : selectedPaymentMode,
         paymentStatus: isPostpaidOrder ? ("Pending" as const) : ("Paid" as const),
+        voucherReservationId: activeCart.appliedVoucher?.reservationId || undefined,
+        discountAmount: voucherDeductionPaise > 0 ? voucherDeductionPaise : undefined,
         items: itemsPayload,
       });
 
@@ -2360,18 +2391,27 @@ function CashierPosContent() {
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
         customerEmail: activeCart.customerEmail || undefined,
-        paymentMode: isPostpaidOrder ? "Pending" : selectedPaymentMode,
+        paymentMode: isPostpaidOrder
+          ? "Pending"
+          : isVoucherFullyCovering
+            ? "Voucher"
+            : selectedPaymentMode,
         paymentStatus: isPostpaidOrder ? "Pending" : "Paid",
         tableName: tableObj?.tableNumber,
         table: tableObj ? { number: tableObj.tableNumber } : undefined,
         subTotal: cartSubtotalPaise,
         taxTotal: taxCalculation.taxExclusivePaise,
         deliveryCharge: deliveryFeePaise,
-        totalAmount: totalPayablePaise,
+        totalAmount: remainingPayablePaise,
         display_sub_total: (cartSubtotalPaise / 100).toFixed(2),
         display_tax_total: (taxCalculation.taxExclusivePaise / 100).toFixed(2),
-        display_discount_amount: "0.00",
-        display_total_amount: (totalPayablePaise / 100).toFixed(2),
+        display_discount_amount: (voucherDeductionPaise / 100).toFixed(2),
+        display_total_amount: (remainingPayablePaise / 100).toFixed(2),
+        grossTotalPaise: totalPayablePaise,
+        voucherDeductionPaise,
+        remainingPayablePaise,
+        voucherRedemption: res.voucherRedemption,
+        appliedVoucherInfo: activeCart.appliedVoucher,
         taxInfoSnapshot: {
           tax_mode:
             taxCalculation.taxExclusivePaise > 0 ? "exclusive" : "inclusive",
@@ -2589,7 +2629,9 @@ function CashierPosContent() {
           return;
         }
       }
-      if (skipPaymentOnCashierCard) {
+      if (isVoucherFullyCovering) {
+        handleCompleteOrder(false);
+      } else if (skipPaymentOnCashierCard) {
         handleCompleteOrder(true);
       } else {
         goToStep(3);
@@ -2599,6 +2641,7 @@ function CashierPosContent() {
     }
   }, [
     currentStep,
+    isVoucherFullyCovering,
     activeCart.items.length,
     activeCart.customerPhone,
     activeCart.customerCountryCode,
@@ -2645,8 +2688,29 @@ function CashierPosContent() {
   }, [handlePrimaryStepAdvance]);
 
   // ==========================================
-  // RENDER
+  // RENDER (SCREEN 2: CONFIRMATION & VOUCHER DEDUCTION)
   // ==========================================
+
+  if (completedOrderData) {
+    return (
+      <>
+        {notificationToast && (
+          <div className="fixed top-4 right-4 z-50 bg-[#0c0a09] text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-2 animate-bounce">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span>{notificationToast}</span>
+          </div>
+        )}
+        <CashierOrderConfirmationView
+          completedOrderData={completedOrderData}
+          activeOrg={activeOrg}
+          cashierName={user?.fullName || user?.firstName || "Vedant Purohit"}
+          onResetToNewOrder={handleResetToNewOrder}
+          onPrintThermal={handlePrintThermalReceipt}
+          isPrintingThermal={isPrintingThermal}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="bg-[#f5f5f5] text-[#1c1b1b] font-sans antialiased h-screen flex flex-col overflow-hidden select-none">
@@ -3953,6 +4017,24 @@ function CashierPosContent() {
                         </span>
                       </div>
                     )}
+
+                    {/* APPLIED VOUCHER DEDUCTION ROW */}
+                    {activeCart.appliedVoucher && voucherDeductionPaise > 0 && (
+                      <div className="flex justify-between items-center pt-2 text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
+                        <div className="flex items-center space-x-1.5">
+                          <svg className="w-3.5 h-3.5 text-emerald-600" fill="currentColor" viewBox="0 0 20 20">
+                            <path clipRule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0115 5h1a2 2 0 012 2v2a2 2 0 01-2 2h-1v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4H2a2 2 0 01-2-2V7a2 2 0 012-2h1zm3.8-2.6a1 1 0 00-1.6 1.2A1 1 0 008 5h2a1 1 0 00-1.2-2.6zM13 5a1 1 0 00-.8-1.4 1 1 0 00-1.6 1.2 1 1 0 001.2 2.6H13V5z" fillRule="evenodd"></path>
+                          </svg>
+                          <div>
+                            <span className="font-semibold block leading-none">Voucher Applied</span>
+                            <span className="text-[10px] text-emerald-600 font-mono">{activeCart.appliedVoucher.voucherCode}</span>
+                          </div>
+                        </div>
+                        <span className="font-bold font-mono text-sm">
+                          -{taxCalculation.currencySymbol}{formatCurrencyAmount(voucherDeductionPaise / 100, activeOrg?.country)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Total Due Section */}
@@ -3963,17 +4045,26 @@ function CashierPosContent() {
                           TOTAL PAYABLE
                         </span>
                         <span className="text-[11px] text-stone-400">
-                          {taxCalculation.taxExclusivePaise > 0
-                            ? "(incl. subtotal & taxes)"
-                            : "(incl. all hospitality taxes)"}
+                          {isVoucherFullyCovering
+                            ? "Covered completely by voucher"
+                            : taxCalculation.taxExclusivePaise > 0
+                              ? "(incl. subtotal & taxes)"
+                              : "(incl. all hospitality taxes)"}
                         </span>
                       </div>
-                      <div className="font-serif text-2xl font-bold text-stone-950 tracking-tight">
-                        {taxCalculation.currencySymbol}
-                        {formatCurrencyAmount(
-                          totalPayablePaise / 100,
-                          activeOrg?.country,
+                      <div className="text-right">
+                        {voucherDeductionPaise > 0 && (
+                          <div className="text-xs text-stone-400 line-through">
+                            {taxCalculation.currencySymbol}{formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}
+                          </div>
                         )}
+                        <div className={`font-serif text-2xl font-bold tracking-tight ${isVoucherFullyCovering ? "text-emerald-700" : "text-stone-950"}`}>
+                          {taxCalculation.currencySymbol}
+                          {formatCurrencyAmount(
+                            remainingPayablePaise / 100,
+                            activeOrg?.country,
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -4250,6 +4341,49 @@ function CashierPosContent() {
                     </div>
                   </div>
                 </div>
+
+                {/* 1.5 Dedicated Customer Vouchers & Gift Cards Section */}
+                <CashierCustomerVoucherSection
+                  organizationId={activeOrg?._id}
+                  customerPhone={activeCart.customerPhone}
+                  orderTotalPaise={totalPayablePaise}
+                  appliedVoucher={activeCart.appliedVoucher || null}
+                  onApplyVoucher={(voucher) => {
+                    setCartTabs((prev) =>
+                      prev.map((c) =>
+                        c.id === activeCartId
+                          ? { ...c, appliedVoucher: voucher }
+                          : c
+                      )
+                    );
+                  }}
+                  onRemoveVoucher={() => {
+                    setCartTabs((prev) =>
+                      prev.map((c) =>
+                        c.id === activeCartId
+                          ? { ...c, appliedVoucher: null }
+                          : c
+                      )
+                    );
+                  }}
+                  onEditAmount={(newAmountPaise) => {
+                    setCartTabs((prev) =>
+                      prev.map((c) =>
+                        c.id === activeCartId && c.appliedVoucher
+                          ? {
+                              ...c,
+                              appliedVoucher: {
+                                ...c.appliedVoucher,
+                                amountPaise: newAmountPaise,
+                              },
+                            }
+                          : c
+                      )
+                    );
+                  }}
+                  currencySymbol={taxCalculation.currencySymbol}
+                  showToast={showToast}
+                />
 
                 {/* 2. Order Type & Fulfillment Section */}
                 <div className="bg-white border border-[#e7e5e4] rounded-2xl p-7 md:p-8 shadow-sm">
@@ -5334,13 +5468,26 @@ function CashierPosContent() {
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-stone-400">
                     {skipPaymentOnCashierCard ? "Order Total" : "Total to Collect"}
                   </span>
-                  <span className="font-serif text-2xl font-bold text-stone-950 tracking-tight leading-tight">
-                    {taxCalculation.currencySymbol}
-                    {(totalPayablePaise / 100).toFixed(2)}
-                  </span>
+                  <div className="flex items-baseline space-x-2 justify-end">
+                    {voucherDeductionPaise > 0 && (
+                      <span className="text-xs text-stone-400 line-through">
+                        {taxCalculation.currencySymbol}
+                        {formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}
+                      </span>
+                    )}
+                    <span className={`font-serif text-2xl font-bold tracking-tight leading-tight ${isVoucherFullyCovering ? "text-emerald-700" : "text-stone-950"}`}>
+                      {taxCalculation.currencySymbol}
+                      {(remainingPayablePaise / 100).toFixed(2)}
+                    </span>
+                  </div>
+                  {voucherDeductionPaise > 0 && activeCart.appliedVoucher && (
+                    <span className="text-[10px] font-medium text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded block mt-0.5">
+                      Paid using Voucher ({activeCart.appliedVoucher.voucherCode})
+                    </span>
+                  )}
                 </div>
 
-                {skipPaymentOnCashierCard && (
+                {skipPaymentOnCashierCard && !isVoucherFullyCovering && (
                   <button
                     type="button"
                     onClick={() => {
@@ -5387,7 +5534,9 @@ function CashierPosContent() {
                         return;
                       }
                     }
-                    if (skipPaymentOnCashierCard) {
+                    if (isVoucherFullyCovering) {
+                      handleCompleteOrder(false);
+                    } else if (skipPaymentOnCashierCard) {
                       handleCompleteOrder(true);
                     } else {
                       goToStep(3);
@@ -5398,10 +5547,12 @@ function CashierPosContent() {
                 >
                   <span>
                     {isProcessingOrder
-                      ? "Placing Order..."
-                      : skipPaymentOnCashierCard
-                        ? "Place Order (Pay Later)"
-                        : "Continue to Payment"}
+                      ? "Processing..."
+                      : isVoucherFullyCovering
+                        ? "Confirm Order & Deduct Voucher"
+                        : skipPaymentOnCashierCard
+                          ? "Place Order (Pay Later)"
+                          : "Continue to Payment"}
                   </span>
                   <span className="ml-2 text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-mono font-medium">
                     F5
@@ -5414,7 +5565,7 @@ function CashierPosContent() {
                   >
                     <path
                       d={
-                        skipPaymentOnCashierCard
+                        isVoucherFullyCovering || skipPaymentOnCashierCard
                           ? "M5 13l4 4L19 7"
                           : "M14 5l7 7m0 0l-7 7m7-7H3"
                       }
@@ -5617,6 +5768,24 @@ function CashierPosContent() {
                       </span>
                     </div>
                   )}
+
+                  {/* APPLIED VOUCHER DEDUCTION ROW */}
+                  {activeCart.appliedVoucher && voucherDeductionPaise > 0 && (
+                    <div className="flex justify-between items-center pt-2 text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
+                      <div className="flex items-center space-x-1.5">
+                        <svg className="w-3.5 h-3.5 text-emerald-600" fill="currentColor" viewBox="0 0 20 20">
+                          <path clipRule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0115 5h1a2 2 0 012 2v2a2 2 0 01-2 2h-1v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4H2a2 2 0 01-2-2V7a2 2 0 012-2h1zm3.8-2.6a1 1 0 00-1.6 1.2A1 1 0 008 5h2a1 1 0 00-1.2-2.6zM13 5a1 1 0 00-.8-1.4 1 1 0 00-1.6 1.2 1 1 0 001.2 2.6H13V5z" fillRule="evenodd"></path>
+                        </svg>
+                        <div>
+                          <span className="font-semibold block leading-none">Voucher Applied</span>
+                          <span className="text-[10px] text-emerald-600 font-mono">{activeCart.appliedVoucher.voucherCode}</span>
+                        </div>
+                      </div>
+                      <span className="font-bold font-mono text-sm">
+                        -{taxCalculation.currencySymbol}{formatCurrencyAmount(voucherDeductionPaise / 100, activeOrg?.country)}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Grand Total Payable Section */}
@@ -5633,10 +5802,15 @@ function CashierPosContent() {
                       </p>
                     </div>
                     <div className="text-right">
+                      {voucherDeductionPaise > 0 && (
+                        <div className="text-sm text-stone-400 line-through">
+                          {taxCalculation.currencySymbol}{formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}
+                        </div>
+                      )}
                       <span className="font-serif text-4xl sm:text-5xl font-normal tracking-tight text-[#141010]">
                         {taxCalculation.currencySymbol}
                         {formatCurrencyAmount(
-                          totalPayablePaise / 100,
+                          remainingPayablePaise / 100,
                           activeOrg?.country,
                         )}
                       </span>
@@ -6769,107 +6943,7 @@ function CashierPosContent() {
         </>
       )}
 
-      {/* ========================================================================= */}
-      {/* ORDER CONFIRMATION MODAL & RECEIPT PRINT TRIGGER                          */}
-      {/* ========================================================================= */}
-      {completedOrderData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-6 text-center animate-scaleUp font-sans">
-            <div
-              className={`w-14 h-14 ${
-                completedOrderData.paymentStatus === "Pending"
-                  ? "bg-amber-100 text-amber-700"
-                  : "bg-emerald-100 text-emerald-600"
-              } rounded-full flex items-center justify-center mx-auto text-2xl font-bold`}
-            >
-              {completedOrderData.paymentStatus === "Pending" ? "⏳" : "✓"}
-            </div>
 
-            <div>
-              <h3 className="text-xl font-bold font-serif text-[#141010]">
-                {completedOrderData.paymentStatus === "Pending"
-                  ? "Order Placed (Post-Paid)!"
-                  : "Order Settled & Confirmed!"}
-              </h3>
-              <p className="text-xs text-[#7a716b] mt-1">
-                {completedOrderData.orderNumber} • Token{" "}
-                {completedOrderData.tokenNumber}
-              </p>
-            </div>
-
-            <div className="p-4 bg-[#fdf8f7] rounded-xl border border-[#e7e5e4] text-left text-xs space-y-2">
-              <div className="flex justify-between">
-                <span className="text-[#7a716b]">
-                  {completedOrderData.paymentStatus === "Pending"
-                    ? "Amount Payable:"
-                    : "Total Paid:"}
-                </span>
-                <span className="font-bold text-[#141010]">
-                  {taxCalculation.currencySymbol}
-                  {formatCurrencyAmount(
-                    completedOrderData.display_total_amount
-                      ? parseFloat(completedOrderData.display_total_amount)
-                      : completedOrderData.totalAmount / 100,
-                    activeOrg?.country,
-                  )}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#7a716b]">Payment Status:</span>
-                {completedOrderData.paymentStatus === "Pending" ? (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
-                    Pending (Pay Later)
-                  </span>
-                ) : (
-                  <span className="font-semibold text-[#141010]">
-                    {completedOrderData.paymentMode}
-                  </span>
-                )}
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#7a716b]">Invoice / Token:</span>
-                <span className="font-mono text-emerald-700 font-bold">
-                  {completedOrderData.tokenNumber}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  openReceiptPdfInNewTab({
-                    order: completedOrderData,
-                    org: activeOrg,
-                  });
-                }}
-                className="flex-1 py-2.5 bg-[#f1edec] hover:bg-[#e7e5e4] text-[#141010] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-              >
-                Download PDF Invoice
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePrintThermalReceipt}
-                disabled={isPrintingThermal}
-                title="Print thermal receipt on roll printer"
-                className="flex-1 py-2.5 bg-[#141010] hover:bg-black text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50"
-              >
-                <span>🖨️</span>
-                <span>{isPrintingThermal ? "Printing..." : "Thermal Print"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleResetToNewOrder}
-                className="flex-1 py-2.5 bg-[#0c0a09] hover:bg-stone-900 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-              >
-                New Order (F5)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* ITEM CUSTOMIZATION MODAL (Defx-POS Layout & Dietary / Price Responsive)    */}

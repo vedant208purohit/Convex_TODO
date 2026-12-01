@@ -1,5 +1,3 @@
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   typescript: {
@@ -18,5 +16,11 @@ const nextConfig = {
 
 export default nextConfig;
 
-initOpenNextCloudflareForDev();
+try {
+  const { initOpenNextCloudflareForDev } = await import("@opennextjs/cloudflare");
+  initOpenNextCloudflareForDev();
+} catch (e) {
+  // Graceful fallback if @opennextjs/cloudflare is not available
+}
+
 
