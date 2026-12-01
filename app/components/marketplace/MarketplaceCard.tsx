@@ -114,6 +114,7 @@ export function MarketplaceCard({
     app.iconName === "phonepe";
   const isPayPal = app.slug === "paypal-commerce" || app.iconName === "paypal";
   const isAdyen = app.slug === "adyen" || app.iconName === "adyen";
+  const isVouchers = app.slug === "vouchers-gift-cards" || app.slug === "vouchers";
 
   // Check if Razorpay has an authentic connected merchant setup
   const isRazorpayConnected = Boolean(
@@ -157,6 +158,9 @@ export function MarketplaceCard({
         : app.badge;
   
   const getBadgeClass = () => {
+    if (badgeText === "Official Prest Add-on" || app.badge === "Official Prest Add-on") {
+      return "bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4]";
+    }
     if (badgeText === "Recommended for Restaurants" || app.badge === "Recommended for Restaurants") {
       return "bg-[#faf8f5] text-[#494541] border border-[#e7e5e4]";
     }
@@ -185,6 +189,9 @@ export function MarketplaceCard({
   };
 
   const getStatusDot = () => {
+    if (isVouchers) {
+      return isPurchased || app.isInstalled ? "bg-emerald-500" : "bg-[#a8a29e]";
+    }
     if (isStripe) {
       return isStripeConnected ? "bg-emerald-500" : "bg-[#8B3A2B]";
     }
@@ -210,6 +217,9 @@ export function MarketplaceCard({
   };
 
   const getStatusText = () => {
+    if (isVouchers) {
+      return isPurchased || app.isInstalled ? "Active" : "Not Installed";
+    }
     if (isStripe) {
       return isStripeConnected ? "Connected" : "Not Connected";
     }
@@ -231,6 +241,8 @@ export function MarketplaceCard({
       ? "Accept UPI, Cards, Wallets, EMI and Net Banking payments."
       : isPhonePe
         ? "Accept UPI, debit/credit cards and Net Banking through PhonePe payment infrastructure."
+        : isVouchers
+          ? "Let customers purchase gift vouchers for your restaurant, share them via WhatsApp, and redeem them at cashier POS or table QR ordering. Create special offers like Pay ₹4,500 and Get ₹5,000 to attract advance revenue."
         : app.description;
 
   const getButtonContent = () => {
@@ -355,8 +367,8 @@ export function MarketplaceCard({
         isHeroApp ? "shadow-sm hover:shadow-lg ring-1 ring-[#0c0a09]/10" : ""
       }`}
     >
-      {/* Accent top bar indicator for Hero Card */}
-      {isHeroApp && <div className="absolute top-0 left-0 right-0 h-1 bg-[#0c0a09]" />}
+      {/* Accent top bar indicator for Hero Card or Vouchers */}
+      {(isHeroApp || isVouchers) && <div className="absolute top-0 left-0 right-0 h-1 bg-[#0c0a09]" />}
 
       {/* Clickable Card Body (Opens Drawer) */}
       <div
@@ -365,146 +377,228 @@ export function MarketplaceCard({
         role="button"
         tabIndex={0}
       >
-        {/* Header Row: Icon + Title + Badge */}
-        <div className="flex items-start justify-between gap-2.5 sm:gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-            <div
-              className={`w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
-                isPhonePe
-                  ? "bg-[#5F259F] text-white shadow-sm"
-                  : isHeroApp || isStripe
-                    ? "bg-[#0c0a09] text-white"
-                    : "bg-[#fdf8f7] text-[#0c0a09] border border-[#e7e5e4]"
-              }`}
-            >
-              {isPhonePe ? (
-                <PhonePeIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px] text-white" />
-              ) : isStripe ? (
-                <StripeIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px] text-white" />
-              ) : isRazorpay ? (
-                <RazorpayIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px]" />
-              ) : isPayPal ? (
-                <PayPalIcon />
-              ) : isAdyen ? (
-                <AdyenIcon />
-              ) : (
-                <span className="material-symbols-outlined text-[20px] sm:text-[23px] lg:text-[26px]">
-                  {app.iconName}
+        {isVouchers ? (
+          <>
+            {/* Header Row: VG Icon + Official Badge & Category */}
+            <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+              <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#0c0a09] text-white flex items-center justify-center shrink-0 shadow-xs border border-[#0c0a09]">
+                <span className="font-serif italic font-bold text-lg sm:text-xl text-white">VG</span>
+              </div>
+              <div className="flex flex-col items-end gap-1">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] uppercase font-semibold bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4] tracking-wider">
+                  Official Prest Add-on
+                </span>
+                <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold mt-0.5">
+                  Customer Engagement
+                </span>
+              </div>
+            </div>
+
+            {/* Title & Status Row */}
+            <div className="flex items-center justify-between gap-2 -mt-0.5 sm:-mt-1">
+              <h3 className="font-garamond text-[17px] sm:text-[19px] lg:text-[20px] font-semibold text-[#0c0a09] leading-tight break-words">
+                {app.title}
+              </h3>
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#5e5e5e] font-medium shrink-0">
+                <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${getStatusDot()}`} />
+                <span className="truncate">{getStatusText()}</span>
+              </span>
+            </div>
+
+            {/* Description */}
+            <p className="text-xs sm:text-sm text-[#5e5e5e] leading-relaxed line-clamp-3 min-h-[2.75rem] sm:min-h-[3.5rem]">
+              {appDescription}
+            </p>
+
+            {/* Feature Tag Pills */}
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {[
+                "Gift Vouchers",
+                "Custom Offers",
+                "Unique QR Codes",
+                "WhatsApp Sharing",
+                "Cashier POS & QR",
+                "Partial Balance Sync",
+              ].map((tag) => (
+                <span
+                  key={tag}
+                  className="bg-[#faf8f5] text-[#5e5e5e] font-medium text-[10px] sm:text-[11px] px-2.5 py-1 rounded-md border border-[#e7e5e4]"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Header Row: Icon + Title + Badge */}
+            <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                <div
+                  className={`w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
+                    isPhonePe
+                      ? "bg-[#5F259F] text-white shadow-sm"
+                      : isHeroApp || isStripe
+                        ? "bg-[#0c0a09] text-white"
+                        : "bg-[#fdf8f7] text-[#0c0a09] border border-[#e7e5e4]"
+                  }`}
+                >
+                  {isPhonePe ? (
+                    <PhonePeIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px] text-white" />
+                  ) : isStripe ? (
+                    <StripeIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px] text-white" />
+                  ) : isRazorpay ? (
+                    <RazorpayIcon className="w-5 h-5 sm:w-[22px] sm:h-[22px] lg:w-[24px] lg:h-[24px]" />
+                  ) : isPayPal ? (
+                    <PayPalIcon />
+                  ) : isAdyen ? (
+                    <AdyenIcon />
+                  ) : (
+                    <span className="material-symbols-outlined text-[20px] sm:text-[23px] lg:text-[26px]">
+                      {app.iconName}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold block truncate">
+                    {isPhonePe ? "phonepe_gateway" : app.vendor}
+                  </span>
+                  <h3 className="font-garamond text-[17px] sm:text-[19px] lg:text-[20px] font-semibold text-[#0c0a09] leading-tight mt-0.5 break-words">
+                    {app.title}
+                  </h3>
+                </div>
+              </div>
+
+              {badgeText && (
+                <span
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-0.5 rounded-full text-[10px] sm:text-[11px] uppercase font-semibold shrink-0 self-start mt-0.5 ${getBadgeClass()}`}
+                >
+                  {!(isRazorpay && !isRazorpayConnected) && !(isStripe && !isStripeConnected) && (
+                    <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot()}`} />
+                  )}
+                  <span className="whitespace-nowrap">{badgeText}</span>
                 </span>
               )}
             </div>
-            <div className="min-w-0 flex-1">
-              <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold block truncate">
-                {isPhonePe ? "phonepe_gateway" : app.vendor}
-              </span>
-              <h3 className="font-garamond text-[17px] sm:text-[19px] lg:text-[20px] font-semibold text-[#0c0a09] leading-tight mt-0.5 break-words">
-                {app.title}
-              </h3>
+
+            {/* Description */}
+            <p className="text-xs sm:text-sm text-[#5e5e5e] leading-relaxed line-clamp-3 min-h-[2.75rem] sm:min-h-[3.5rem]">
+              {appDescription}
+            </p>
+
+            {/* Stripe Feature Labels */}
+            {isStripe && (
+              <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
+                {["Dine-in & POS", "Online Orders", "QR Payments", "Apple Pay", "Cards"].map((tag) => (
+                  <span
+                    key={tag}
+                    className="bg-[#faf8f5] text-[#554F4A] font-medium text-[10px] sm:text-[11px] px-2.5 py-0.5 rounded-md border border-[#e7e5e4]"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Razorpay Payment Method Tags */}
+            {isRazorpay && (
+              <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
+                {["UPI", "Cards", "Wallets", "Net Banking"].map((tag) => (
+                  <span
+                    key={tag}
+                    className="bg-[#fdf8f7] text-[#5e5e5e] font-medium text-[10px] sm:text-[11px] px-2 py-0.5 rounded border border-[#e7e5e4]"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* PayPal Feature Tags */}
+            {isPayPal && (
+              <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
+                {["Venmo", "Online Pickup", "Pay Later"].map((tag) => (
+                  <span
+                    key={tag}
+                    className="bg-[#faf8f5] text-[#554F4A] font-medium text-[10px] sm:text-[11px] px-2.5 py-0.5 rounded-md border border-[#e7e5e4]"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Adyen Feature Tags */}
+            {isAdyen && (
+              <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
+                {["Smart Terminals", "Franchise Groups", "Unified Flow"].map((tag) => (
+                  <span
+                    key={tag}
+                    className="bg-[#faf8f5] text-[#554F4A] font-medium text-[10px] sm:text-[11px] px-2.5 py-0.5 rounded-md border border-[#e7e5e4]"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Structured Spec Box */}
+            <div className="flex flex-col gap-1.5 bg-[#fdf8f7] p-3 sm:p-3.5 rounded-xl border border-[#e7e5e4]">
+              <div className="flex items-center justify-between text-[11px] sm:text-xs">
+                <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                  Category
+                </span>
+                <span className="font-medium text-[#0c0a09] truncate max-w-[55%] text-right">{app.category}</span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] sm:text-xs">
+                <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                  Pricing
+                </span>
+                <span className="font-semibold text-[#0c0a09] truncate max-w-[65%] text-right">{app.priceText}</span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] sm:text-xs">
+                <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                  Status
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0c0a09] truncate max-w-[65%] justify-end">
+                  <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${getStatusDot()}`} />
+                  <span className="truncate">{getStatusText()}</span>
+                </span>
+              </div>
             </div>
-          </div>
-
-          {badgeText && (
-            <span
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-0.5 rounded-full text-[10px] sm:text-[11px] uppercase font-semibold shrink-0 self-start mt-0.5 ${getBadgeClass()}`}
-            >
-              {!(isRazorpay && !isRazorpayConnected) && !(isStripe && !isStripeConnected) && (
-                <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot()}`} />
-              )}
-              <span className="whitespace-nowrap">{badgeText}</span>
-            </span>
-          )}
-        </div>
-
-        {/* Description */}
-        <p className="text-xs sm:text-sm text-[#5e5e5e] leading-relaxed line-clamp-3 min-h-[2.75rem] sm:min-h-[3.5rem]">
-          {appDescription}
-        </p>
-
-        {/* Stripe Feature Labels */}
-        {isStripe && (
-          <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
-            {["Dine-in & POS", "Online Orders", "QR Payments", "Apple Pay", "Cards"].map((tag) => (
-              <span
-                key={tag}
-                className="bg-[#faf8f5] text-[#554F4A] font-medium text-[10px] sm:text-[11px] px-2.5 py-0.5 rounded-md border border-[#e7e5e4]"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
+          </>
         )}
-
-        {/* Razorpay Payment Method Tags */}
-        {isRazorpay && (
-          <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
-            {["UPI", "Cards", "Wallets", "Net Banking"].map((tag) => (
-              <span
-                key={tag}
-                className="bg-[#fdf8f7] text-[#5e5e5e] font-medium text-[10px] sm:text-[11px] px-2 py-0.5 rounded border border-[#e7e5e4]"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* PayPal Feature Tags */}
-        {isPayPal && (
-          <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
-            {["Venmo", "Online Pickup", "Pay Later"].map((tag) => (
-              <span
-                key={tag}
-                className="bg-[#faf8f5] text-[#554F4A] font-medium text-[10px] sm:text-[11px] px-2.5 py-0.5 rounded-md border border-[#e7e5e4]"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Adyen Feature Tags */}
-        {isAdyen && (
-          <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
-            {["Smart Terminals", "Franchise Groups", "Unified Flow"].map((tag) => (
-              <span
-                key={tag}
-                className="bg-[#faf8f5] text-[#554F4A] font-medium text-[10px] sm:text-[11px] px-2.5 py-0.5 rounded-md border border-[#e7e5e4]"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Structured Spec Box */}
-        <div className="flex flex-col gap-1.5 bg-[#fdf8f7] p-3 sm:p-3.5 rounded-xl border border-[#e7e5e4]">
-          <div className="flex items-center justify-between text-[11px] sm:text-xs">
-            <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
-              Category
-            </span>
-            <span className="font-medium text-[#0c0a09] truncate max-w-[55%] text-right">{app.category}</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] sm:text-xs">
-            <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
-              Pricing
-            </span>
-            <span className="font-semibold text-[#0c0a09] truncate max-w-[65%] text-right">{app.priceText}</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] sm:text-xs">
-            <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
-              Status
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#0c0a09] truncate max-w-[65%] justify-end">
-              <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${getStatusDot()}`} />
-              <span className="truncate">{getStatusText()}</span>
-            </span>
-          </div>
-        </div>
       </div>
 
       {/* Action Button Footer */}
       <div className="pt-3.5 sm:pt-4 lg:pt-5 mt-auto">
-        {isStripe ? (
+        {isVouchers ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onActionClick(app);
+              }}
+              className="flex-1 py-2 sm:py-2.5 px-3 rounded-xl bg-[#0c0a09] hover:bg-[#262626] active:scale-[0.99] text-white font-medium text-xs sm:text-sm tracking-wide transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border border-[#0c0a09]"
+            >
+              <span>{isPurchased || app.isInstalled ? "Manage App" : "Purchase & Activate"}</span>
+              <span className="material-symbols-outlined text-[16px]">
+                {isPurchased || app.isInstalled ? "tune" : "arrow_forward"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCardClick(app);
+              }}
+              className="px-3.5 py-2 sm:py-2.5 border border-[#e7e5e4] text-[#0c0a09] rounded-xl text-xs sm:text-sm font-medium hover:bg-[#faf8f5] transition-colors cursor-pointer"
+            >
+              View Details
+            </button>
+          </div>
+        ) : isStripe ? (
           <div className="flex items-center gap-2">
             <button
               type="button"

@@ -421,4 +421,65 @@ describe("MarketplaceCard — Reference Parity Verification", () => {
     expect(html).toContain("Installed");
     expect(html).toContain("PhonePe PG");
   });
+
+  it("renders Vouchers & Gift Cards card matching stitch design and project styles", () => {
+    const mockVouchersApp: MarketplaceApp = {
+      id: "app-vg",
+      slug: "vouchers-gift-cards",
+      title: "Vouchers & Gift Cards",
+      subtitle: "Customer gift vouchers, custom deals, WhatsApp sharing, and QR balance redemption.",
+      vendor: "OFFICIAL PREST ADD-ON",
+      category: "Customer Engagement",
+      description:
+        "Let customers purchase gift vouchers for your restaurant, share them via WhatsApp, and redeem them at cashier POS or table QR ordering. Create special offers like Pay ₹4,500 and Get ₹5,000 to attract advance revenue.",
+      badge: "Official Prest Add-on",
+      iconName: "confirmation_number",
+      rating: "4.9/5",
+      version: "v2.1.0 Enterprise",
+      statusText: "Not Installed",
+      statusType: "available",
+      priceText: "₹4,999 One-time activation",
+      priceAmount: 4999,
+      actionText: "Purchase & Activate",
+      actionType: "purchase",
+      isInstalled: false,
+    };
+
+    const uninstalledHtml = renderToStaticMarkup(
+      <MarketplaceCard
+        app={mockVouchersApp}
+        onActionClick={vi.fn()}
+        onCardClick={vi.fn()}
+        isPurchased={false}
+      />
+    );
+
+    expect(uninstalledHtml).toContain("VG");
+    expect(uninstalledHtml).toContain("Official Prest Add-on");
+    expect(uninstalledHtml).toContain("Customer Engagement");
+    expect(uninstalledHtml).toContain("Vouchers &amp; Gift Cards");
+    expect(uninstalledHtml).toContain("Not Installed");
+    expect(uninstalledHtml).toContain("Let customers purchase gift vouchers");
+    expect(uninstalledHtml).toContain("Gift Vouchers");
+    expect(uninstalledHtml).toContain("Custom Offers");
+    expect(uninstalledHtml).toContain("Unique QR Codes");
+    expect(uninstalledHtml).toContain("WhatsApp Sharing");
+    expect(uninstalledHtml).toContain("Cashier POS &amp; QR");
+    expect(uninstalledHtml).toContain("Partial Balance Sync");
+    expect(uninstalledHtml).toContain("Purchase &amp; Activate");
+    expect(uninstalledHtml).toContain("View Details");
+
+    // When purchased
+    const purchasedHtml = renderToStaticMarkup(
+      <MarketplaceCard
+        app={mockVouchersApp}
+        onActionClick={vi.fn()}
+        onCardClick={vi.fn()}
+        isPurchased={true}
+      />
+    );
+
+    expect(purchasedHtml).toContain("Manage App");
+    expect(purchasedHtml).toContain("Active");
+  });
 });

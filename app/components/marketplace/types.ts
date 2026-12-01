@@ -1,6 +1,7 @@
 export type MarketplaceCategory =
   | "all"
   | "Payments"
+  | "Customer Engagement"
   | "Communication"
   | "Delivery & Shipping"
   | "Analytics"
@@ -33,7 +34,8 @@ export type AppBadge =
   | "Recommended for India"
   | "Recommended for Restaurants"
   | "Alternative"
-  | "Enterprise";
+  | "Enterprise"
+  | "Official Prest Add-on";
 
 export type AppStatusType =
   | "available"
@@ -66,6 +68,7 @@ export interface MarketplaceApp {
   iconName: string;
   rating?: string;
   version?: string;
+  tags?: string[];
   statusText: string;
   statusType: AppStatusType;
   priceText: string;
