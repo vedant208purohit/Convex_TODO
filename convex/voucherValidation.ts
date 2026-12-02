@@ -21,7 +21,88 @@ export const ALLOWED_SALES_CHANNELS = [
   "ScheduledPickup",
   "ScheduledDelivery",
   "QROrdering",
+  "POS",
 ] as const;
+
+const SALES_CHANNEL_ALIASES: Record<string, string> = {
+  dinein: "DineIn",
+  "dine in": "DineIn",
+  dine_in: "DineIn",
+  "dine-in": "DineIn",
+  takeaway: "TakeAway",
+  "take away": "TakeAway",
+  take_away: "TakeAway",
+  "take-away": "TakeAway",
+  delivery: "Delivery",
+  scheduledpickup: "ScheduledPickup",
+  "scheduled pickup": "ScheduledPickup",
+  scheduled_pickup: "ScheduledPickup",
+  "scheduled-pickup": "ScheduledPickup",
+  scheduleddelivery: "ScheduledDelivery",
+  "scheduled delivery": "ScheduledDelivery",
+  scheduled_delivery: "ScheduledDelivery",
+  "scheduled-delivery": "ScheduledDelivery",
+  qrordering: "QROrdering",
+  "qr ordering": "QROrdering",
+  qr_ordering: "QROrdering",
+  "qr-ordering": "QROrdering",
+  customerwebsite: "QROrdering",
+  "customer website": "QROrdering",
+  customer_website: "QROrdering",
+  web: "QROrdering",
+  pos: "POS",
+  cashierpos: "POS",
+  "cashier pos": "POS",
+  cashier_pos: "POS",
+};
+
+const ALL_EXPANDED_SALES_CHANNELS = [
+  "DineIn",
+  "TakeAway",
+  "Delivery",
+  "QROrdering",
+  "POS",
+] as const;
+
+/**
+ * Normalizes a single sales channel label or legacy alias into its canonical form.
+ */
+export function normalizeSalesChannel(ch: string): string {
+  const trimmed = ch.trim();
+  const key = trimmed.toLowerCase();
+  return SALES_CHANNEL_ALIASES[key] ?? trimmed;
+}
+
+/**
+ * Normalizes and deduplicates an array of sales channels, expanding "all".
+ */
+export function normalizeSalesChannels(channels: string[]): string[] {
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+
+  for (const ch of channels) {
+    const trimmed = ch.trim();
+    if (!trimmed) continue;
+
+    if (trimmed.toLowerCase() === "all") {
+      for (const expanded of ALL_EXPANDED_SALES_CHANNELS) {
+        if (!seen.has(expanded)) {
+          seen.add(expanded);
+          normalized.push(expanded);
+        }
+      }
+      continue;
+    }
+
+    const canonical = normalizeSalesChannel(trimmed);
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      normalized.push(canonical);
+    }
+  }
+
+  return normalized;
+}
 
 export const ALLOWED_CUSTOMER_ELIGIBILITY = [
   "all",

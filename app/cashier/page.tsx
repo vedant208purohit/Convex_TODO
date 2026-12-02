@@ -2332,11 +2332,10 @@ function CashierPosContent() {
         deliveryAddress:
           activeCart.orderType === "Delivery"
             ? activeCart.deliveryAddress || {
-                addressLine1:
-                  "34, Example Street, Near Sunshine Heights, Bandra West",
-                landmark: "Opposite Lotus Park",
-                city: "Mumbai",
-                zipCode: "400001",
+                addressLine1: "",
+                landmark: "",
+                city: activeOrg?.city || "",
+                zipCode: "",
                 addressType: "Home",
               }
             : undefined,
@@ -2703,7 +2702,7 @@ function CashierPosContent() {
         <CashierOrderConfirmationView
           completedOrderData={completedOrderData}
           activeOrg={activeOrg}
-          cashierName={user?.fullName || user?.firstName || "Vedant Purohit"}
+          cashierName={user?.fullName || user?.firstName || user?.username || "Cashier"}
           onResetToNewOrder={handleResetToNewOrder}
           onPrintThermal={handlePrintThermalReceipt}
           isPrintingThermal={isPrintingThermal}
@@ -2759,9 +2758,9 @@ function CashierPosContent() {
               Cashier
             </h1>
             <div className="flex items-center text-xs font-normal text-stone-500 space-x-1.5">
-              <span>{activeOrg?.name || "Skyz Restaurant & Banquet"}</span>
+              <span>{activeOrg?.name || "Restaurant"}</span>
               <span className="inline-block w-1 h-1 rounded-full bg-stone-300" />
-              <span>Main Floor POS</span>
+              <span>{(activeOrg as any)?.branchName || "Cashier POS"}</span>
             </div>
           </div>
         </div>
@@ -4345,6 +4344,7 @@ function CashierPosContent() {
                 {/* 1.5 Dedicated Customer Vouchers & Gift Cards Section */}
                 <CashierCustomerVoucherSection
                   organizationId={activeOrg?._id}
+                  organizationName={activeOrg?.name}
                   customerPhone={activeCart.customerPhone}
                   orderTotalPaise={totalPayablePaise}
                   appliedVoucher={activeCart.appliedVoucher || null}
@@ -4857,7 +4857,7 @@ function CashierPosContent() {
                                   </div>
                                 </div>
                                 <p className="mt-2 text-[11px] text-stone-500">
-                                  Duty Shift: Floor Station A
+                                  Active Shift
                                 </p>
                               </div>
                             )}
@@ -5017,9 +5017,9 @@ function CashierPosContent() {
                                           ...c,
                                           deliveryAddress: {
                                             addressLine1: newAddr,
-                                            city: "Mumbai",
-                                            zipCode: "400001",
-                                            landmark: "Near Landmark",
+                                            city: activeOrg?.city || "",
+                                            zipCode: "",
+                                            landmark: "",
                                             label: "Delivery Address",
                                           },
                                         }
@@ -5046,7 +5046,7 @@ function CashierPosContent() {
                               </span>
                               <p className="text-xs font-semibold text-stone-950">
                                 {activeCart.deliveryAddress?.addressLine1 ||
-                                  "34, Example Street, Near Sunshine Heights, Bandra West, Mumbai, Maharashtra 400001"}
+                                  "No delivery address selected"}
                               </p>
                             </div>
                             <p className="text-xs text-stone-500 mt-1.5 flex items-center gap-2 flex-wrap">
@@ -5054,8 +5054,7 @@ function CashierPosContent() {
                                 <strong className="font-medium text-stone-700">
                                   Landmark:
                                 </strong>{" "}
-                                {activeCart.deliveryAddress?.landmark ||
-                                  "Opposite Lotus Park"}
+                                {activeCart.deliveryAddress?.landmark || ""}
                               </span>
                               <span>•</span>
                               <span>

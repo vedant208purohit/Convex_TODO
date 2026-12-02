@@ -2217,6 +2217,24 @@ postpaidOrderRequests: defineTable({
         allowGifting: v.boolean(),
       })
     ),
+    policyConfig: v.optional(
+      v.object({
+        validityUnit: v.string(),
+        allowCampaignOverrides: v.boolean(),
+        usageType: v.string(),
+        purchaseMode: v.string(),
+        redemptionTouchpoints: v.array(v.string()),
+        minBillRequirementPaise: v.number(),
+        maxPerOrderUsagePaise: v.number(),
+        allowStacking: v.boolean(),
+        allowMultipleVouchers: v.boolean(),
+        allowPartialRedemption: v.boolean(),
+        applicableOrderTypes: v.array(v.string()),
+        branchScope: v.string(),
+        selectedBranches: v.array(v.string()),
+        menuScope: v.string(),
+      })
+    ),
     moduleIdentifier: v.string(), // "vouchers-gift-cards"
     installationId: v.optional(v.id("marketplaceInstallations")),
     purchaseReference: v.optional(v.string()),

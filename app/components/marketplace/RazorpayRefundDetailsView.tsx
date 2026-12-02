@@ -268,7 +268,7 @@ export function RazorpayRefundDetailsView({
   const orderId =
     transaction?.orderId ||
     refund?.metadata?.orderId ||
-    "ORD-229103";
+    "—";
 
   const customerName =
     transaction?.customerName ||

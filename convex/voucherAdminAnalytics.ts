@@ -24,12 +24,42 @@ function resolveTimeWindow(
   switch (preset) {
     case "today":
       return { from: startOfToday.getTime(), to: now };
+    case "yesterday": {
+      const startOfYesterday = new Date(startOfToday);
+      startOfYesterday.setDate(startOfYesterday.getDate() - 1);
+      return {
+        from: startOfYesterday.getTime(),
+        to: startOfToday.getTime() - 1,
+      };
+    }
     case "7d":
     case "last_7_days":
       return { from: now - 7 * 86400000, to: now };
     case "30d":
     case "last_30_days":
       return { from: now - 30 * 86400000, to: now };
+    case "this_month": {
+      const startOfMonth = new Date(
+        startOfToday.getFullYear(),
+        startOfToday.getMonth(),
+        1
+      ).getTime();
+      return { from: startOfMonth, to: now };
+    }
+    case "last_month": {
+      const startOfLastMonth = new Date(
+        startOfToday.getFullYear(),
+        startOfToday.getMonth() - 1,
+        1
+      ).getTime();
+      const endOfLastMonth =
+        new Date(
+          startOfToday.getFullYear(),
+          startOfToday.getMonth(),
+          1
+        ).getTime() - 1;
+      return { from: startOfLastMonth, to: endOfLastMonth };
+    }
     case "90d":
     case "last_90_days":
       return { from: now - 90 * 86400000, to: now };
@@ -38,7 +68,7 @@ function resolveTimeWindow(
       return { from: startOfYear, to: now };
     }
     default:
-      // Default to last 30 days if unspecified, or all time if custom
+      // Default to all time if unspecified
       return { from: 0, to: now };
   }
 }
@@ -49,7 +79,7 @@ function resolveTimeWindow(
 export const getOverallVoucherAnalytics = query({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
-    timePreset: v.optional(v.string()), // "today" | "7d" | "30d" | "90d" | "this_year" | "all"
+    timePreset: v.optional(v.string()),
     dateRange: v.optional(
       v.object({
         from: v.optional(v.number()),
@@ -58,6 +88,8 @@ export const getOverallVoucherAnalytics = query({
     ),
     offerId: v.optional(v.string()),
     branch: v.optional(v.string()),
+    orderType: v.optional(v.string()),
+    channel: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { org } = await requireMember(ctx, args.explicitOrgId);
@@ -91,18 +123,22 @@ export const getOverallVoucherAnalytics = query({
       filteredPurchases = filteredPurchases.filter((p) => p.offerId === args.offerId);
     }
 
-    // Filter vouchers
-    let filteredVouchers = vouchers.filter(
-      (v) => v.issuedAt >= from && v.issuedAt <= to
-    );
+    // Filter vouchers (all matching offer/branch for point-in-time balance, and period-filtered for issued totals)
+    let orgScopedVouchers = vouchers;
     if (args.offerId) {
-      filteredVouchers = filteredVouchers.filter((v) => v.offerId === args.offerId);
+      orgScopedVouchers = orgScopedVouchers.filter((v) => v.offerId === args.offerId);
     }
     if (args.branch) {
-      filteredVouchers = filteredVouchers.filter((v) =>
-        v.applicableBranches.includes(args.branch!)
+      orgScopedVouchers = orgScopedVouchers.filter(
+        (v) =>
+          v.applicableBranches.length === 0 ||
+          v.applicableBranches.includes(args.branch!) ||
+          v.applicableBranches.includes("all")
       );
     }
+    const filteredVouchers = orgScopedVouchers.filter(
+      (v) => v.issuedAt >= from && v.issuedAt <= to
+    );
 
     // Filter redemptions
     let filteredRedemptions = redemptions.filter(
@@ -114,6 +150,41 @@ export const getOverallVoucherAnalytics = query({
     if (args.branch) {
       filteredRedemptions = filteredRedemptions.filter((r) => r.branch === args.branch);
     }
+    if (args.channel) {
+      const targetChannel = args.channel.toLowerCase();
+      filteredRedemptions = filteredRedemptions.filter((r) =>
+        (r.channel || "").toLowerCase().includes(targetChannel)
+      );
+    }
+
+    // Resolve order types for completed redemptions if needed (orderType filter or breakdown)
+    const completedBeforeOrderFilter = filteredRedemptions.filter(
+      (r) => r.status === "completed"
+    );
+    const orderTypeMap = new Map<string, string>();
+    const uniqueOrderDocIds = Array.from(
+      new Set(
+        completedBeforeOrderFilter
+          .map((r) => r.orderDocId)
+          .filter((id): id is NonNullable<typeof id> => Boolean(id))
+      )
+    );
+    if (uniqueOrderDocIds.length > 0) {
+      const orderDocs = await Promise.all(uniqueOrderDocIds.map((id) => ctx.db.get(id)));
+      for (const ord of orderDocs) {
+        if (ord) {
+          orderTypeMap.set(String(ord._id), (ord.orderType || "DineIn").toLowerCase());
+        }
+      }
+    }
+
+    if (args.orderType) {
+      const targetOt = args.orderType.toLowerCase().replace(/[\s_-]/g, "");
+      filteredRedemptions = filteredRedemptions.filter((r) => {
+        const ot = r.orderDocId ? orderTypeMap.get(String(r.orderDocId)) || "" : "";
+        return ot.replace(/[\s_-]/g, "").includes(targetOt);
+      });
+    }
 
     // Financial KPIs (safe integer sums in minor units)
     const successfulPurchases = filteredPurchases.filter(
@@ -123,22 +194,32 @@ export const getOverallVoucherAnalytics = query({
       (sum, p) => sum + p.purchaseAmount,
       0
     );
+    const uniqueBuyers = new Set(
+      successfulPurchases.map((p) => p.buyerPhone.replace(/\D/g, "") || p.buyerName)
+    ).size;
+    const averagePurchaseValue =
+      successfulPurchases.length > 0
+        ? Math.round(totalPurchaseRevenue / successfulPurchases.length)
+        : 0;
 
     let totalVoucherValueIssued = 0;
     let totalBonusValueGiven = 0;
+    for (const v of filteredVouchers) {
+      totalVoucherValueIssued += v.originalValue;
+      totalBonusValueGiven += v.bonusValue;
+    }
+
+    // Point-in-time current outstanding balance & status counts across all matching vouchers
     let outstandingActiveBalance = 0;
     let expiredVoucherValue = 0;
-
     let fullyRedeemedCount = 0;
     let partiallyRedeemedCount = 0;
     let unusedCount = 0;
     let expiredCount = 0;
     let blockedCount = 0;
 
-    for (const v of filteredVouchers) {
+    for (const v of orgScopedVouchers) {
       const effective = deriveEffectiveVoucherStatus(v, now);
-      totalVoucherValueIssued += v.originalValue;
-      totalBonusValueGiven += v.bonusValue;
 
       switch (effective) {
         case "fully_redeemed":
@@ -173,6 +254,75 @@ export const getOverallVoucherAnalytics = query({
       0
     );
 
+    // Channel & Order Type breakdowns
+    let posRedeemedAmount = 0;
+    let posRedeemedCount = 0;
+    let qrRedeemedAmount = 0;
+    let qrRedeemedCount = 0;
+    let dineInAmount = 0;
+    let dineInCount = 0;
+    let takeawayAmount = 0;
+    let takeawayCount = 0;
+    let deliveryAmount = 0;
+    let deliveryCount = 0;
+
+    for (const r of completedRedemptions) {
+      const ch = (r.channel || "").toLowerCase();
+      if (ch.includes("qr") || ch.includes("online") || ch.includes("customer")) {
+        qrRedeemedAmount += r.redeemedAmount;
+        qrRedeemedCount++;
+      } else {
+        posRedeemedAmount += r.redeemedAmount;
+        posRedeemedCount++;
+      }
+
+      const ot = r.orderDocId
+        ? orderTypeMap.get(String(r.orderDocId)) || "dinein"
+        : "dinein";
+      if (ot.includes("takeaway") || ot.includes("pickup")) {
+        takeawayAmount += r.redeemedAmount;
+        takeawayCount++;
+      } else if (ot.includes("deliver")) {
+        deliveryAmount += r.redeemedAmount;
+        deliveryCount++;
+      } else {
+        dineInAmount += r.redeemedAmount;
+        dineInCount++;
+      }
+    }
+
+    // Previous period comparison (when bounded window > 0)
+    let previousPeriod = {
+      totalVouchersPurchased: 0,
+      totalPurchaseRevenue: 0,
+      totalRedeemedValue: 0,
+    };
+    if (from > 0 && to > from) {
+      const windowMs = to - from;
+      const prevFrom = Math.max(0, from - windowMs);
+      const prevTo = from - 1;
+      const prevPurchases = purchases.filter(
+        (p) =>
+          p.paymentStatus === "successful" &&
+          p.purchasedAt >= prevFrom &&
+          p.purchasedAt <= prevTo &&
+          (!args.offerId || p.offerId === args.offerId)
+      );
+      const prevRedemptions = redemptions.filter(
+        (r) =>
+          r.status === "completed" &&
+          r.redeemedAt >= prevFrom &&
+          r.redeemedAt <= prevTo &&
+          (!args.offerId || r.offerId === args.offerId) &&
+          (!args.branch || r.branch === args.branch)
+      );
+      previousPeriod = {
+        totalVouchersPurchased: prevPurchases.length,
+        totalPurchaseRevenue: prevPurchases.reduce((s, p) => s + p.purchaseAmount, 0),
+        totalRedeemedValue: prevRedemptions.reduce((s, r) => s + r.redeemedAmount, 0),
+      };
+    }
+
     const activeOffersCount = offers.filter((o) => o.status === "active").length;
 
     return {
@@ -191,6 +341,18 @@ export const getOverallVoucherAnalytics = query({
       expiredVouchers: expiredCount,
       expiredVoucherValue,
       blockedVouchers: blockedCount,
+      uniqueBuyers,
+      averagePurchaseValue,
+      channelBreakdown: {
+        pos: { count: posRedeemedCount, amount: posRedeemedAmount },
+        qr: { count: qrRedeemedCount, amount: qrRedeemedAmount },
+      },
+      orderTypeBreakdown: {
+        dineIn: { count: dineInCount, amount: dineInAmount },
+        takeaway: { count: takeawayCount, amount: takeawayAmount },
+        delivery: { count: deliveryCount, amount: deliveryAmount },
+      },
+      previousPeriod,
     };
   },
 });
@@ -206,13 +368,22 @@ export const getVoucherAnalyticsTrends = query({
       v.union(v.literal("daily"), v.literal("weekly"), v.literal("monthly"))
     ),
     days: v.optional(v.number()), // default 30
+    dateRange: v.optional(
+      v.object({
+        from: v.optional(v.number()),
+        to: v.optional(v.number()),
+      })
+    ),
     offerId: v.optional(v.string()),
+    branch: v.optional(v.string()),
+    channel: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { org } = await requireMember(ctx, args.explicitOrgId);
     const now = Date.now();
     const days = Math.min(365, Math.max(1, args.days || 30));
-    const fromTime = now - days * 86400000;
+    const fromTime = args.dateRange?.from ?? now - days * 86400000;
+    const toTime = args.dateRange?.to ?? now;
 
     const [purchases, redemptions] = await Promise.all([
       ctx.db
@@ -229,6 +400,7 @@ export const getVoucherAnalyticsTrends = query({
       (p) =>
         p.paymentStatus === "successful" &&
         p.purchasedAt >= fromTime &&
+        p.purchasedAt <= toTime &&
         (!args.offerId || p.offerId === args.offerId)
     );
 
@@ -236,7 +408,11 @@ export const getVoucherAnalyticsTrends = query({
       (r) =>
         r.status === "completed" &&
         r.redeemedAt >= fromTime &&
-        (!args.offerId || r.offerId === args.offerId)
+        r.redeemedAt <= toTime &&
+        (!args.offerId || r.offerId === args.offerId) &&
+        (!args.branch || r.branch === args.branch) &&
+        (!args.channel ||
+          (r.channel || "").toLowerCase().includes(args.channel.toLowerCase()))
     );
 
     // Grouping helper
@@ -383,9 +559,18 @@ export const getVoucherOfferComparison = query({
 export const getVoucherCustomerAnalytics = query({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
+    timePreset: v.optional(v.string()),
+    dateRange: v.optional(
+      v.object({
+        from: v.optional(v.number()),
+        to: v.optional(v.number()),
+      })
+    ),
+    offerId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { org } = await requireMember(ctx, args.explicitOrgId);
+    const { from, to } = resolveTimeWindow(args.timePreset, args.dateRange);
 
     const [purchases, vouchers, redemptions] = await Promise.all([
       ctx.db
@@ -404,7 +589,12 @@ export const getVoucherCustomerAnalytics = query({
 
     const buyerPhones = new Map<string, number>();
     for (const p of purchases) {
-      if (p.paymentStatus === "successful") {
+      if (
+        p.paymentStatus === "successful" &&
+        p.purchasedAt >= from &&
+        p.purchasedAt <= to &&
+        (!args.offerId || p.offerId === args.offerId)
+      ) {
         buyerPhones.set(p.buyerPhone, (buyerPhones.get(p.buyerPhone) || 0) + 1);
       }
     }
@@ -414,17 +604,28 @@ export const getVoucherCustomerAnalytics = query({
     let giftedCount = 0;
 
     for (const v of vouchers) {
-      if (v.isGift) {
-        giftedCount++;
-        if (v.recipientPhone) recipientPhones.add(v.recipientPhone);
-      } else {
-        selfPurchasedCount++;
+      if (
+        v.issuedAt >= from &&
+        v.issuedAt <= to &&
+        (!args.offerId || v.offerId === args.offerId)
+      ) {
+        if (v.isGift) {
+          giftedCount++;
+          if (v.recipientPhone) recipientPhones.add(v.recipientPhone);
+        } else {
+          selfPurchasedCount++;
+        }
       }
     }
 
     const redeemerPhones = new Set<string>();
     for (const r of redemptions) {
-      if (r.status === "completed") {
+      if (
+        r.status === "completed" &&
+        r.redeemedAt >= from &&
+        r.redeemedAt <= to &&
+        (!args.offerId || r.offerId === args.offerId)
+      ) {
         redeemerPhones.add(r.redeemedByPhone);
       }
     }
@@ -510,9 +711,18 @@ export const getVoucherExpiryAnalytics = query({
 export const getVoucherBranchAnalytics = query({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
+    timePreset: v.optional(v.string()),
+    dateRange: v.optional(
+      v.object({
+        from: v.optional(v.number()),
+        to: v.optional(v.number()),
+      })
+    ),
+    offerId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { org } = await requireMember(ctx, args.explicitOrgId);
+    const { from, to } = resolveTimeWindow(args.timePreset, args.dateRange);
 
     const redemptions = await ctx.db
       .query("voucherRedemptions")
@@ -530,8 +740,13 @@ export const getVoucherBranchAnalytics = query({
     >();
 
     for (const r of redemptions) {
-      if (r.status === "completed") {
-        const b = r.branch || "Default Outlet";
+      if (
+        r.status === "completed" &&
+        r.redeemedAt >= from &&
+        r.redeemedAt <= to &&
+        (!args.offerId || r.offerId === args.offerId)
+      ) {
+        const b = r.branch || org.name || "Store Outlet";
         if (!branchMap.has(b)) {
           branchMap.set(b, {
             branch: b,

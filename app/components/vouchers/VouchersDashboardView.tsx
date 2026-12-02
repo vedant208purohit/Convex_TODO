@@ -1,162 +1,61 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "../../../convex/_generated/api";
+import { formatCurrencyAmount } from "../../../lib/constants/countries";
 import { PosShell } from "../PosShell";
 import { Toast, type ToastMessage } from "../Toast";
 import { VouchersAnalyticsView } from "./VouchersAnalyticsView";
 import { VoucherOfferDetailAnalyticsView } from "./VoucherOfferDetailAnalyticsView";
 import { VouchersSettingsView } from "./VouchersSettingsView";
 
-interface VoucherOffer {
-  id: string;
-  name: string;
+interface SelectedOfferAnalytics {
+  offerId: string;
+  offerName: string;
+  startDate: string;
+  endDate: string;
   customerPays: number;
   voucherValue: number;
-  totalSold: number;
-  moneyCollected: number;
-  amountUsed: number;
-  remainingValue: number;
-  endDate: string;
-  status: "active" | "scheduled" | "draft" | "paused" | "expired";
+  status: string;
 }
 
-const INITIAL_OFFERS: VoucherOffer[] = [
-  {
-    id: "vch-1",
-    name: "Royal Gift Voucher",
-    customerPays: 4500,
-    voucherValue: 5000,
-    totalSold: 120,
-    moneyCollected: 540000,
-    amountUsed: 200000,
-    remainingValue: 400000,
-    endDate: "31 Dec 2026",
-    status: "active",
-  },
-  {
-    id: "vch-2",
-    name: "Family Dining Voucher",
-    customerPays: 2000,
-    voucherValue: 2200,
-    totalSold: 85,
-    moneyCollected: 170000,
-    amountUsed: 110000,
-    remainingValue: 77000,
-    endDate: "15 Jan 2027",
-    status: "active",
-  },
-  {
-    id: "vch-3",
-    name: "Weekend Special Gift",
-    customerPays: 1000,
-    voucherValue: 1100,
-    totalSold: 64,
-    moneyCollected: 64000,
-    amountUsed: 45000,
-    remainingValue: 25400,
-    endDate: "30 Nov 2026",
-    status: "active",
-  },
-  {
-    id: "vch-4",
-    name: "Birthday Gift Voucher",
-    customerPays: 900,
-    voucherValue: 1000,
-    totalSold: 43,
-    moneyCollected: 38700,
-    amountUsed: 28000,
-    remainingValue: 15000,
-    endDate: "28 Feb 2027",
-    status: "active",
-  },
-];
+const formatDate = (ts?: number | null): string => {
+  if (!ts) return "No End Date";
+  return new Date(ts).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+};
 
-interface ActivityItem {
-  id: string;
-  customerName: string;
-  badgeText: string;
-  badgeType: "purchased" | "gifted" | "redeemed" | "sold" | "balance";
-  voucherName: string;
-  timeText: string;
-  amountText: string;
-  iconName: string;
-}
+const formatDateTime = (ts: number): string => {
+  return new Date(ts).toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+};
 
-const RECENT_ACTIVITIES: ActivityItem[] = [
-  {
-    id: "act-1",
-    customerName: "Rahul Sharma",
-    badgeText: "Purchased",
-    badgeType: "purchased",
-    voucherName: "Royal Gift Voucher",
-    timeText: "Today, 2:15 PM",
-    amountText: "₹4,500",
-    iconName: "shopping_bag",
-  },
-  {
-    id: "act-2",
-    customerName: "Amit Patel",
-    badgeText: "Gifted",
-    badgeType: "gifted",
-    voucherName: "Royal Gift Voucher",
-    timeText: "Today, 1:40 PM",
-    amountText: "₹5,000",
-    iconName: "card_giftcard",
-  },
-  {
-    id: "act-3",
-    customerName: "Priya Nair",
-    badgeText: "Redeemed (GTS-1024)",
-    badgeType: "redeemed",
-    voucherName: "Royal Gift Voucher",
-    timeText: "Today, 12:30 PM",
-    amountText: "₹1,500",
-    iconName: "redeem",
-  },
-  {
-    id: "act-4",
-    customerName: "Neha Verma",
-    badgeText: "Sold",
-    badgeType: "sold",
-    voucherName: "Family Dining Voucher",
-    timeText: "Yesterday, 8:45 PM",
-    amountText: "₹2,000",
-    iconName: "sell",
-  },
-  {
-    id: "act-5",
-    customerName: "Vikram Singh",
-    badgeText: "Balance Updated",
-    badgeType: "balance",
-    voucherName: "Weekend Special Gift",
-    timeText: "Yesterday, 7:10 PM",
-    amountText: "₹850",
-    iconName: "sync_alt",
-  },
-];
-
-const BRANCH_BREAKDOWNS = [
-  {
-    branchName: "GTS Main Branch",
-    redeemed: 142,
-    amountUsed: "₹2,15,000",
-    customers: 118,
-  },
-  {
-    branchName: "GTS Satellite Branch",
-    redeemed: 86,
-    amountUsed: "₹1,28,000",
-    customers: 74,
-  },
-  {
-    branchName: "GTS Central Branch",
-    redeemed: 54,
-    amountUsed: "₹82,000",
-    customers: 49,
-  },
-];
+const formatActivityAction = (action: string): { label: string; icon: string } => {
+  const normalized = action.toLowerCase();
+  if (normalized.includes("purchase")) return { label: "Purchased", icon: "shopping_bag" };
+  if (normalized.includes("gift")) return { label: "Gifted", icon: "card_giftcard" };
+  if (normalized.includes("redeem")) return { label: "Redeemed", icon: "redeem" };
+  if (normalized.includes("block") && !normalized.includes("unblock")) return { label: "Blocked", icon: "block" };
+  if (normalized.includes("unblock")) return { label: "Unblocked", icon: "check_circle" };
+  if (normalized.includes("pause")) return { label: "Paused", icon: "pause_circle" };
+  if (normalized.includes("resume")) return { label: "Resumed", icon: "play_circle" };
+  if (normalized.includes("duplicate")) return { label: "Duplicated", icon: "content_copy" };
+  if (normalized.includes("create")) return { label: "Created", icon: "add_circle" };
+  return {
+    label: action.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    icon: "sync_alt",
+  };
+};
 
 // Safe browser storage helper
 const getStorageItem = (key: string): string | null => {
@@ -240,11 +139,27 @@ export function VouchersDashboardView() {
     }
   }, [searchParams]);
 
-  const [selectedOfferForAnalytics, setSelectedOfferForAnalytics] = useState<VoucherOffer | null>(null);
+  const [selectedOfferForAnalytics, setSelectedOfferForAnalytics] = useState<SelectedOfferAnalytics | null>(null);
   const [chartRange, setChartRange] = useState<"7d" | "30d" | "month" | "custom">("30d");
+  const [customFromStr, setCustomFromStr] = useState<string>("");
+  const [customToStr, setCustomToStr] = useState<string>("");
   const [offerStatusFilter, setOfferStatusFilter] = useState<"all" | "active" | "scheduled" | "draft" | "paused" | "expired">("all");
-  const [offers, setOffers] = useState<VoucherOffer[]>(INITIAL_OFFERS);
+  const [offersPage, setOffersPage] = useState<number>(1);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  // Modal state for Quick Management & View All Activity
+  const [activeModal, setActiveModal] = useState<null | "issued" | "redemptions" | "activity">(null);
+  const [issuedStatusFilter, setIssuedStatusFilter] = useState<
+    "all" | "active" | "unused" | "partially_redeemed" | "fully_redeemed" | "expired" | "blocked"
+  >("all");
+  const [issuedOfferFilter, setIssuedOfferFilter] = useState<string>("all");
+  const [issuedSearch, setIssuedSearch] = useState<string>("");
+  const [issuedPage, setIssuedPage] = useState<number>(1);
+  const [redemptionsStatusFilter, setRedemptionsStatusFilter] = useState<
+    "all" | "completed" | "pending" | "failed" | "reversed"
+  >("all");
+  const [redemptionsChannelFilter, setRedemptionsChannelFilter] = useState<string>("all");
+  const [redemptionsPage, setRedemptionsPage] = useState<number>(1);
 
   const showToast = (
     msg: string,
@@ -254,36 +169,247 @@ export function VouchersDashboardView() {
     setToast({ type, message: msg, subtext });
   };
 
-  const filteredOffers = offers.filter((o) => {
-    if (offerStatusFilter !== "all" && o.status !== offerStatusFilter) return false;
-    return true;
-  });
+  // 1. Org resolution
+  const organizations = useQuery(api.organizations.list);
+  const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
+  const currencySymbol = activeOrg?.defaultCurrencySymbol || "₹";
 
-  const handleTogglePause = (id: string) => {
-    setOffers((prev) =>
-      prev.map((o) => {
-        if (o.id === id) {
-          const newStatus = o.status === "paused" ? "active" : "paused";
-          showToast(`Offer ${o.name} is now ${newStatus}`);
-          return { ...o, status: newStatus };
+  const formatMoney = useCallback(
+    (paise: number | undefined | null) =>
+      `${currencySymbol}${formatCurrencyAmount((paise ?? 0) / 100, activeOrg?.country)}`,
+    [currencySymbol, activeOrg?.country]
+  );
+
+  // 2. Dashboard KPIs
+  const analytics = useQuery(
+    api.voucherAdminAnalytics.getOverallVoucherAnalytics,
+    activeOrg ? { explicitOrgId: activeOrg._id, timePreset: "all" } : "skip"
+  );
+
+  // 3. Chart trends
+  const [nowTs] = useState(() => Date.now());
+  const startOfMonthTs = useMemo(() => {
+    const d = new Date(nowTs);
+    return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  }, [nowTs]);
+
+  const customFrom = customFromStr ? new Date(`${customFromStr}T00:00:00`).getTime() : undefined;
+  const customTo = customToStr ? new Date(`${customToStr}T23:59:59.999`).getTime() : undefined;
+
+  const chartDateRange = useMemo(
+    () =>
+      chartRange === "month"
+        ? { from: startOfMonthTs, to: nowTs }
+        : chartRange === "custom" && customFrom && customTo
+          ? { from: customFrom, to: customTo }
+          : undefined,
+    [chartRange, startOfMonthTs, nowTs, customFrom, customTo]
+  );
+
+  const trends = useQuery(
+    api.voucherAdminAnalytics.getVoucherAnalyticsTrends,
+    activeOrg
+      ? {
+          explicitOrgId: activeOrg._id,
+          granularity: "daily",
+          days: chartRange === "7d" ? 7 : 30,
+          dateRange: chartDateRange,
         }
-        return o;
-      })
-    );
+      : "skip"
+  );
+
+  // 4. Voucher Offers Table & Comparison
+  const offersResult = useQuery(
+    api.voucherOffers.listVoucherOffers,
+    activeOrg
+      ? {
+          explicitOrgId: activeOrg._id,
+          status: offerStatusFilter,
+          page: offersPage,
+          pageSize: 10,
+        }
+      : "skip"
+  );
+  const offerComparison = useQuery(
+    api.voucherAdminAnalytics.getVoucherOfferComparison,
+    activeOrg ? { explicitOrgId: activeOrg._id } : "skip"
+  );
+
+  const comparisonByOfferId = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        totalSold: number;
+        purchaseRevenue: number;
+        redeemedValue: number;
+        remainingBalance: number;
+      }
+    >();
+    if (offerComparison) {
+      for (const item of offerComparison) {
+        map.set(item.offerId, item);
+      }
+    }
+    return map;
+  }, [offerComparison]);
+
+  const offers = offersResult?.offers ?? [];
+
+  // 5. Recent Voucher Activity (filtered by chartRange when bounded)
+  const recentActivityLogs = useQuery(
+    api.voucherAdminExports.listVoucherActivityLogs,
+    activeOrg
+      ? {
+          explicitOrgId: activeOrg._id,
+          dateRange: chartDateRange,
+          limit: 10,
+        }
+      : "skip"
+  );
+
+  // 6. Branch Analytics (filtered by chartRange when bounded)
+  const branchAnalytics = useQuery(
+    api.voucherAdminAnalytics.getVoucherBranchAnalytics,
+    activeOrg
+      ? {
+          explicitOrgId: activeOrg._id,
+          timePreset: chartRange === "month" ? "this_month" : chartRange === "custom" ? undefined : chartRange,
+          dateRange: chartDateRange,
+        }
+      : "skip"
+  );
+
+  // 7. Export & Modal Queries
+  const exportOfferPerformance = useQuery(
+    api.voucherAdminExports.exportVoucherOfferPerformance,
+    activeOrg ? { explicitOrgId: activeOrg._id } : "skip"
+  );
+
+  const allOffersForIssuedModal = useQuery(
+    api.voucherOffers.listVoucherOffers,
+    activeOrg && activeModal === "issued"
+      ? {
+          explicitOrgId: activeOrg._id,
+          status: "all",
+          page: 1,
+          pageSize: 100,
+        }
+      : "skip"
+  );
+
+  const issuedVouchersResult = useQuery(
+    api.voucherAdminIssued.listIssuedVouchers,
+    activeOrg && activeModal === "issued"
+      ? {
+          explicitOrgId: activeOrg._id,
+          status: issuedStatusFilter,
+          offerId: issuedOfferFilter === "all" ? undefined : issuedOfferFilter,
+          searchQuery: issuedSearch.trim() || undefined,
+          page: issuedPage,
+          pageSize: 10,
+        }
+      : "skip"
+  );
+
+  const redemptionsResult = useQuery(
+    api.voucherAdminTransactions.listVoucherRedemptions,
+    activeOrg && activeModal === "redemptions"
+      ? {
+          explicitOrgId: activeOrg._id,
+          status: redemptionsStatusFilter,
+          channel: redemptionsChannelFilter === "all" ? undefined : redemptionsChannelFilter,
+          page: redemptionsPage,
+          pageSize: 10,
+        }
+      : "skip"
+  );
+
+  const allActivityLogs = useQuery(
+    api.voucherAdminExports.listVoucherActivityLogs,
+    activeOrg && activeModal === "activity"
+      ? { explicitOrgId: activeOrg._id, limit: 50 }
+      : "skip"
+  );
+
+  // Mutations
+  const pauseVoucherOffer = useMutation(api.voucherOffers.pauseVoucherOffer);
+  const resumeVoucherOffer = useMutation(api.voucherOffers.resumeVoucherOffer);
+  const duplicateVoucherOffer = useMutation(api.voucherOffers.duplicateVoucherOffer);
+  const blockIssuedVoucher = useMutation(api.voucherAdminIssued.blockIssuedVoucher);
+  const unblockIssuedVoucher = useMutation(api.voucherAdminIssued.unblockIssuedVoucher);
+
+  const handleTogglePause = async (offerId: string, currentStatus: string, offerName: string) => {
+    if (!activeOrg) return;
+    try {
+      if (currentStatus === "paused") {
+        await resumeVoucherOffer({ offerIdOrDocId: offerId, explicitOrgId: activeOrg._id });
+        showToast(`Offer ${offerName} resumed`);
+      } else {
+        await pauseVoucherOffer({ offerIdOrDocId: offerId, explicitOrgId: activeOrg._id });
+        showToast(`Offer ${offerName} paused`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to update offer status", "error");
+    }
   };
 
-  const handleDuplicateOffer = (offer: VoucherOffer) => {
-    const copy: VoucherOffer = {
-      ...offer,
-      id: `vch-${Date.now()}`,
-      name: `${offer.name} (Copy)`,
-      totalSold: 0,
-      moneyCollected: 0,
-      amountUsed: 0,
-      remainingValue: 0,
+  const handleDuplicateOffer = async (offerId: string, offerName: string) => {
+    if (!activeOrg) return;
+    try {
+      await duplicateVoucherOffer({ offerIdOrDocId: offerId, explicitOrgId: activeOrg._id });
+      showToast(`Duplicated ${offerName}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to duplicate offer", "error");
+    }
+  };
+
+  const handleToggleBlockVoucher = async (voucherCode: string, isBlocked: boolean) => {
+    if (!activeOrg) return;
+    try {
+      if (isBlocked) {
+        await unblockIssuedVoucher({
+          voucherCodeOrId: voucherCode,
+          explicitOrgId: activeOrg._id,
+        });
+        showToast(`Voucher ${voucherCode} unblocked`);
+      } else {
+        await blockIssuedVoucher({
+          voucherCodeOrId: voucherCode,
+          reason: "Blocked by admin from dashboard",
+          explicitOrgId: activeOrg._id,
+        });
+        showToast(`Voucher ${voucherCode} blocked`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to update voucher status", "error");
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (!exportOfferPerformance) {
+      showToast("Export data is still loading, please try again", "info");
+      return;
+    }
+    const escapeCell = (val: string) => {
+      if (val.includes(",") || val.includes('"') || val.includes("\n")) {
+        return `"${val.replace(/"/g, '""')}"`;
+      }
+      return val;
     };
-    setOffers((prev) => [copy, ...prev]);
-    showToast(`Duplicated ${offer.name}`);
+    const csvLines = [
+      exportOfferPerformance.headers.map(escapeCell).join(","),
+      ...exportOfferPerformance.rows.map((row) => row.map((c) => escapeCell(String(c))).join(",")),
+    ];
+    const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", "voucher-offers-performance.csv");
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${exportOfferPerformance.count} offer records`);
   };
 
   const renderNavTabs = () => (
@@ -327,6 +453,84 @@ export function VouchersDashboardView() {
     </div>
   );
 
+  const chartSummary = useMemo(() => {
+    const items = trends ?? [];
+    const totalSales = items.reduce((s, t) => s + t.purchaseRevenue, 0);
+    const totalRedeemed = items.reduce((s, t) => s + t.redemptionValue, 0);
+    const totalIssued = items.reduce((s, t) => s + t.voucherValueIssued, 0);
+    const remainingFloating = Math.max(0, totalIssued - totalRedeemed);
+
+    if (items.length === 0) {
+      return {
+        hasData: false,
+        totalSales,
+        totalRedeemed,
+        remainingFloating,
+        salesPoints: "",
+        remainingPoints: "",
+        redeemedPoints: "",
+        circles: [] as { cx: number; cy: number; date: string; value: number }[],
+        yLabels: [0, 0, 0, 0, 0],
+        xLabels: [] as { x: number; label: string }[],
+      };
+    }
+
+    const maxPaise = Math.max(
+      100,
+      ...items.map((t) => Math.max(t.purchaseRevenue, t.voucherValueIssued, t.redemptionValue))
+    );
+    const chartLeft = 70;
+    const chartRight = 870;
+    const chartTop = 25;
+    const chartBottom = 215;
+    const chartHeight = chartBottom - chartTop;
+    const count = items.length;
+
+    const getX = (idx: number) =>
+      count === 1
+        ? (chartLeft + chartRight) / 2
+        : chartLeft + (idx / (count - 1)) * (chartRight - chartLeft);
+    const getY = (val: number) => chartBottom - (val / maxPaise) * chartHeight;
+
+    const salesPts: string[] = [];
+    const remainingPts: string[] = [];
+    const redeemedPts: string[] = [];
+    const circles: { cx: number; cy: number; date: string; value: number }[] = [];
+
+    items.forEach((item, idx) => {
+      const x = Math.round(getX(idx) * 10) / 10;
+      const ySales = Math.round(getY(item.purchaseRevenue) * 10) / 10;
+      const remVal = Math.max(0, item.voucherValueIssued - item.redemptionValue);
+      const yRem = Math.round(getY(remVal) * 10) / 10;
+      const yRed = Math.round(getY(item.redemptionValue) * 10) / 10;
+
+      salesPts.push(`${x},${ySales}`);
+      remainingPts.push(`${x},${yRem}`);
+      redeemedPts.push(`${x},${yRed}`);
+      circles.push({ cx: x, cy: ySales, date: item.date, value: item.purchaseRevenue });
+    });
+
+    const step = Math.max(1, Math.ceil(count / 8));
+    const xLabels = items
+      .map((item, idx) => ({ idx, x: getX(idx), label: item.date }))
+      .filter((entry) => entry.idx % step === 0 || entry.idx === count - 1);
+
+    const yLabels = [1, 0.75, 0.5, 0.25, 0].map((ratio) => Math.round(maxPaise * ratio));
+
+    return {
+      hasData: true,
+      totalSales,
+      totalRedeemed,
+      remainingFloating,
+      salesPoints: salesPts.join(" "),
+      remainingPoints: remainingPts.join(" "),
+      redeemedPoints: redeemedPts.join(" "),
+      circles,
+      yLabels,
+      xLabels,
+    };
+  }, [trends]);
+
   return (
     <PosShell title="Vouchers & Gift Cards" subtitle="Customer Engagement & Prepaid Revenue Architecture">
       <div className="flex flex-col w-full px-4 sm:px-6 md:px-8 py-5 sm:py-6 gap-6 sm:gap-8 pb-16 font-sans max-w-[1920px] mx-auto">
@@ -363,7 +567,7 @@ export function VouchersDashboardView() {
               </button>
               <span className="material-symbols-outlined text-[13px] text-[#928c8a]">chevron_right</span>
               <span className="text-[#0c0a09] font-semibold">
-                {selectedOfferForAnalytics.name} – Analytics
+                {selectedOfferForAnalytics.offerName} – Analytics
               </span>
             </>
           ) : (
@@ -375,16 +579,25 @@ export function VouchersDashboardView() {
 
         {selectedOfferForAnalytics ? (
           <VoucherOfferDetailAnalyticsView
-            offerName={selectedOfferForAnalytics.name}
-            startDate="1 Dec 2026"
+            {...({ offerId: selectedOfferForAnalytics.offerId } as Record<string, unknown>)}
+            offerName={selectedOfferForAnalytics.offerName}
+            startDate={selectedOfferForAnalytics.startDate}
             endDate={selectedOfferForAnalytics.endDate}
-            customerPays={`₹${selectedOfferForAnalytics.customerPays.toLocaleString("en-IN")}`}
-            voucherValue={`₹${selectedOfferForAnalytics.voucherValue.toLocaleString("en-IN")}`}
+            customerPays={formatMoney(selectedOfferForAnalytics.customerPays)}
+            voucherValue={formatMoney(selectedOfferForAnalytics.voucherValue)}
             status={selectedOfferForAnalytics.status}
             onBackToDashboard={() => setSelectedOfferForAnalytics(null)}
-            onExportReport={() => showToast(`Exporting analytics for ${selectedOfferForAnalytics.name}...`)}
-            onTogglePause={() => handleTogglePause(selectedOfferForAnalytics.id)}
-            onEditOffer={() => showToast(`Editing ${selectedOfferForAnalytics.name}...`)}
+            onExportReport={handleExportCsv}
+            onTogglePause={() =>
+              handleTogglePause(
+                selectedOfferForAnalytics.offerId,
+                selectedOfferForAnalytics.status,
+                selectedOfferForAnalytics.offerName
+              )
+            }
+            onEditOffer={() =>
+              router.push(`/vouchers-gift-cards/create?edit=${selectedOfferForAnalytics.offerId}`)
+            }
             onShowToast={showToast}
             onNavigateTab={(tab) => {
               setSelectedOfferForAnalytics(null);
@@ -412,7 +625,7 @@ export function VouchersDashboardView() {
                   <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => showToast("Exporting voucher ledger reports...")}
+                      onClick={handleExportCsv}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#0c0a09] font-medium text-xs sm:text-sm shadow-xs border border-[#e7e5e4] hover:bg-[#faf8f5] transition-colors cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-[18px] text-[#5e5e5e]">download</span>
@@ -441,7 +654,9 @@ export function VouchersDashboardView() {
                       </div>
                     </div>
                     <div className="flex flex-col">
-                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight">4</span>
+                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight">
+                        {analytics?.activeOffers ?? 0}
+                      </span>
                       <span className="text-xs text-[#5e5e5e] mt-0.5">Currently running campaigns</span>
                     </div>
                   </div>
@@ -455,7 +670,9 @@ export function VouchersDashboardView() {
                       </div>
                     </div>
                     <div className="flex flex-col">
-                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight">312</span>
+                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight">
+                        {analytics?.totalVouchersPurchased ?? 0}
+                      </span>
                       <span className="text-xs text-[#5e5e5e] mt-0.5">Across all live offers</span>
                     </div>
                   </div>
@@ -469,7 +686,9 @@ export function VouchersDashboardView() {
                       </div>
                     </div>
                     <div className="flex flex-col">
-                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">₹9,48,000</span>
+                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">
+                        {formatMoney(analytics?.totalPurchaseRevenue ?? 0)}
+                      </span>
                       <span className="text-xs text-[#5e5e5e] mt-0.5">Actual customer receipts</span>
                     </div>
                   </div>
@@ -483,7 +702,9 @@ export function VouchersDashboardView() {
                       </div>
                     </div>
                     <div className="flex flex-col">
-                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">₹10,56,000</span>
+                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">
+                        {formatMoney(analytics?.totalVoucherValueIssued ?? 0)}
+                      </span>
                       <span className="text-xs text-[#5e5e5e] mt-0.5">Total customer spending value</span>
                     </div>
                   </div>
@@ -497,7 +718,9 @@ export function VouchersDashboardView() {
                       </div>
                     </div>
                     <div className="flex flex-col">
-                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">₹4,25,000</span>
+                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">
+                        {formatMoney(analytics?.totalRedeemedValue ?? 0)}
+                      </span>
                       <span className="text-xs text-[#5e5e5e] mt-0.5">Redeemed on dining tables</span>
                     </div>
                   </div>
@@ -511,7 +734,9 @@ export function VouchersDashboardView() {
                       </div>
                     </div>
                     <div className="flex flex-col">
-                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">₹6,31,000</span>
+                      <span className="font-garamond text-2xl sm:text-3xl font-bold text-[#0c0a09] leading-tight font-mono">
+                        {formatMoney(analytics?.outstandingActiveBalance ?? 0)}
+                      </span>
                       <span className="text-xs text-[#5e5e5e] mt-0.5">Active unused wallet float</span>
                     </div>
                   </div>
@@ -525,23 +750,44 @@ export function VouchersDashboardView() {
                         Voucher Sales &amp; Usage Overview
                       </h2>
                       <span className="text-xs text-[#5e5e5e]">
-                        Daily tracking of voucher sales, redemptions, and remaining balance in INR
+                        Daily tracking of voucher sales, redemptions, and remaining balance in {activeOrg?.defaultCurrency || "INR"}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1 bg-[#fdf8f7] p-1 rounded-xl border border-[#e7e5e4]">
-                      {(["7d", "30d", "month", "custom"] as const).map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => setChartRange(r)}
-                          className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${chartRange === r
-                            ? "bg-[#0c0a09] text-white shadow-xs"
-                            : "text-[#5e5e5e] hover:text-[#0c0a09]"
-                            }`}
-                        >
-                          {r === "7d" ? "Last 7 Days" : r === "30d" ? "Last 30 Days" : r === "month" ? "This Month" : "Custom"}
-                        </button>
-                      ))}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {chartRange === "custom" && (
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <input
+                            type="date"
+                            aria-label="Custom start date"
+                            value={customFromStr}
+                            onChange={(e) => setCustomFromStr(e.target.value)}
+                            className="px-2 py-1 rounded-lg border border-[#e7e5e4] bg-[#fdf8f7] text-[#0c0a09] text-xs"
+                          />
+                          <span className="text-[#5e5e5e]">to</span>
+                          <input
+                            type="date"
+                            aria-label="Custom end date"
+                            value={customToStr}
+                            onChange={(e) => setCustomToStr(e.target.value)}
+                            className="px-2 py-1 rounded-lg border border-[#e7e5e4] bg-[#fdf8f7] text-[#0c0a09] text-xs"
+                          />
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1 bg-[#fdf8f7] p-1 rounded-xl border border-[#e7e5e4]">
+                        {(["7d", "30d", "month", "custom"] as const).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setChartRange(r)}
+                            className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${chartRange === r
+                              ? "bg-[#0c0a09] text-white shadow-xs"
+                              : "text-[#5e5e5e] hover:text-[#0c0a09]"
+                              }`}
+                          >
+                            {r === "7d" ? "Last 7 Days" : r === "30d" ? "Last 30 Days" : r === "month" ? "This Month" : "Custom"}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
@@ -549,97 +795,109 @@ export function VouchersDashboardView() {
                   <div className="flex flex-wrap items-center gap-4 text-xs pt-1 pb-2 border-b border-[#e7e5e4]">
                     <div className="flex items-center gap-1.5">
                       <span className="w-3 h-1 rounded-full bg-[#0c0a09]" />
-                      <span className="text-[#0c0a09] font-medium">Sales Amount (₹9,48,000)</span>
+                      <span className="text-[#0c0a09] font-medium">
+                        Sales Amount ({formatMoney(chartSummary.totalSales)})
+                      </span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="w-3 h-1 rounded-full bg-[#8C827A]" />
-                      <span className="text-[#5e5e5e]">Redeemed Value (₹4,25,000)</span>
+                      <span className="text-[#5e5e5e]">
+                        Redeemed Value ({formatMoney(chartSummary.totalRedeemed)})
+                      </span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="w-3 h-1 rounded-full bg-[#a8a29e] border border-dashed border-[#5e5e5e]" />
-                      <span className="text-[#5e5e5e]">Remaining Floating Value (₹6,31,000)</span>
+                      <span className="text-[#5e5e5e]">
+                        Remaining Floating Value ({formatMoney(chartSummary.remainingFloating)})
+                      </span>
                     </div>
                   </div>
 
                   {/* Multi-Line SVG Chart */}
-                  <div className="w-full overflow-x-auto pt-2">
-                    <div className="min-w-[640px] w-full">
-                      <svg aria-label="Voucher Sales Trend" className="w-full h-56 overflow-visible" role="img" viewBox="0 0 900 240">
-                        {/* Horizontal Grid */}
-                        <g stroke="#e7e5e4" strokeDasharray="3 3" strokeWidth="1">
-                          <line x1="60" x2="880" y1="25" y2="25" />
-                          <line x1="60" x2="880" y1="75" y2="75" />
-                          <line x1="60" x2="880" y1="125" y2="125" />
-                          <line x1="60" x2="880" y1="175" y2="175" />
-                          <line x1="60" x2="880" y1="215" y2="215" />
-                        </g>
-
-                        {/* Y-Axis Labels */}
-                        <g className="text-[11px] fill-[#5e5e5e]" textAnchor="end">
-                          <text x="50" y="29">₹10L</text>
-                          <text x="50" y="79">₹7.5L</text>
-                          <text x="50" y="129">₹5L</text>
-                          <text x="50" y="179">₹2.5L</text>
-                          <text x="50" y="219">₹0</text>
-                        </g>
-
-                        {/* Line 1: Sales Amount */}
-                        <polyline
-                          fill="none"
-                          points="70,190 185,168 300,150 415,124 530,100 645,74 760,52 870,35"
-                          stroke="#0c0a09"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2.5"
-                        />
-
-                        {/* Line 3: Remaining Value */}
-                        <polyline
-                          fill="none"
-                          points="70,198 185,184 300,170 415,154 530,138 645,122 760,108 870,95"
-                          stroke="#8C827A"
-                          strokeDasharray="5 4"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2"
-                        />
-
-                        {/* Line 2: Redeemed Value */}
-                        <polyline
-                          fill="none"
-                          points="70,210 185,200 300,192 415,180 530,165 645,152 760,140 870,128"
-                          stroke="#a8a29e"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2"
-                        />
-
-                        {/* Data Points */}
-                        <g fill="#0c0a09">
-                          <circle cx="70" cy="190" r="3.5" />
-                          <circle cx="185" cy="168" r="3.5" />
-                          <circle cx="300" cy="150" r="3.5" />
-                          <circle cx="415" cy="124" r="3.5" />
-                          <circle cx="530" cy="100" r="3.5" />
-                          <circle cx="645" cy="74" r="3.5" />
-                          <circle cx="760" cy="52" r="3.5" />
-                          <circle cx="870" cy="35" r="4.5" />
-                        </g>
-
-                        {/* X-Axis */}
-                        <g className="text-[11px] fill-[#5e5e5e]" textAnchor="middle">
-                          <text x="70" y="234">Day 1</text>
-                          <text x="185" y="234">Day 5</text>
-                          <text x="300" y="234">Day 10</text>
-                          <text x="415" y="234">Day 15</text>
-                          <text x="530" y="234">Day 20</text>
-                          <text x="645" y="234">Day 25</text>
-                          <text x="760" y="234">Day 28</text>
-                          <text x="870" y="234">Day 30</text>
-                        </g>
-                      </svg>
+                  {!chartSummary.hasData ? (
+                    <div className="h-56 flex flex-col items-center justify-center text-center text-xs text-[#5e5e5e] bg-[#fdf8f7]/60 rounded-xl border border-dashed border-[#e7e5e4]">
+                      <span className="material-symbols-outlined text-[28px] text-[#928c8a] mb-1">show_chart</span>
+                      <span>No voucher sales or redemption data recorded for this period yet.</span>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="w-full overflow-x-auto pt-2">
+                      <div className="min-w-[640px] w-full">
+                        <svg aria-label="Voucher Sales Trend" className="w-full h-56 overflow-visible" role="img" viewBox="0 0 900 240">
+                          {/* Horizontal Grid */}
+                          <g stroke="#e7e5e4" strokeDasharray="3 3" strokeWidth="1">
+                            <line x1="60" x2="880" y1="25" y2="25" />
+                            <line x1="60" x2="880" y1="75" y2="75" />
+                            <line x1="60" x2="880" y1="125" y2="125" />
+                            <line x1="60" x2="880" y1="175" y2="175" />
+                            <line x1="60" x2="880" y1="215" y2="215" />
+                          </g>
+
+                          {/* Y-Axis Labels */}
+                          <g className="text-[11px] fill-[#5e5e5e]" textAnchor="end">
+                            <text x="55" y="29">{formatMoney(chartSummary.yLabels[0])}</text>
+                            <text x="55" y="79">{formatMoney(chartSummary.yLabels[1])}</text>
+                            <text x="55" y="129">{formatMoney(chartSummary.yLabels[2])}</text>
+                            <text x="55" y="179">{formatMoney(chartSummary.yLabels[3])}</text>
+                            <text x="55" y="219">{formatMoney(chartSummary.yLabels[4])}</text>
+                          </g>
+
+                          {/* Line 1: Sales Amount */}
+                          <polyline
+                            fill="none"
+                            points={chartSummary.salesPoints}
+                            stroke="#0c0a09"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="2.5"
+                          />
+
+                          {/* Line 3: Remaining Value */}
+                          <polyline
+                            fill="none"
+                            points={chartSummary.remainingPoints}
+                            stroke="#8C827A"
+                            strokeDasharray="5 4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="2"
+                          />
+
+                          {/* Line 2: Redeemed Value */}
+                          <polyline
+                            fill="none"
+                            points={chartSummary.redeemedPoints}
+                            stroke="#a8a29e"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="2"
+                          />
+
+                          {/* Data Points */}
+                          <g fill="#0c0a09">
+                            {chartSummary.circles.map((pt, i) => (
+                              <circle
+                                key={pt.date}
+                                cx={pt.cx}
+                                cy={pt.cy}
+                                r={i === chartSummary.circles.length - 1 ? 4.5 : 3.5}
+                              >
+                                <title>{`${pt.date}: ${formatMoney(pt.value)}`}</title>
+                              </circle>
+                            ))}
+                          </g>
+
+                          {/* X-Axis */}
+                          <g className="text-[11px] fill-[#5e5e5e]" textAnchor="middle">
+                            {chartSummary.xLabels.map((lbl) => (
+                              <text key={lbl.label} x={lbl.x} y="234">
+                                {lbl.label}
+                              </text>
+                            ))}
+                          </g>
+                        </svg>
+                      </div>
+                    </div>
+                  )}
                 </section>
 
                 {/* SECTION 3: YOUR VOUCHER OFFERS */}
@@ -658,7 +916,10 @@ export function VouchersDashboardView() {
                         <button
                           key={st}
                           type="button"
-                          onClick={() => setOfferStatusFilter(st)}
+                          onClick={() => {
+                            setOfferStatusFilter(st);
+                            setOffersPage(1);
+                          }}
                           className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize transition-all cursor-pointer ${offerStatusFilter === st
                             ? "bg-[#0c0a09] text-white shadow-xs"
                             : "text-[#5e5e5e] hover:text-[#0c0a09]"
@@ -687,85 +948,139 @@ export function VouchersDashboardView() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#e7e5e4] text-[#0c0a09]">
-                        {filteredOffers.map((offer) => (
-                          <tr key={offer.id} className="hover:bg-[#faf8f5] transition-colors">
-                            <td className="py-3.5 px-3 font-semibold text-[#0c0a09]">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedOfferForAnalytics(offer)}
-                                className="hover:underline text-left cursor-pointer font-semibold text-[#0c0a09]"
-                              >
-                                {offer.name}
-                              </button>
-                            </td>
-                            <td className="py-3.5 px-2.5 font-mono">₹{offer.customerPays.toLocaleString("en-IN")}</td>
-                            <td className="py-3.5 px-2.5 font-mono">₹{offer.voucherValue.toLocaleString("en-IN")}</td>
-                            <td className="py-3.5 px-2.5">{offer.totalSold}</td>
-                            <td className="py-3.5 px-2.5 font-mono font-medium">₹{offer.moneyCollected.toLocaleString("en-IN")}</td>
-                            <td className="py-3.5 px-2.5 font-mono">₹{offer.amountUsed.toLocaleString("en-IN")}</td>
-                            <td className="py-3.5 px-2.5 font-mono font-bold">₹{offer.remainingValue.toLocaleString("en-IN")}</td>
-                            <td className="py-3.5 px-2.5 text-[#5e5e5e] text-xs">{offer.endDate}</td>
-                            <td className="py-3.5 px-2.5">
-                              <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${offer.status === "active"
-                                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                                  : "bg-[#fdf8f7] text-[#5e5e5e] border border-[#e7e5e4]"
-                                  }`}
-                              >
-                                {offer.status}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-3 text-right">
-                              <div className="inline-flex items-center justify-end gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedOfferForAnalytics(offer)}
-                                  className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
-                                  title="View Analytics"
-                                >
-                                  <span className="material-symbols-outlined text-[17px]">analytics</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => showToast(`Opening details for ${offer.name}`)}
-                                  className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
-                                  title="View Details"
-                                >
-                                  <span className="material-symbols-outlined text-[17px]">visibility</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => showToast(`Editing ${offer.name}`)}
-                                  className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
-                                  title="Edit"
-                                >
-                                  <span className="material-symbols-outlined text-[17px]">edit</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePause(offer.id)}
-                                  className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
-                                  title={offer.status === "paused" ? "Resume" : "Pause"}
-                                >
-                                  <span className="material-symbols-outlined text-[17px]">
-                                    {offer.status === "paused" ? "play_circle" : "pause_circle"}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDuplicateOffer(offer)}
-                                  className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
-                                  title="Duplicate"
-                                >
-                                  <span className="material-symbols-outlined text-[17px]">content_copy</span>
-                                </button>
-                              </div>
+                        {offers.length === 0 ? (
+                          <tr>
+                            <td colSpan={10} className="py-8 text-center text-xs text-[#5e5e5e]">
+                              No voucher offers found for this filter.
                             </td>
                           </tr>
-                        ))}
+                        ) : (
+                          offers.map((offer) => {
+                            const comp = comparisonByOfferId.get(offer.offerId);
+                            const displayName = offer.customerDisplayName || offer.internalName;
+                            const effectiveStatus = offer.effectiveStatus || offer.status;
+                            const startDateFormatted = offer.validityConfig?.offerStartDate
+                              ? formatDate(offer.validityConfig.offerStartDate)
+                              : "—";
+                            const endDateFormatted = formatDate(offer.validityConfig?.offerEndDate);
+                            const openAnalytics = () =>
+                              setSelectedOfferForAnalytics({
+                                offerId: offer.offerId,
+                                offerName: displayName,
+                                startDate: startDateFormatted,
+                                endDate: endDateFormatted,
+                                customerPays: offer.purchasePrice,
+                                voucherValue: offer.totalVoucherValue,
+                                status: effectiveStatus,
+                              });
+
+                            return (
+                              <tr key={offer._id} className="hover:bg-[#faf8f5] transition-colors">
+                                <td className="py-3.5 px-3 font-semibold text-[#0c0a09]">
+                                  <button
+                                    type="button"
+                                    onClick={openAnalytics}
+                                    className="hover:underline text-left cursor-pointer font-semibold text-[#0c0a09]"
+                                  >
+                                    {displayName}
+                                  </button>
+                                </td>
+                                <td className="py-3.5 px-2.5 font-mono">{formatMoney(offer.purchasePrice)}</td>
+                                <td className="py-3.5 px-2.5 font-mono">{formatMoney(offer.totalVoucherValue)}</td>
+                                <td className="py-3.5 px-2.5">{comp?.totalSold ?? 0}</td>
+                                <td className="py-3.5 px-2.5 font-mono font-medium">{formatMoney(comp?.purchaseRevenue ?? 0)}</td>
+                                <td className="py-3.5 px-2.5 font-mono">{formatMoney(comp?.redeemedValue ?? 0)}</td>
+                                <td className="py-3.5 px-2.5 font-mono font-bold">{formatMoney(comp?.remainingBalance ?? 0)}</td>
+                                <td className="py-3.5 px-2.5 text-[#5e5e5e] text-xs">{endDateFormatted}</td>
+                                <td className="py-3.5 px-2.5">
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${effectiveStatus === "active"
+                                      ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                      : "bg-[#fdf8f7] text-[#5e5e5e] border border-[#e7e5e4]"
+                                      }`}
+                                  >
+                                    {effectiveStatus}
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-3 text-right">
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={openAnalytics}
+                                      className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
+                                      title="View Analytics"
+                                    >
+                                      <span className="material-symbols-outlined text-[17px]">analytics</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={openAnalytics}
+                                      className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
+                                      title="View Details"
+                                    >
+                                      <span className="material-symbols-outlined text-[17px]">visibility</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => router.push(`/vouchers-gift-cards/create?edit=${offer.offerId}`)}
+                                      className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
+                                      title="Edit"
+                                    >
+                                      <span className="material-symbols-outlined text-[17px]">edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTogglePause(offer.offerId, effectiveStatus, displayName)}
+                                      className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
+                                      title={effectiveStatus === "paused" ? "Resume" : "Pause"}
+                                    >
+                                      <span className="material-symbols-outlined text-[17px]">
+                                        {effectiveStatus === "paused" ? "play_circle" : "pause_circle"}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDuplicateOffer(offer.offerId, displayName)}
+                                      className="p-1 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-stone-100 transition-colors cursor-pointer"
+                                      title="Duplicate"
+                                    >
+                                      <span className="material-symbols-outlined text-[17px]">content_copy</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
                       </tbody>
                     </table>
                   </div>
+
+                  {offersResult && offersResult.totalPages > 1 && (
+                    <div className="flex items-center justify-between pt-2 border-t border-[#e7e5e4] text-xs text-[#5e5e5e]">
+                      <span>
+                        Page {offersResult.page} of {offersResult.totalPages} ({offersResult.total} offers)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={offersPage <= 1}
+                          onClick={() => setOffersPage((p) => Math.max(1, p - 1))}
+                          className="px-2.5 py-1 rounded-lg border border-[#e7e5e4] bg-white text-[#0c0a09] disabled:opacity-40 cursor-pointer"
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          disabled={offersPage >= offersResult.totalPages}
+                          onClick={() => setOffersPage((p) => p + 1)}
+                          className="px-2.5 py-1 rounded-lg border border-[#e7e5e4] bg-white text-[#0c0a09] disabled:opacity-40 cursor-pointer"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </section>
 
                 {/* SECTION 4 & 5: RECENT ACTIVITY & BRANCH BREAKDOWN */}
@@ -779,7 +1094,7 @@ export function VouchersDashboardView() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => showToast("Opening full activity history...")}
+                        onClick={() => setActiveModal("activity")}
                         className="text-xs font-semibold text-[#0c0a09] hover:underline cursor-pointer"
                       >
                         View All
@@ -787,30 +1102,54 @@ export function VouchersDashboardView() {
                     </div>
 
                     <div className="space-y-2">
-                      {RECENT_ACTIVITIES.map((act) => (
-                        <div
-                          key={act.id}
-                          className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#fdf8f7] hover:bg-[#faf8f5] transition-colors border border-[#e7e5e4]/60"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-full bg-white text-[#0c0a09] border border-[#e7e5e4] flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined text-[16px]">{act.iconName}</span>
-                            </div>
-                            <div className="flex flex-col min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-xs font-semibold text-[#0c0a09] truncate">{act.customerName}</span>
-                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-white border border-[#e7e5e4] text-[#5e5e5e] font-medium">
-                                  {act.badgeText}
-                                </span>
-                              </div>
-                              <span className="text-[11px] text-[#5e5e5e] truncate">
-                                {act.voucherName} • {act.timeText}
-                              </span>
-                            </div>
-                          </div>
-                          <span className="font-mono text-xs font-bold text-[#0c0a09] shrink-0">{act.amountText}</span>
+                      {!recentActivityLogs || recentActivityLogs.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-[#5e5e5e]">
+                          No voucher activity recorded yet.
                         </div>
-                      ))}
+                      ) : (
+                        recentActivityLogs.map((log) => {
+                          const { label, icon } = formatActivityAction(log.action);
+                          const actor = log.actorName || log.actorUserId || "System";
+                          const metaAmount =
+                            typeof log.metadata?.purchaseAmount === "number"
+                              ? log.metadata.purchaseAmount
+                              : typeof log.metadata?.redeemedAmount === "number"
+                                ? log.metadata.redeemedAmount
+                                : typeof log.metadata?.amount === "number"
+                                  ? log.metadata.amount
+                                  : typeof log.metadata?.remainingBalance === "number"
+                                    ? log.metadata.remainingBalance
+                                    : null;
+                          return (
+                            <div
+                              key={log._id}
+                              className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#fdf8f7] hover:bg-[#faf8f5] transition-colors border border-[#e7e5e4]/60"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-8 rounded-full bg-white text-[#0c0a09] border border-[#e7e5e4] flex items-center justify-center shrink-0">
+                                  <span className="material-symbols-outlined text-[16px]">{icon}</span>
+                                </div>
+                                <div className="flex flex-col min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-xs font-semibold text-[#0c0a09] truncate">{actor}</span>
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-white border border-[#e7e5e4] text-[#5e5e5e] font-medium">
+                                      {label}
+                                    </span>
+                                  </div>
+                                  <span className="text-[11px] text-[#5e5e5e] truncate">
+                                    {log.metadata?.offerName || log.entityId} • {formatDateTime(log.timestamp)}
+                                  </span>
+                                </div>
+                              </div>
+                              {metaAmount !== null && (
+                                <span className="font-mono text-xs font-bold text-[#0c0a09] shrink-0">
+                                  {formatMoney(metaAmount)}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
 
@@ -832,14 +1171,22 @@ export function VouchersDashboardView() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#e7e5e4]">
-                          {BRANCH_BREAKDOWNS.map((br, idx) => (
-                            <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
-                              <td className="py-3 px-2.5 font-medium text-[#0c0a09]">{br.branchName}</td>
-                              <td className="py-3 px-2">{br.redeemed}</td>
-                              <td className="py-3 px-2 font-mono font-semibold">{br.amountUsed}</td>
-                              <td className="py-3 px-2.5 text-right text-[#5e5e5e]">{br.customers}</td>
+                          {!branchAnalytics || branchAnalytics.length === 0 ? (
+                            <tr>
+                              <td colSpan={4} className="py-8 text-center text-xs text-[#5e5e5e]">
+                                No branch redemptions recorded yet.
+                              </td>
                             </tr>
-                          ))}
+                          ) : (
+                            branchAnalytics.map((br) => (
+                              <tr key={br.branch} className="hover:bg-[#faf8f5] transition-colors">
+                                <td className="py-3 px-2.5 font-medium text-[#0c0a09]">{br.branch}</td>
+                                <td className="py-3 px-2">{br.redemptionCount}</td>
+                                <td className="py-3 px-2 font-mono font-semibold">{formatMoney(br.totalRedeemedAmount)}</td>
+                                <td className="py-3 px-2.5 text-right text-[#5e5e5e]">{br.uniqueCustomersCount}</td>
+                              </tr>
+                            ))
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -861,7 +1208,7 @@ export function VouchersDashboardView() {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => showToast("Viewing All Issued Vouchers...")}
+                  onClick={() => setActiveModal("issued")}
                   className="p-3.5 rounded-xl bg-white hover:bg-[#faf8f5] text-[#0c0a09] shadow-xs transition-all flex items-center gap-2.5 text-left cursor-pointer border border-[#e7e5e4]"
                 >
                   <span className="material-symbols-outlined text-[20px] text-[#5e5e5e]">confirmation_number</span>
@@ -869,7 +1216,7 @@ export function VouchersDashboardView() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => showToast("Viewing All Table Redemptions...")}
+                  onClick={() => setActiveModal("redemptions")}
                   className="p-3.5 rounded-xl bg-white hover:bg-[#faf8f5] text-[#0c0a09] shadow-xs transition-all flex items-center gap-2.5 text-left cursor-pointer border border-[#e7e5e4]"
                 >
                   <span className="material-symbols-outlined text-[20px] text-[#5e5e5e]">receipt_long</span>
@@ -898,12 +1245,29 @@ export function VouchersDashboardView() {
 
         {activeNavTab === "analytics" && (
           <VouchersAnalyticsView
-            onExportReport={() => showToast("Exporting voucher ledger reports...")}
             onShowToast={showToast}
             onNavigateTab={setActiveNavTab}
-            onSelectOffer={(offerName) => {
-              const found = offers.find((o) => o.name === offerName) || offers[0];
-              setSelectedOfferForAnalytics(found);
+            onSelectOffer={(offerName, offerId) => {
+              const found =
+                offers.find(
+                  (o) =>
+                    (offerId && o.offerId === offerId) ||
+                    o.customerDisplayName === offerName ||
+                    o.internalName === offerName
+                ) || offers[0];
+              if (found) {
+                setSelectedOfferForAnalytics({
+                  offerId: found.offerId,
+                  offerName: found.customerDisplayName || found.internalName,
+                  startDate: found.validityConfig?.offerStartDate
+                    ? formatDate(found.validityConfig.offerStartDate)
+                    : "—",
+                  endDate: formatDate(found.validityConfig?.offerEndDate),
+                  customerPays: found.purchasePrice,
+                  voucherValue: found.totalVoucherValue,
+                  status: found.effectiveStatus || found.status,
+                });
+              }
             }}
             tabs={renderNavTabs()}
           />
@@ -917,6 +1281,447 @@ export function VouchersDashboardView() {
         )}
       </>
     )}
+
+        {/* Quick Management & Activity Modals */}
+        {activeModal && (
+          <div
+            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="bg-white rounded-2xl border border-[#e7e5e4] shadow-xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e7e5e4] bg-[#fdf8f7]">
+                <div>
+                  <h3 className="font-garamond text-xl font-bold text-[#0c0a09]">
+                    {activeModal === "issued"
+                      ? "All Issued Vouchers"
+                      : activeModal === "redemptions"
+                        ? "Voucher Redemptions"
+                        : "Full Voucher Activity Log"}
+                  </h3>
+                  <p className="text-xs text-[#5e5e5e]">
+                    {activeModal === "issued"
+                      ? "Search, filter, and manage active or blocked customer vouchers"
+                      : activeModal === "redemptions"
+                        ? "Track table and online voucher redemptions across branches"
+                        : "Recent audit trail of voucher offer and wallet events"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="p-1.5 rounded-lg text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-[#e7e5e4]/50 cursor-pointer"
+                  aria-label="Close modal"
+                >
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4">
+                {activeModal === "issued" && (
+                  <>
+                    {/* Synchronized Configured Voucher Offers Summary Strip */}
+                    {allOffersForIssuedModal && allOffersForIssuedModal.offers.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-[#5e5e5e]">
+                          <span className="font-semibold text-[#0c0a09]">
+                            Configured Voucher Offers ({allOffersForIssuedModal.offers.length})
+                          </span>
+                          {issuedOfferFilter !== "all" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIssuedOfferFilter("all");
+                                setIssuedPage(1);
+                              }}
+                              className="text-[11px] font-medium text-[#0c0a09] underline cursor-pointer"
+                            >
+                              Show all offers
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {allOffersForIssuedModal.offers.map((o: any) => {
+                            const isSelected = issuedOfferFilter === o.offerId;
+                            const oStatus = o.effectiveStatus || o.status || "active";
+                            return (
+                              <button
+                                key={o._id}
+                                type="button"
+                                onClick={() => {
+                                  setIssuedOfferFilter(isSelected ? "all" : o.offerId);
+                                  setIssuedPage(1);
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? "bg-[#0c0a09] text-white border-[#0c0a09]"
+                                    : "bg-[#fdf8f7] text-[#0c0a09] border-[#e7e5e4] hover:bg-[#f5efed]"
+                                }`}
+                              >
+                                <span className="font-semibold truncate max-w-[160px]">
+                                  {o.customerDisplayName || o.internalName}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                    isSelected
+                                      ? "bg-white/20 text-white"
+                                      : oStatus === "active"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : oStatus === "paused"
+                                          ? "bg-amber-100 text-amber-800"
+                                          : "bg-stone-200 text-stone-700"
+                                  }`}
+                                >
+                                  {oStatus}
+                                </span>
+                                <span className="opacity-75 font-mono text-[10px]">
+                                  {o.stats?.totalIssued ?? 0} issued
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-1 bg-[#fdf8f7] p-1 rounded-xl border border-[#e7e5e4]">
+                        {(["all", "active", "unused", "partially_redeemed", "fully_redeemed", "expired", "blocked"] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => {
+                              setIssuedStatusFilter(st);
+                              setIssuedPage(1);
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold capitalize cursor-pointer ${
+                              issuedStatusFilter === st
+                                ? "bg-[#0c0a09] text-white"
+                                : "text-[#5e5e5e] hover:text-[#0c0a09]"
+                            }`}
+                          >
+                            {st.replace(/_/g, " ")}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="Filter by voucher offer"
+                          value={issuedOfferFilter}
+                          onChange={(e) => {
+                            setIssuedOfferFilter(e.target.value);
+                            setIssuedPage(1);
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl border border-[#e7e5e4] text-xs text-[#0c0a09] bg-white"
+                        >
+                          <option value="all">All Offers</option>
+                          {(allOffersForIssuedModal?.offers || []).map((o: any) => (
+                            <option key={o._id} value={o.offerId}>
+                              {o.customerDisplayName || o.internalName} ({o.effectiveStatus || o.status})
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="search"
+                          value={issuedSearch}
+                          onChange={(e) => {
+                            setIssuedSearch(e.target.value);
+                            setIssuedPage(1);
+                          }}
+                          placeholder="Search code, buyer, phone..."
+                          className="px-3 py-1.5 rounded-xl border border-[#e7e5e4] text-xs text-[#0c0a09] bg-white w-full sm:w-52"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="w-full overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#fdf8f7] text-[#5e5e5e] text-[10px] uppercase tracking-wider border-y border-[#e7e5e4]">
+                            <th className="py-2.5 px-2.5">Code</th>
+                            <th className="py-2.5 px-2.5">Offer &amp; Status</th>
+                            <th className="py-2.5 px-2.5">Issued Qty</th>
+                            <th className="py-2.5 px-2.5">Customer</th>
+                            <th className="py-2.5 px-2.5">Original / Remaining</th>
+                            <th className="py-2.5 px-2.5">Expires</th>
+                            <th className="py-2.5 px-2.5">Redemption</th>
+                            <th className="py-2.5 px-2.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#e7e5e4]">
+                          {!issuedVouchersResult || issuedVouchersResult.items.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="py-8 text-center text-[#5e5e5e]">
+                                {issuedOfferFilter !== "all" || issuedStatusFilter !== "all" || issuedSearch.trim()
+                                  ? "No issued vouchers match the selected filters."
+                                  : "No issued vouchers have been purchased or issued yet."}
+                              </td>
+                            </tr>
+                          ) : (
+                            issuedVouchersResult.items.map((v: any) => {
+                              const effStatus = v.effectiveStatus || v.status;
+                              const offerStatus = v.offerStatus || "active";
+                              return (
+                                <tr key={v._id} className="hover:bg-[#faf8f5]">
+                                  <td className="py-2.5 px-2.5 font-mono font-semibold text-[#0c0a09]">
+                                    {v.voucherCode}
+                                  </td>
+                                  <td className="py-2.5 px-2.5">
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="font-medium text-[#0c0a09]">{v.offerName}</span>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] font-mono text-[#5e5e5e]">
+                                          {v.offerId}
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                            offerStatus === "active"
+                                              ? "bg-emerald-100 text-emerald-800"
+                                              : offerStatus === "paused"
+                                                ? "bg-amber-100 text-amber-800"
+                                                : "bg-stone-200 text-stone-700"
+                                          }`}
+                                        >
+                                          {offerStatus}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 font-mono text-[11px] text-[#5e5e5e]">
+                                    {v.offerTotalIssued ?? 1}
+                                    {v.offerTotalIssueLimit ? ` / ${v.offerTotalIssueLimit}` : ""}
+                                  </td>
+                                  <td className="py-2.5 px-2.5">
+                                    <div className="flex flex-col">
+                                      <span className="font-medium text-[#0c0a09]">
+                                        {v.currentOwnerName || v.buyerName || "Guest"}
+                                      </span>
+                                      <span className="text-[11px] text-[#5e5e5e]">
+                                        {v.currentOwnerPhone || v.buyerPhone || "—"}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 font-mono">
+                                    <div className="flex flex-col">
+                                      <span className="text-[11px] text-[#5e5e5e]">
+                                        {formatMoney(v.originalValue)}
+                                      </span>
+                                      <span className="font-semibold text-[#0c0a09]">
+                                        {formatMoney(v.remainingBalance)}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-[11px] text-[#5e5e5e]">
+                                    {v.expiresAt
+                                      ? new Date(v.expiresAt).toLocaleDateString("en-IN", {
+                                          day: "numeric",
+                                          month: "short",
+                                          year: "numeric",
+                                        })
+                                      : "Never"}
+                                  </td>
+                                  <td className="py-2.5 px-2.5">
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-[#fdf8f7] border border-[#e7e5e4] text-[#5e5e5e]">
+                                      {effStatus.replace(/_/g, " ")}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleBlockVoucher(v.voucherCode, v.isBlocked)}
+                                      className="px-2.5 py-1 rounded-lg border border-[#e7e5e4] text-[11px] font-medium hover:bg-[#faf8f5] cursor-pointer"
+                                    >
+                                      {v.isBlocked ? "Unblock" : "Block"}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {issuedVouchersResult && issuedVouchersResult.totalPages > 1 && (
+                      <div className="flex items-center justify-between text-xs text-[#5e5e5e]">
+                        <span>
+                          Page {issuedVouchersResult.page} of {issuedVouchersResult.totalPages}
+                        </span>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={issuedPage <= 1}
+                            onClick={() => setIssuedPage((p) => Math.max(1, p - 1))}
+                            className="px-2.5 py-1 rounded-lg border border-[#e7e5e4] disabled:opacity-40 cursor-pointer"
+                          >
+                            Previous
+                          </button>
+                          <button
+                            type="button"
+                            disabled={issuedPage >= issuedVouchersResult.totalPages}
+                            onClick={() => setIssuedPage((p) => p + 1)}
+                            className="px-2.5 py-1 rounded-lg border border-[#e7e5e4] disabled:opacity-40 cursor-pointer"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {activeModal === "redemptions" && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-1 bg-[#fdf8f7] p-1 rounded-xl border border-[#e7e5e4]">
+                        {(["all", "completed", "pending", "failed", "reversed"] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => {
+                              setRedemptionsStatusFilter(st);
+                              setRedemptionsPage(1);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize cursor-pointer ${
+                              redemptionsStatusFilter === st
+                                ? "bg-[#0c0a09] text-white"
+                                : "text-[#5e5e5e] hover:text-[#0c0a09]"
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        aria-label="Filter by channel"
+                        value={redemptionsChannelFilter}
+                        onChange={(e) => {
+                          setRedemptionsChannelFilter(e.target.value);
+                          setRedemptionsPage(1);
+                        }}
+                        className="px-3 py-1.5 rounded-xl border border-[#e7e5e4] text-xs bg-white text-[#0c0a09]"
+                      >
+                        <option value="all">All Channels</option>
+                        <option value="POS">POS</option>
+                        <option value="QR">QR</option>
+                      </select>
+                    </div>
+
+                    <div className="w-full overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#fdf8f7] text-[#5e5e5e] text-[10px] uppercase tracking-wider border-y border-[#e7e5e4]">
+                            <th className="py-2.5 px-2.5">Code</th>
+                            <th className="py-2.5 px-2.5">Customer</th>
+                            <th className="py-2.5 px-2.5">Branch</th>
+                            <th className="py-2.5 px-2.5">Channel</th>
+                            <th className="py-2.5 px-2.5">Redeemed</th>
+                            <th className="py-2.5 px-2.5">Status</th>
+                            <th className="py-2.5 px-2.5 text-right">Date</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#e7e5e4]">
+                          {!redemptionsResult || redemptionsResult.items.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="py-8 text-center text-[#5e5e5e]">
+                                No redemptions found.
+                              </td>
+                            </tr>
+                          ) : (
+                            redemptionsResult.items.map((r) => (
+                              <tr key={r._id} className="hover:bg-[#faf8f5]">
+                                <td className="py-2.5 px-2.5 font-mono font-semibold text-[#0c0a09]">{r.voucherCode}</td>
+                                <td className="py-2.5 px-2.5">
+                                  <div className="flex flex-col">
+                                    <span className="font-medium text-[#0c0a09]">{r.redeemedByName}</span>
+                                    <span className="text-[11px] text-[#5e5e5e]">{r.redeemedByPhone}</span>
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-2.5">{r.branch || "Default"}</td>
+                                <td className="py-2.5 px-2.5 uppercase">{r.channel || "POS"}</td>
+                                <td className="py-2.5 px-2.5 font-mono font-semibold">{formatMoney(r.redeemedAmount)}</td>
+                                <td className="py-2.5 px-2.5">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-[#fdf8f7] border border-[#e7e5e4] text-[#5e5e5e]">
+                                    {r.status}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-2.5 text-right text-[#5e5e5e]">{formatDateTime(r.redeemedAt)}</td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {redemptionsResult && redemptionsResult.totalPages > 1 && (
+                      <div className="flex items-center justify-between text-xs text-[#5e5e5e]">
+                        <span>
+                          Page {redemptionsResult.page} of {redemptionsResult.totalPages}
+                        </span>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={redemptionsPage <= 1}
+                            onClick={() => setRedemptionsPage((p) => Math.max(1, p - 1))}
+                            className="px-2.5 py-1 rounded-lg border border-[#e7e5e4] disabled:opacity-40 cursor-pointer"
+                          >
+                            Previous
+                          </button>
+                          <button
+                            type="button"
+                            disabled={redemptionsPage >= redemptionsResult.totalPages}
+                            onClick={() => setRedemptionsPage((p) => p + 1)}
+                            className="px-2.5 py-1 rounded-lg border border-[#e7e5e4] disabled:opacity-40 cursor-pointer"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {activeModal === "activity" && (
+                  <div className="space-y-2">
+                    {!allActivityLogs || allActivityLogs.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-[#5e5e5e]">
+                        No activity logs found.
+                      </div>
+                    ) : (
+                      allActivityLogs.map((log) => {
+                        const { label, icon } = formatActivityAction(log.action);
+                        const actor = log.actorName || log.actorUserId || "System";
+                        return (
+                          <div
+                            key={log._id}
+                            className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#fdf8f7] border border-[#e7e5e4]/60"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-white text-[#0c0a09] border border-[#e7e5e4] flex items-center justify-center shrink-0">
+                                <span className="material-symbols-outlined text-[16px]">{icon}</span>
+                              </div>
+                              <div className="flex flex-col min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-semibold text-[#0c0a09]">{actor}</span>
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] bg-white border border-[#e7e5e4] text-[#5e5e5e] font-medium">
+                                    {label}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-[#5e5e5e] truncate">
+                                  {log.entityType} • {log.entityId} • {formatDateTime(log.timestamp)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
   </div>
 </PosShell>
 );

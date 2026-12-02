@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "../../../convex/_generated/api";
 import { Toast, type ToastMessage } from "../Toast";
+import { getPhoneCodeForCountry } from "../../../lib/constants/countries";
 
 interface VouchersSettingsViewProps {
   onShowToast?: (msg: string, type?: "success" | "error" | "info" | "warning", subtext?: string) => void;
@@ -24,6 +27,14 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
     }
   };
 
+  const organizations = useQuery(api.organizations.list);
+  const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
+  const settings = useQuery(
+    api.voucherModule.getOrganizationVoucherSettings,
+    activeOrg ? { explicitOrgId: activeOrg._id } : "skip"
+  );
+  const updateSettings = useMutation(api.voucherModule.updateOrganizationVoucherSettings);
+
   // Form State
   const [validityDays, setValidityDays] = useState(90);
   const [validityUnit, setValidityUnit] = useState("Days after purchase");
@@ -36,7 +47,7 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
   const [reminder1Day, setReminder1Day] = useState(true);
 
   // Purchase modes
-  const [purchaseMode, setPurchaseMode] = useState<"self" | "gifting" | "both">("both");
+  const [purchaseMode, setPurchaseMode] = useState<"self" | "gifting" | "both">("self");
 
   // Surfaces & touchpoints
   const [surfaceCashierPos, setSurfaceCashierPos] = useState(true);
@@ -45,34 +56,181 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
   // Eligible order types
   const [orderDineIn, setOrderDineIn] = useState(true);
   const [orderTakeaway, setOrderTakeaway] = useState(true);
-  const [orderDelivery, setOrderDelivery] = useState(false);
+  const [orderDelivery, setOrderDelivery] = useState(true);
 
   // Additional rules
-  const [allowStacking, setAllowStacking] = useState(false);
+  const [allowStacking, setAllowStacking] = useState(true);
   const [allowMultipleVouchers, setAllowMultipleVouchers] = useState(true);
   const [allowPartialRedemption, setAllowPartialRedemption] = useState(true);
-  const [minBillRequirement, setMinBillRequirement] = useState("500");
-  const [maxPerOrderUsage, setMaxPerOrderUsage] = useState("2000");
+  const [minBillRequirement, setMinBillRequirement] = useState("0");
+  const [maxPerOrderUsage, setMaxPerOrderUsage] = useState("0");
   const [menuScope, setMenuScope] = useState<"all" | "categories" | "items">("all");
 
   // Multi-outlet governance
   const [branchScope, setBranchScope] = useState<"all" | "selected">("all");
+  const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
 
   const [isSaving, setIsSaving] = useState(false);
 
-  const handleSave = () => {
+  // Hydrate local form state from Convex settings when loaded/updated
+  useEffect(() => {
+    if (!settings) return;
+
+    const hydratedValidityDays = settings.defaultVoucherPreferences?.defaultValidityDays ?? 90;
+    const hydratedValidityUnit =
+      settings.policyConfig?.validityUnit ??
+      (settings.defaultVoucherPreferences?.validityType === "no_expiry"
+        ? "Never expires"
+        : "Days after purchase");
+    const hydratedAllowOverrides = settings.policyConfig?.allowCampaignOverrides ?? true;
+    // Gifting is Coming Soon — keep UI locked to self-purchase
+    const hydratedPurchaseMode = "self" as const;
+    const hydratedTouchpoints = settings.policyConfig?.redemptionTouchpoints ?? [
+      "Cashier POS",
+      "Customer QR Ordering",
+    ];
+    const hydratedMinBill = String(
+      Math.round((settings.policyConfig?.minBillRequirementPaise ?? 0) / 100)
+    );
+    const hydratedMaxCap = String(
+      Math.round((settings.policyConfig?.maxPerOrderUsagePaise ?? 0) / 100)
+    );
+    const hydratedAllowStacking = settings.policyConfig?.allowStacking ?? true;
+    const hydratedAllowMultiple =
+      settings.policyConfig?.allowMultipleVouchers ??
+      settings.enabledFunctionality?.multiVoucherPerOrder ??
+      true;
+    const hydratedAllowPartial =
+      settings.policyConfig?.allowPartialRedemption ??
+      settings.enabledFunctionality?.partialRedemption ??
+      true;
+    const hydratedOrderTypes = settings.policyConfig?.applicableOrderTypes ?? [
+      "dine_in",
+      "takeaway",
+      "delivery",
+    ];
+    const hydratedBranchScope = (settings.policyConfig?.branchScope ?? "all") as "all" | "selected";
+    const hydratedSelectedBranches = settings.policyConfig?.selectedBranches ?? [];
+    const hydratedMenuScope = (settings.policyConfig?.menuScope ?? "all") as
+      | "all"
+      | "categories"
+      | "items";
+
+    setValidityDays(hydratedValidityDays);
+    setValidityUnit(hydratedValidityUnit);
+    setAllowOverrides(hydratedAllowOverrides);
+    setPurchaseMode(hydratedPurchaseMode);
+    setSurfaceCashierPos(hydratedTouchpoints.includes("Cashier POS"));
+    setSurfaceTableQr(hydratedTouchpoints.includes("Customer QR Ordering"));
+    setMinBillRequirement(hydratedMinBill);
+    setMaxPerOrderUsage(hydratedMaxCap);
+    setAllowStacking(hydratedAllowStacking);
+    setAllowMultipleVouchers(hydratedAllowMultiple);
+    setAllowPartialRedemption(hydratedAllowPartial);
+    setOrderDineIn(hydratedOrderTypes.includes("dine_in"));
+    setOrderTakeaway(hydratedOrderTypes.includes("takeaway"));
+    setOrderDelivery(hydratedOrderTypes.includes("delivery"));
+    setBranchScope(hydratedBranchScope);
+    setSelectedBranches(hydratedSelectedBranches);
+    setMenuScope(hydratedMenuScope);
+  }, [settings]);
+
+  const handleSave = async () => {
+    if (!activeOrg) {
+      triggerToast("No active organization found.", "error", "Save Failed");
+      return;
+    }
+
+    const minBill = Number(minBillRequirement || 0);
+    const maxCap = Number(maxPerOrderUsage || 0);
+
+    if (!Number.isFinite(minBill) || minBill < 0) {
+      triggerToast("Minimum bill requirement must be 0 or greater.", "error", "Validation Error");
+      return;
+    }
+    if (!Number.isFinite(maxCap) || maxCap < 0) {
+      triggerToast("Maximum redemption cap must be 0 or greater.", "error", "Validation Error");
+      return;
+    }
+    if (validityUnit !== "Never expires" && (!Number.isFinite(validityDays) || validityDays < 1)) {
+      triggerToast("Default validity period must be at least 1.", "error", "Validation Error");
+      return;
+    }
+
     setIsSaving(true);
-    setTimeout(() => {
-      setIsSaving(false);
+    try {
+      const redemptionTouchpoints: string[] = [];
+      if (surfaceCashierPos) redemptionTouchpoints.push("Cashier POS");
+      if (surfaceTableQr) redemptionTouchpoints.push("Customer QR Ordering");
+
+      const applicableOrderTypes: string[] = [];
+      if (orderDineIn) applicableOrderTypes.push("dine_in");
+      if (orderTakeaway) applicableOrderTypes.push("takeaway");
+      if (orderDelivery) applicableOrderTypes.push("delivery");
+
+      const preservedPartialRedemption =
+        settings?.enabledFunctionality?.partialRedemption ??
+        settings?.policyConfig?.allowPartialRedemption ??
+        true;
+      const preservedMultiVoucher =
+        settings?.enabledFunctionality?.multiVoucherPerOrder ??
+        settings?.policyConfig?.allowMultipleVouchers ??
+        true;
+      const preservedAllowStacking = settings?.policyConfig?.allowStacking ?? false;
+      const preservedUsageType =
+        settings?.policyConfig?.usageType ??
+        (preservedPartialRedemption ? "multiple" : "single");
+      const preservedBranchScope = settings?.policyConfig?.branchScope ?? "all";
+      const preservedSelectedBranches = settings?.policyConfig?.selectedBranches ?? [];
+      const preservedMenuScope = settings?.policyConfig?.menuScope ?? "all";
+
+      await updateSettings({
+        explicitOrgId: activeOrg._id,
+        enabledFunctionality: {
+          gifting: purchaseMode !== "self",
+          promotionalBonus: settings?.enabledFunctionality?.promotionalBonus ?? true,
+          partialRedemption: preservedPartialRedemption,
+          multiVoucherPerOrder: preservedMultiVoucher,
+        },
+        defaultVoucherPreferences: {
+          validityType: validityUnit === "Never expires" ? "no_expiry" : "relative",
+          defaultValidityDays: validityUnit === "Never expires" ? 0 : Math.round(validityDays),
+          allowGifting: purchaseMode !== "self",
+        },
+        policyConfig: {
+          validityUnit,
+          allowCampaignOverrides: allowOverrides,
+          usageType: preservedUsageType,
+          purchaseMode,
+          redemptionTouchpoints,
+          minBillRequirementPaise: Math.round(minBill * 100),
+          maxPerOrderUsagePaise: Math.round(maxCap * 100),
+          allowStacking: preservedAllowStacking,
+          allowMultipleVouchers: preservedMultiVoucher,
+          allowPartialRedemption: preservedPartialRedemption,
+          applicableOrderTypes,
+          branchScope: preservedBranchScope,
+          selectedBranches: preservedSelectedBranches,
+          menuScope: preservedMenuScope,
+        },
+      });
       triggerToast(
         "Default voucher configuration saved successfully across all outlets.",
         "success",
         "Settings Saved"
       );
-    }, 400);
+    } catch (error) {
+      triggerToast(
+        error instanceof Error ? error.message : "Failed to save voucher settings.",
+        "error",
+        "Save Failed"
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
     setValidityDays(90);
     setValidityUnit("Days after purchase");
     setAllowOverrides(true);
@@ -85,16 +243,75 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
     setSurfaceTableQr(true);
     setOrderDineIn(true);
     setOrderTakeaway(true);
-    setOrderDelivery(false);
-    setAllowStacking(false);
+    setOrderDelivery(true);
+    setAllowStacking(true);
     setAllowMultipleVouchers(true);
     setAllowPartialRedemption(true);
-    setMinBillRequirement("500");
-    setMaxPerOrderUsage("2000");
+    setMinBillRequirement("0");
+    setMaxPerOrderUsage("0");
     setMenuScope("all");
     setBranchScope("all");
+    setSelectedBranches([]);
+
+    if (activeOrg) {
+      setIsSaving(true);
+      try {
+        await updateSettings({
+          explicitOrgId: activeOrg._id,
+          enabledFunctionality: {
+            gifting: true,
+            promotionalBonus: true,
+            partialRedemption: true,
+            multiVoucherPerOrder: true,
+          },
+          defaultVoucherPreferences: {
+            validityType: "relative",
+            defaultValidityDays: 90,
+            allowGifting: true,
+          },
+          policyConfig: {
+            validityUnit: "Days after purchase",
+            allowCampaignOverrides: true,
+            usageType: "multiple",
+            purchaseMode: "both",
+            redemptionTouchpoints: ["Cashier POS", "Customer QR Ordering"],
+            minBillRequirementPaise: 0,
+            maxPerOrderUsagePaise: 0,
+            allowStacking: true,
+            allowMultipleVouchers: true,
+            allowPartialRedemption: true,
+            applicableOrderTypes: ["dine_in", "takeaway", "delivery"],
+            branchScope: "all",
+            selectedBranches: [],
+            menuScope: "all",
+          },
+        });
+      } catch (error) {
+        triggerToast(
+          error instanceof Error ? error.message : "Failed to reset voucher settings.",
+          "error",
+          "Reset Failed"
+        );
+        setIsSaving(false);
+        return;
+      } finally {
+        setIsSaving(false);
+      }
+    }
+
     triggerToast("Settings reset to organization defaults.", "info");
   };
+
+  const lastSynchronizedText = settings?.updatedAt
+    ? new Date(settings.updatedAt).toLocaleString("en-IN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : settings === undefined
+      ? "Syncing..."
+      : "Not synced yet";
+
+  const orgDisplayName = activeOrg?.name || "organization";
 
   return (
     <div className="flex flex-col gap-6 sm:gap-8 w-full">
@@ -158,13 +375,13 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
               </span>
             </div>
             <p className="text-xs sm:text-sm text-[#0c0a09] mt-1.5 leading-relaxed font-normal">
-              Applies automatically to all new voucher campaigns across PREST dining venues. Individual voucher offers can override specific terms if permitted below.
+              Applies automatically to all new voucher campaigns across {orgDisplayName} dining venues. Individual voucher offers can override specific terms if permitted below.
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0 pl-13 md:pl-0 text-xs text-[#5e5e5e]">
           <span className="material-symbols-outlined text-[16px]">sync</span>
-          <span>Last synchronized: Today, 09:42 AM</span>
+          <span>Last synchronized: {lastSynchronizedText}</span>
         </div>
       </div>
 
@@ -263,8 +480,9 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                     <input
                       type="number"
                       value={validityDays}
+                      disabled={validityUnit === "Never expires"}
                       onChange={(e) => setValidityDays(Number(e.target.value))}
-                      className="w-24 h-9 px-3 bg-[#faf8f5] border border-[#e7e5e4] rounded-xl text-xs font-medium text-[#0c0a09] focus:outline-none focus:bg-white focus:border-[#0c0a09] transition-all"
+                      className="w-24 h-9 px-3 bg-[#faf8f5] border border-[#e7e5e4] rounded-xl text-xs font-medium text-[#0c0a09] focus:outline-none focus:bg-white focus:border-[#0c0a09] transition-all disabled:opacity-50"
                     />
                     <div className="relative">
                       <select
@@ -275,6 +493,7 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                         <option>Days after purchase</option>
                         <option>Months after purchase</option>
                         <option>Weeks after purchase</option>
+                        <option>Never expires</option>
                       </select>
                       <span className="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5e5e5e] text-[18px] pointer-events-none">
                         expand_more
@@ -450,40 +669,38 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                   </label>
 
                   <label
-                    onClick={() => setPurchaseMode("gifting")}
-                    className={`p-3.5 rounded-xl border flex flex-col justify-between cursor-pointer transition-all ${
-                      purchaseMode === "gifting"
-                        ? "bg-white border-[#0c0a09] shadow-xs"
-                        : "bg-[#faf8f5] border-[#e7e5e4] hover:bg-white"
-                    }`}
+                    aria-disabled="true"
+                    className="p-3.5 rounded-xl border flex flex-col justify-between bg-[#faf8f5]/70 border-[#e7e5e4] opacity-60 cursor-not-allowed select-none"
                   >
                     <div>
-                      <span className="material-symbols-outlined text-[20px] text-[#5e5e5e] mb-1">redeem</span>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="material-symbols-outlined text-[20px] text-[#5e5e5e]">redeem</span>
+                        <span className="text-[9px] font-bold uppercase tracking-wider bg-[#eae8e4] text-[#5e5e5e] px-2 py-0.5 rounded">
+                          Coming Soon
+                        </span>
+                      </div>
                       <p className="text-xs font-semibold text-[#0c0a09]">Gifting Only</p>
                       <p className="text-[11px] text-[#5e5e5e] mt-1">Requires third-party recipient data for dispatch.</p>
                     </div>
                     <input
                       type="radio"
                       name="purchase_mode"
-                      checked={purchaseMode === "gifting"}
-                      onChange={() => setPurchaseMode("gifting")}
-                      className="mt-3 self-start text-[#0c0a09] accent-[#0c0a09] cursor-pointer"
+                      checked={false}
+                      disabled
+                      onChange={() => {}}
+                      className="mt-3 self-start text-[#0c0a09] accent-[#0c0a09] cursor-not-allowed"
                     />
                   </label>
 
                   <label
-                    onClick={() => setPurchaseMode("both")}
-                    className={`p-3.5 rounded-xl border flex flex-col justify-between cursor-pointer transition-all ${
-                      purchaseMode === "both"
-                        ? "bg-white border-[#0c0a09] shadow-xs"
-                        : "bg-[#faf8f5] border-[#e7e5e4] hover:bg-white"
-                    }`}
+                    aria-disabled="true"
+                    className="p-3.5 rounded-xl border flex flex-col justify-between bg-[#faf8f5]/70 border-[#e7e5e4] opacity-60 cursor-not-allowed select-none"
                   >
                     <div>
-                      <div className="flex items-center justify-between">
-                        <span className="material-symbols-outlined text-[20px] text-[#0c0a09] mb-1">loyalty</span>
-                        <span className="text-[10px] font-bold bg-[#eae8e4] text-[#0c0a09] px-2 py-0.5 rounded">
-                          Recommended
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="material-symbols-outlined text-[20px] text-[#0c0a09]">loyalty</span>
+                        <span className="text-[9px] font-bold uppercase tracking-wider bg-[#eae8e4] text-[#5e5e5e] px-2 py-0.5 rounded">
+                          Coming Soon
                         </span>
                       </div>
                       <p className="text-xs font-semibold text-[#0c0a09]">Allow Both</p>
@@ -492,9 +709,10 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                     <input
                       type="radio"
                       name="purchase_mode"
-                      checked={purchaseMode === "both"}
-                      onChange={() => setPurchaseMode("both")}
-                      className="mt-3 self-start text-[#0c0a09] accent-[#0c0a09] cursor-pointer"
+                      checked={false}
+                      disabled
+                      onChange={() => {}}
+                      className="mt-3 self-start text-[#0c0a09] accent-[#0c0a09] cursor-not-allowed"
                     />
                   </label>
                 </div>
@@ -520,7 +738,7 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                     <span className="material-symbols-outlined text-[18px] text-emerald-700">check_circle</span>
                     <div>
                       <p className="text-xs font-semibold text-[#0c0a09]">Recipient Mobile</p>
-                      <p className="text-[10px] text-[#5e5e5e]">+91 instant delivery</p>
+                      <p className="text-[10px] text-[#5e5e5e]">{getPhoneCodeForCountry(activeOrg?.country)} instant delivery</p>
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-white border border-[#e7e5e4] shadow-2xs flex items-center gap-2">
@@ -668,12 +886,21 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
           </section>
 
           {/* SECTION 05: ADDITIONAL USAGE RULES */}
-          <section className="bg-white p-5 sm:p-6 rounded-2xl border border-[#e7e5e4] shadow-xs space-y-5">
+          <section
+            aria-disabled="true"
+            data-testid="settings-section-05"
+            className="bg-white p-5 sm:p-6 rounded-2xl border border-[#e7e5e4] shadow-xs space-y-5"
+          >
             <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#e7e5e4]">
               <div>
-                <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold block mb-0.5">
-                  Section 05 — Stacking &amp; Catalog Scope
-                </span>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold">
+                    Section 05 — Stacking &amp; Catalog Scope
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                    Coming Soon
+                  </span>
+                </div>
                 <h2 className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09]">
                   Additional Usage Rules
                 </h2>
@@ -686,7 +913,14 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
               </div>
             </div>
 
-            <div className="space-y-3.5 pt-1">
+            <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 flex items-center gap-3">
+              <span className="material-symbols-outlined text-[18px] text-amber-800 shrink-0">lock_clock</span>
+              <p className="text-xs text-amber-900 font-medium">
+                Coming Soon — Stacking &amp; Catalog Scope controls are locked for preview and will not be modified on save.
+              </p>
+            </div>
+
+            <div className="space-y-3.5 pt-1 opacity-60 pointer-events-none select-none">
               {/* Toggle 1: Stacking with promotions */}
               <div className="p-3.5 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] flex items-center justify-between gap-4">
                 <div>
@@ -701,8 +935,8 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                   type="button"
                   role="switch"
                   aria-checked={allowStacking}
-                  onClick={() => setAllowStacking(!allowStacking)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                  disabled
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                     allowStacking ? "bg-[#0c0a09]" : "bg-stone-300"
                   }`}
                 >
@@ -722,15 +956,15 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                     Allow multiple vouchers in one order
                   </p>
                   <p className="text-[11px] text-[#5e5e5e]">
-                    Patrons can combine multiple active PREST gift vouchers against a single dining invoice.
+                    Patrons can combine multiple active {orgDisplayName} gift vouchers against a single dining invoice.
                   </p>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={allowMultipleVouchers}
-                  onClick={() => setAllowMultipleVouchers(!allowMultipleVouchers)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                  disabled
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                     allowMultipleVouchers ? "bg-[#0c0a09]" : "bg-stone-300"
                   }`}
                 >
@@ -757,8 +991,8 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                   type="button"
                   role="switch"
                   aria-checked={allowPartialRedemption}
-                  onClick={() => setAllowPartialRedemption(!allowPartialRedemption)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                  disabled
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                     allowPartialRedemption ? "bg-[#0c0a09]" : "bg-stone-300"
                   }`}
                 >
@@ -776,46 +1010,40 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
                 <span className="text-xs font-semibold text-[#0c0a09] block mb-1">
                   Menu Category Applicability Scope
                 </span>
-                <label
-                  onClick={() => setMenuScope("all")}
-                  className="flex items-center gap-2.5 p-2 rounded-xl bg-white border border-[#e7e5e4] shadow-2xs cursor-pointer hover:bg-stone-50 transition-colors"
-                >
+                <label className="flex items-center gap-2.5 p-2 rounded-xl bg-white border border-[#e7e5e4] shadow-2xs cursor-not-allowed">
                   <input
                     type="radio"
                     name="menu_scope"
                     checked={menuScope === "all"}
-                    onChange={() => setMenuScope("all")}
-                    className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] cursor-pointer"
+                    disabled
+                    readOnly
+                    className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] cursor-not-allowed"
                   />
                   <span className="text-xs font-medium text-[#0c0a09]">
                     Allow vouchers on all menu items &amp; beverages
                   </span>
                 </label>
-                <label
-                  onClick={() => setMenuScope("categories")}
-                  className="flex items-center gap-2.5 p-2 rounded-xl bg-white/70 border border-[#e7e5e4] shadow-2xs cursor-pointer hover:bg-white transition-colors"
-                >
+                <label className="flex items-center gap-2.5 p-2 rounded-xl bg-white/70 border border-[#e7e5e4] shadow-2xs cursor-not-allowed">
                   <input
                     type="radio"
                     name="menu_scope"
                     checked={menuScope === "categories"}
-                    onChange={() => setMenuScope("categories")}
-                    className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] cursor-pointer"
+                    disabled
+                    readOnly
+                    className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] cursor-not-allowed"
                   />
                   <span className="text-xs text-[#0c0a09]">
                     Allow vouchers on selected menu categories only (e.g. Food only, excludes premium alcohol)
                   </span>
                 </label>
-                <label
-                  onClick={() => setMenuScope("items")}
-                  className="flex items-center gap-2.5 p-2 rounded-xl bg-white/70 border border-[#e7e5e4] shadow-2xs cursor-pointer hover:bg-white transition-colors"
-                >
+                <label className="flex items-center gap-2.5 p-2 rounded-xl bg-white/70 border border-[#e7e5e4] shadow-2xs cursor-not-allowed">
                   <input
                     type="radio"
                     name="menu_scope"
                     checked={menuScope === "items"}
-                    onChange={() => setMenuScope("items")}
-                    className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] cursor-pointer"
+                    disabled
+                    readOnly
+                    className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] cursor-not-allowed"
                   />
                   <span className="text-xs text-[#0c0a09]">
                     Allow vouchers on selected specific menu items only
@@ -826,12 +1054,21 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
           </section>
 
           {/* SECTION 06: RESTAURANT BRANCH SETTINGS */}
-          <section className="bg-white p-5 sm:p-6 rounded-2xl border border-[#e7e5e4] shadow-xs space-y-5">
+          <section
+            aria-disabled="true"
+            data-testid="settings-section-06"
+            className="bg-white p-5 sm:p-6 rounded-2xl border border-[#e7e5e4] shadow-xs space-y-5"
+          >
             <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#e7e5e4]">
               <div>
-                <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold block mb-0.5">
-                  Section 06 — Multi-Outlet Governance
-                </span>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold">
+                    Section 06 — Multi-Outlet Governance
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                    Coming Soon
+                  </span>
+                </div>
                 <h2 className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09]">
                   Where Can Vouchers Be Used?
                 </h2>
@@ -844,46 +1081,53 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
               </div>
             </div>
 
-            <div className="space-y-3 pt-1">
+            <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 flex items-center gap-3">
+              <span className="material-symbols-outlined text-[18px] text-amber-800 shrink-0">lock_clock</span>
+              <p className="text-xs text-amber-900 font-medium">
+                Coming Soon — Multi-Outlet Governance controls are locked for preview and will not be modified on save.
+              </p>
+            </div>
+
+            <div className="space-y-3 pt-1 opacity-60 pointer-events-none select-none">
               <label
-                onClick={() => setBranchScope("all")}
-                className={`p-3.5 rounded-xl border flex items-start gap-3 cursor-pointer transition-all ${
+                className={`p-3.5 rounded-xl border flex items-start gap-3 cursor-not-allowed transition-all ${
                   branchScope === "all"
                     ? "bg-white border-[#0c0a09] shadow-xs"
-                    : "bg-[#faf8f5] border-[#e7e5e4] hover:bg-white"
+                    : "bg-[#faf8f5] border-[#e7e5e4]"
                 }`}
               >
                 <input
                   type="radio"
                   name="branch_scope"
                   checked={branchScope === "all"}
-                  onChange={() => setBranchScope("all")}
-                  className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] mt-0.5 cursor-pointer"
+                  disabled
+                  readOnly
+                  className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] mt-0.5 cursor-not-allowed"
                 />
                 <div>
                   <p className="text-xs font-semibold text-[#0c0a09]">
                     All restaurant branches (Global Multi-Outlet)
                   </p>
                   <p className="text-[11px] text-[#5e5e5e] mt-0.5">
-                    Vouchers purchased at any venue can be redeemed across all PREST dining locations with automated inter-branch revenue reconciliation.
+                    Vouchers purchased at any venue can be redeemed across all {orgDisplayName} dining locations with automated inter-branch revenue reconciliation.
                   </p>
                 </div>
               </label>
 
               <label
-                onClick={() => setBranchScope("selected")}
-                className={`p-3.5 rounded-xl border flex items-start gap-3 cursor-pointer transition-all ${
+                className={`p-3.5 rounded-xl border flex items-start gap-3 cursor-not-allowed transition-all ${
                   branchScope === "selected"
                     ? "bg-white border-[#0c0a09] shadow-xs"
-                    : "bg-[#faf8f5] border-[#e7e5e4] hover:bg-white"
+                    : "bg-[#faf8f5] border-[#e7e5e4]"
                 }`}
               >
                 <input
                   type="radio"
                   name="branch_scope"
                   checked={branchScope === "selected"}
-                  onChange={() => setBranchScope("selected")}
-                  className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] mt-0.5 cursor-pointer"
+                  disabled
+                  readOnly
+                  className="w-4 h-4 text-[#0c0a09] accent-[#0c0a09] mt-0.5 cursor-not-allowed"
                 />
                 <div>
                   <p className="text-xs font-semibold text-[#0c0a09]">
@@ -898,28 +1142,43 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
               {/* Outlet Preview Chips */}
               <div className="pt-2">
                 <span className="text-[10px] font-bold text-[#5e5e5e] uppercase tracking-wider block mb-2">
-                  Participating Registered Outlets (3 Active)
+                  Participating Registered Outlets ({organizations ? organizations.length : 0} Active)
                 </span>
                 <div className="flex flex-wrap gap-2 items-center">
-                  <div className="px-3 py-1.5 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] text-[#0c0a09] text-xs font-medium flex items-center gap-2 shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                    <span>GTS Main Branch • Flagship</span>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] text-[#0c0a09] text-xs font-medium flex items-center gap-2 shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                    <span>GTS Satellite Branch • Bandra</span>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] text-[#0c0a09] text-xs font-medium flex items-center gap-2 shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                    <span>GTS Central Branch • Colaba</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onShowToast?.("Outlet management module opening...", "info")}
-                    className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-[#faf8f5] transition-colors cursor-pointer"
-                  >
-                    + Add / Manage Outlet Registry
-                  </button>
+                  {organizations && organizations.filter((o): o is NonNullable<typeof o> => Boolean(o)).length > 0 ? (
+                    organizations
+                      .filter((o): o is NonNullable<typeof o> => Boolean(o))
+                      .map((org) => {
+                      const orgId = String(org._id);
+                      const isSelected =
+                        branchScope === "all" || selectedBranches.includes(orgId);
+                      return (
+                        <button
+                          key={orgId}
+                          type="button"
+                          disabled
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-2 shadow-2xs transition-colors cursor-not-allowed ${
+                            isSelected
+                              ? "bg-[#faf8f5] border-[#e7e5e4] text-[#0c0a09]"
+                              : "bg-white border-[#e7e5e4]/60 text-[#5e5e5e] opacity-60"
+                          }`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full ${
+                              isSelected ? "bg-emerald-600" : "bg-stone-300"
+                            }`}
+                          ></span>
+                          <span>{org.name}</span>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div className="px-3 py-1.5 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] text-[#5e5e5e] text-xs font-medium">
+                      {organizations === undefined
+                        ? "Loading organization outlets..."
+                        : "No outlets registered"}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1038,7 +1297,11 @@ export function VouchersSettingsView({ onShowToast, tabs }: VouchersSettingsView
               <div className="flex items-center justify-between py-2 px-3 rounded-xl bg-[#faf8f5] border border-[#e7e5e4]/60">
                 <span className="text-[#5e5e5e]">Default Validity</span>
                 <span className="font-semibold text-[#0c0a09]">
-                  {validityDays} {validityUnit.split(" ")[0]} ({expiryBehavior === "purchase_date" ? "Purchase-based" : "Calendar-based"})
+                  {validityUnit === "Never expires"
+                    ? "Never expires"
+                    : `${validityDays} ${validityUnit.split(" ")[0]} (${
+                        expiryBehavior === "purchase_date" ? "Purchase-based" : "Calendar-based"
+                      })`}
                 </span>
               </div>
               <div className="flex items-center justify-between py-2 px-3 rounded-xl bg-[#faf8f5] border border-[#e7e5e4]/60">

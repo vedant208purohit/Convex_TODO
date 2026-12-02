@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "../../../convex/_generated/api";
 import { Toast, type ToastMessage } from "../Toast";
 
 interface VoucherOfferDetailAnalyticsViewProps {
+  offerId?: string;
   offerName?: string;
   startDate?: string;
   endDate?: string;
@@ -18,331 +21,91 @@ interface VoucherOfferDetailAnalyticsViewProps {
   onNavigateTab?: (tab: "dashboard" | "analytics" | "settings") => void;
 }
 
-const SALES_CHART_CONFIGS = {
-  "7d": {
-    issuedD: "M 20 140 Q 100 110, 180 95 T 340 60 T 500 35 L 580 20",
-    collectedD: "M 20 145 Q 100 120, 180 105 T 340 72 T 500 48 L 580 34",
-    points: [
-      { cx: 20, cy: 140 },
-      { cx: 180, cy: 95 },
-      { cx: 340, cy: 60 },
-      { cx: 500, cy: 35 },
-      { cx: 580, cy: 20 },
-    ],
-    labels: ["24 Dec", "25 Dec", "27 Dec", "29 Dec", "30 Dec"],
-  },
-  "30d": {
-    issuedD: "M 20 150 Q 120 120, 200 100 T 360 65 T 480 40 L 580 25",
-    collectedD: "M 20 155 Q 120 130, 200 112 T 360 80 T 480 55 L 580 38",
-    points: [
-      { cx: 20, cy: 150 },
-      { cx: 200, cy: 100 },
-      { cx: 360, cy: 65 },
-      { cx: 480, cy: 40 },
-      { cx: 580, cy: 25 },
-    ],
-    labels: ["01 Dec", "08 Dec", "15 Dec", "22 Dec", "30 Dec"],
-  },
-  all: {
-    issuedD: "M 20 160 Q 140 130, 240 90 T 400 50 T 520 30 L 580 15",
-    collectedD: "M 20 165 Q 140 140, 240 102 T 400 65 T 520 42 L 580 28",
-    points: [
-      { cx: 20, cy: 160 },
-      { cx: 240, cy: 90 },
-      { cx: 400, cy: 50 },
-      { cx: 520, cy: 30 },
-      { cx: 580, cy: 15 },
-    ],
-    labels: ["01 Oct", "15 Oct", "01 Nov", "15 Nov", "30 Dec"],
-  },
-};
+function formatINRMinor(paise: number): string {
+  return "₹" + Math.round((paise || 0) / 100).toLocaleString("en-IN");
+}
 
-const USAGE_CHART_DATA = {
-  daily: [
-    { label: "Mon", valuePct: 45, countPct: 30 },
-    { label: "Tue", valuePct: 60, countPct: 48 },
-    { label: "Wed", valuePct: 52, countPct: 40 },
-    { label: "Thu", valuePct: 75, countPct: 62 },
-    { label: "Fri", valuePct: 92, countPct: 80 },
-    { label: "Sat", valuePct: 100, countPct: 88 },
-    { label: "Sun", valuePct: 84, countPct: 70 },
-  ],
-  weekly: [
-    { label: "W1", valuePct: 35, countPct: 25 },
-    { label: "W2", valuePct: 55, countPct: 42 },
-    { label: "W3", valuePct: 80, countPct: 68 },
-    { label: "W4", valuePct: 100, countPct: 90 },
-  ],
-  monthly: [
-    { label: "Oct", valuePct: 50, countPct: 40 },
-    { label: "Nov", valuePct: 75, countPct: 65 },
-    { label: "Dec", valuePct: 100, countPct: 88 },
-  ],
-};
+function formatShortDate(ts?: number): string {
+  if (!ts) return "—";
+  return new Date(ts).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
 
-const SUMMARY_KPIS = [
-  {
-    title: "Total Vouchers Sold",
-    icon: "confirmation_number",
-    value: "120",
-    badge: "+14% vs last week",
-  },
-  {
-    title: "Total Money Collected",
-    icon: "account_balance_wallet",
-    value: "₹5,40,000",
-    badge: "Net revenue received",
-  },
-  {
-    title: "Total Voucher Value Issued",
-    icon: "loyalty",
-    value: "₹6,00,000",
-    badge: "Face value liability",
-  },
-  {
-    title: "Total Value Redeemed",
-    icon: "redeem",
-    value: "₹2,00,000",
-    badge: "33.3% of issued value",
-  },
-  {
-    title: "Remaining Voucher Balance",
-    icon: "savings",
-    value: "₹4,00,000",
-    badge: "Active unredeemed",
-  },
-  {
-    title: "Available Vouchers",
-    icon: "check_circle",
-    value: "52",
-    badge: "43.3% untouched",
-  },
-  {
-    title: "Fully Used Vouchers",
-    icon: "task_alt",
-    value: "28",
-    badge: "23.3% completed",
-  },
-  {
-    title: "Expired Vouchers",
-    icon: "event_busy",
-    value: "4",
-    badge: "3.3% lapsed",
-    isError: true,
-  },
-];
+function formatDateTime(ts?: number): string {
+  if (!ts) return "—";
+  return new Date(ts).toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
 
-const CUSTOMER_PURCHASES = [
-  {
-    name: "Aarav Mehta",
-    mobile: "+91 98201 44512",
-    purchased: 3,
-    totalPaid: "₹13,500",
-    date: "18 Dec 2026",
-  },
-  {
-    name: "Priya Nair",
-    mobile: "+91 98112 77890",
-    purchased: 2,
-    totalPaid: "₹9,000",
-    date: "16 Dec 2026",
-  },
-  {
-    name: "Rohan Kapoor",
-    mobile: "+91 99004 32109",
-    purchased: 1,
-    totalPaid: "₹4,500",
-    date: "14 Dec 2026",
-  },
-];
+function formatStatusLabel(status?: string): { label: string; badgeClass: string } {
+  switch (status) {
+    case "unused":
+    case "active":
+      return {
+        label: "Available",
+        badgeClass: "bg-emerald-50 text-emerald-800 border border-emerald-200",
+      };
+    case "partially_redeemed":
+      return {
+        label: "Partially Used",
+        badgeClass: "bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4]",
+      };
+    case "fully_redeemed":
+      return {
+        label: "Fully Used",
+        badgeClass: "bg-[#0c0a09] text-white",
+      };
+    case "expired":
+      return {
+        label: "Expired",
+        badgeClass: "bg-[#ffdad6] text-[#93000a] border border-[#ffdad6]",
+      };
+    case "blocked":
+      return {
+        label: "Blocked",
+        badgeClass: "bg-[#ffdad6] text-[#93000a] border border-[#ffdad6]",
+      };
+    default:
+      return {
+        label: status || "Available",
+        badgeClass: "bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4]",
+      };
+  }
+}
 
-const GIFTING_LIST = [
-  {
-    buyer: "Aarav Mehta",
-    recipient: "Ananya Sharma",
-    recipientMobile: "+91 98201 99120",
-    code: "GTS-GIFT-8K92-45PX",
-    date: "18 Dec 2026",
-    status: "Partially Used",
-    statusClass: "bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4]",
-  },
-  {
-    buyer: "Priya Nair",
-    recipient: "Vikram Joshi",
-    recipientMobile: "+91 97654 11223",
-    code: "GTS-GIFT-3M14-77LQ",
-    date: "16 Dec 2026",
-    status: "Available",
-    statusClass: "bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4]",
-  },
-];
-
-const BRANCH_BREAKDOWNS = [
-  {
-    branch: "GTS Main Branch",
-    redeemed: 44,
-    amountUsed: "₹1,05,000",
-    customers: 39,
-    avgUsage: "₹2,386",
-  },
-  {
-    branch: "GTS Indiranagar",
-    redeemed: 28,
-    amountUsed: "₹61,000",
-    customers: 25,
-    avgUsage: "₹2,178",
-  },
-  {
-    branch: "GTS Koramangala",
-    redeemed: 18,
-    amountUsed: "₹34,000",
-    customers: 16,
-    avgUsage: "₹1,888",
-  },
-];
-
-const ISSUED_VOUCHERS = [
-  {
-    code: "GTS-GIFT-8K92-45PX",
-    purchasedBy: "Aarav Mehta",
-    giftedTo: "Ananya Sharma",
-    originalValue: "₹5,000",
-    amountUsed: "₹2,200",
-    remaining: "₹2,800",
-    purchaseDate: "18 Dec 2026",
-    expiryDate: "18 Jun 2027",
-    status: "Partially Used",
-    badgeClass: "bg-[#faf8f5] text-[#0c0a09] border border-[#e7e5e4]",
-  },
-  {
-    code: "GTS-GIFT-3M14-77LQ",
-    purchasedBy: "Priya Nair",
-    giftedTo: "Vikram Joshi",
-    originalValue: "₹5,000",
-    amountUsed: "₹0",
-    remaining: "₹5,000",
-    purchaseDate: "16 Dec 2026",
-    expiryDate: "16 Jun 2027",
-    status: "Available",
-    badgeClass: "bg-emerald-50 text-emerald-800 border border-emerald-200",
-  },
-  {
-    code: "GTS-GIFT-9P21-10ZR",
-    purchasedBy: "Rohan Kapoor",
-    giftedTo: "Self",
-    originalValue: "₹5,000",
-    amountUsed: "₹5,000",
-    remaining: "₹0",
-    purchaseDate: "14 Dec 2026",
-    expiryDate: "14 Jun 2027",
-    status: "Fully Used",
-    badgeClass: "bg-[#0c0a09] text-white",
-  },
-  {
-    code: "GTS-GIFT-1X44-88WT",
-    purchasedBy: "Karan Malhotra",
-    giftedTo: "Self",
-    originalValue: "₹5,000",
-    amountUsed: "₹0",
-    remaining: "₹5,000",
-    purchaseDate: "01 Dec 2026",
-    expiryDate: "15 Dec 2026",
-    status: "Expired",
-    badgeClass: "bg-[#ffdad6] text-[#93000a] border border-[#ffdad6]",
-  },
-];
-
-const REDEMPTION_HISTORY = [
-  {
-    code: "GTS-GIFT-8K92-45PX",
-    customer: "Ananya Sharma",
-    orderNo: "#ORD-9042",
-    branch: "GTS Main Branch",
-    orderType: "Dine-in",
-    amountUsed: "₹2,200",
-    remaining: "₹2,800",
-    dateTime: "20 Dec 2026, 08:42 PM",
-  },
-  {
-    code: "GTS-GIFT-9P21-10ZR",
-    customer: "Rohan Kapoor",
-    orderNo: "#ORD-8911",
-    branch: "GTS Indiranagar",
-    orderType: "Takeaway",
-    amountUsed: "₹2,500",
-    remaining: "₹0",
-    dateTime: "19 Dec 2026, 01:15 PM",
-  },
-];
-
-const ACTIVITY_TIMELINE = [
-  {
-    title: "Offer Resumed",
-    time: "12 Dec 2026, 09:00 AM",
-    actor: "By Vikramaditya (Admin)",
-    icon: "play_circle",
-  },
-  {
-    title: "Offer Paused",
-    time: "10 Dec 2026, 06:30 PM",
-    actor: "By Vikramaditya (Admin)",
-    icon: "pause_circle",
-  },
-  {
-    title: "Offer Edited",
-    time: "05 Dec 2026, 11:20 AM",
-    actor: "By Meera Krishnan (Manager)",
-    icon: "edit",
-  },
-  {
-    title: "Offer Published",
-    time: "01 Dec 2026, 08:00 AM",
-    actor: "By Vikramaditya (Admin)",
-    icon: "publish",
-  },
-  {
-    title: "Offer Created",
-    time: "28 Nov 2026, 04:15 PM",
-    actor: "By Meera Krishnan (Manager)",
-    icon: "add_circle",
-  },
-];
-
-const PERFORMANCE_INSIGHTS = [
-  {
-    label: "Best-Selling Period",
-    headline: "15 Dec – 22 Dec 2026",
-    subtext: "46 vouchers sold (38% of total)",
-  },
-  {
-    label: "Highest-Performing Branch",
-    headline: "GTS Main Branch",
-    subtext: "₹1,05,000 redeemed across 44 orders",
-  },
-  {
-    label: "Most Common Redemption Method",
-    headline: "Cashier POS (64%)",
-    subtext: "Preferred for high-value Dine-in bills",
-  },
-  {
-    label: "Average Redemption Amount",
-    headline: "₹2,222",
-    subtext: "Across 90 total redemptions",
-  },
-  {
-    label: "Unused Voucher Balance",
-    headline: "₹4,00,000",
-    subtext: "66.7% of issued value still active",
-  },
-  {
-    label: "Vouchers Approaching Expiry",
-    headline: "6 Vouchers",
-    subtext: "Expiring within next 14 days",
-    isWarning: true,
-  },
-];
+function formatActionLabel(action: string): string {
+  switch (action) {
+    case "offer_created":
+      return "Offer Created";
+    case "offer_published":
+      return "Offer Published";
+    case "offer_scheduled":
+      return "Offer Scheduled";
+    case "offer_updated":
+    case "draft_saved":
+      return "Offer Edited";
+    case "offer_paused":
+      return "Offer Paused";
+    case "offer_resumed":
+      return "Offer Resumed";
+    case "offer_archived":
+      return "Offer Archived";
+    default:
+      return action.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+}
 
 export function VoucherOfferDetailAnalyticsView({
+  offerId,
   offerName = "Royal Gift Voucher",
   startDate = "1 Dec 2026",
   endDate = "31 Dec 2026",
@@ -357,6 +120,77 @@ export function VoucherOfferDetailAnalyticsView({
   onNavigateTab,
 }: VoucherOfferDetailAnalyticsViewProps) {
   const [localToast, setLocalToast] = useState<ToastMessage | null>(null);
+  const [salesRange, setSalesRange] = useState<"7d" | "30d" | "all">("30d");
+  const [usageGranularity, setUsageGranularity] = useState<"daily" | "weekly" | "monthly">("daily");
+
+  const organizations = useQuery(api.organizations.list);
+  const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
+
+  const queryArgs =
+    activeOrg && offerId
+      ? { offerIdOrDocId: offerId, explicitOrgId: activeOrg._id }
+      : ("skip" as const);
+
+  const offerData = useQuery(api.voucherOffers.getVoucherOffer, queryArgs);
+  const offerAnalytics = useQuery(
+    api.voucherAdminOfferAnalytics.getVoucherOfferAnalytics,
+    queryArgs
+  );
+  const salesTrend = useQuery(
+    api.voucherAdminOfferAnalytics.getVoucherOfferSalesTrend,
+    activeOrg && offerId
+      ? {
+          offerIdOrDocId: offerId,
+          explicitOrgId: activeOrg._id,
+          days: salesRange === "7d" ? 7 : salesRange === "30d" ? 30 : 365,
+        }
+      : "skip"
+  );
+  const redemptionTrend = useQuery(
+    api.voucherAdminOfferAnalytics.getVoucherOfferRedemptionTrend,
+    activeOrg && offerId
+      ? {
+          offerIdOrDocId: offerId,
+          explicitOrgId: activeOrg._id,
+          days: usageGranularity === "daily" ? 7 : usageGranularity === "weekly" ? 28 : 90,
+        }
+      : "skip"
+  );
+  const customerInsights = useQuery(
+    api.voucherAdminOfferAnalytics.getVoucherOfferCustomerInsights,
+    activeOrg && offerId
+      ? { offerIdOrDocId: offerId, explicitOrgId: activeOrg._id, page: 1, pageSize: 20 }
+      : "skip"
+  );
+  const giftingAnalytics = useQuery(
+    api.voucherAdminOfferAnalytics.getVoucherOfferGiftingAnalytics,
+    queryArgs
+  );
+  const branchPerformance = useQuery(
+    api.voucherAdminOfferAnalytics.getVoucherOfferBranchPerformance,
+    queryArgs
+  );
+  const issuedVouchersData = useQuery(
+    api.voucherAdminIssued.listIssuedVouchers,
+    activeOrg && offerId
+      ? { explicitOrgId: activeOrg._id, offerId, pageSize: 20 }
+      : "skip"
+  );
+  const redemptionsData = useQuery(
+    api.voucherAdminTransactions.listVoucherRedemptions,
+    activeOrg && offerId
+      ? { explicitOrgId: activeOrg._id, offerId, pageSize: 20 }
+      : "skip"
+  );
+  const activityLogs = useQuery(
+    api.voucherAdminExports.listVoucherActivityLogs,
+    activeOrg && offerId
+      ? { explicitOrgId: activeOrg._id, entityId: offerId, limit: 10 }
+      : "skip"
+  );
+
+  const pauseOffer = useMutation(api.voucherOffers.pauseVoucherOffer);
+  const resumeOffer = useMutation(api.voucherOffers.resumeVoucherOffer);
 
   const triggerToast = (
     msg: string,
@@ -370,12 +204,377 @@ export function VoucherOfferDetailAnalyticsView({
     }
   };
 
-  const [salesRange, setSalesRange] = useState<"7d" | "30d" | "all">("30d");
-  const [usageGranularity, setUsageGranularity] = useState<"daily" | "weekly" | "monthly">("daily");
-  const [isPaused, setIsPaused] = useState(status.toLowerCase() === "paused");
+  const resolvedOffer = offerData?.offer;
+  const resolvedOfferName =
+    resolvedOffer?.customerDisplayName ||
+    resolvedOffer?.internalName ||
+    offerAnalytics?.offerName ||
+    offerName;
+  const resolvedStartDate = resolvedOffer?.validityConfig?.offerStartDate
+    ? formatShortDate(resolvedOffer.validityConfig.offerStartDate)
+    : startDate;
+  const resolvedEndDate = resolvedOffer?.validityConfig?.offerEndDate
+    ? formatShortDate(resolvedOffer.validityConfig.offerEndDate)
+    : endDate;
+  const resolvedCustomerPays = resolvedOffer
+    ? formatINRMinor(resolvedOffer.purchasePrice)
+    : customerPays;
+  const resolvedVoucherValue = resolvedOffer
+    ? formatINRMinor(resolvedOffer.totalVoucherValue)
+    : voucherValue;
+  const resolvedStatus =
+    offerData?.effectiveStatus || resolvedOffer?.status || offerAnalytics?.status || status;
 
-  const salesConfig = SALES_CHART_CONFIGS[salesRange];
-  const usageBars = USAGE_CHART_DATA[usageGranularity];
+  const [localPausedOverride, setLocalPausedOverride] = useState<boolean | null>(null);
+  const isPaused =
+    localPausedOverride !== null
+      ? localPausedOverride
+      : resolvedStatus.toLowerCase() === "paused";
+
+  // Section 1: Summary KPIs
+  const summaryKpis = useMemo(() => {
+    const sold = offerAnalytics?.totalVouchersSold ?? 0;
+    const revenue = offerAnalytics?.totalPurchaseRevenue ?? 0;
+    const issuedVal = offerAnalytics?.totalVoucherValueIssued ?? 0;
+    const redeemedVal = offerAnalytics?.totalRedeemedValue ?? 0;
+    const remaining = offerAnalytics?.remainingBalance ?? 0;
+    const unused = offerAnalytics?.unusedVouchers ?? 0;
+    const fullyUsed = offerAnalytics?.fullyRedeemedVouchers ?? 0;
+    const expired = offerAnalytics?.expiredVouchers ?? 0;
+    const totalIssuedCount =
+      unused +
+      (offerAnalytics?.partiallyRedeemedVouchers ?? 0) +
+      fullyUsed +
+      expired +
+      (offerAnalytics?.blockedVouchers ?? 0);
+
+    const pct = (n: number, d: number) => (d > 0 ? `${((n / d) * 100).toFixed(1)}%` : "0.0%");
+
+    return [
+      {
+        title: "Total Vouchers Sold",
+        icon: "confirmation_number",
+        value: String(sold),
+        badge: "Units purchased",
+      },
+      {
+        title: "Total Money Collected",
+        icon: "account_balance_wallet",
+        value: formatINRMinor(revenue),
+        badge: "Net revenue received",
+      },
+      {
+        title: "Total Voucher Value Issued",
+        icon: "loyalty",
+        value: formatINRMinor(issuedVal),
+        badge: "Face value liability",
+      },
+      {
+        title: "Total Value Redeemed",
+        icon: "redeem",
+        value: formatINRMinor(redeemedVal),
+        badge: `${pct(redeemedVal, issuedVal)} of issued value`,
+      },
+      {
+        title: "Remaining Voucher Balance",
+        icon: "savings",
+        value: formatINRMinor(remaining),
+        badge: "Active unredeemed",
+      },
+      {
+        title: "Available Vouchers",
+        icon: "check_circle",
+        value: String(unused),
+        badge: `${pct(unused, totalIssuedCount)} untouched`,
+      },
+      {
+        title: "Fully Used Vouchers",
+        icon: "task_alt",
+        value: String(fullyUsed),
+        badge: `${pct(fullyUsed, totalIssuedCount)} completed`,
+      },
+      {
+        title: "Expired Vouchers",
+        icon: "event_busy",
+        value: String(expired),
+        badge: `${pct(expired, totalIssuedCount)} lapsed`,
+        isError: true,
+      },
+    ];
+  }, [offerAnalytics]);
+
+  // Section 2: Sales Performance Chart Config
+  const salesConfig = useMemo(() => {
+    const series = salesTrend || [];
+    if (series.length === 0) {
+      return {
+        issuedD: "M 20 140 L 580 140",
+        collectedD: "M 20 145 L 580 145",
+        points: [{ cx: 20, cy: 140 }, { cx: 580, cy: 140 }],
+        labels: ["No data"],
+      };
+    }
+
+    const facePerUnit = resolvedOffer?.totalVoucherValue ?? 0;
+    const maxVal = Math.max(
+      1,
+      ...series.map((s) => Math.max(s.revenue, s.unitsSold * facePerUnit))
+    );
+    const stepX = series.length > 1 ? (580 - 20) / (series.length - 1) : 0;
+
+    const pts = series.map((s, idx) => {
+      const cx = series.length === 1 ? 300 : Math.round(20 + idx * stepX);
+      const issuedVal = facePerUnit > 0 ? s.unitsSold * facePerUnit : s.revenue;
+      const cyIssued = Math.round(145 - (issuedVal / maxVal) * 120);
+      const cyCollected = Math.round(145 - (s.revenue / maxVal) * 120);
+      return { cx, cy: cyIssued, cyCollected, label: s.date.slice(5) };
+    });
+
+    const issuedD = pts
+      .map((p, i) => `${i === 0 ? "M" : "L"} ${p.cx} ${p.cy}`)
+      .join(" ");
+    const collectedD = pts
+      .map((p, i) => `${i === 0 ? "M" : "L"} ${p.cx} ${p.cyCollected}`)
+      .join(" ");
+
+    return {
+      issuedD,
+      collectedD,
+      points: pts.map((p) => ({ cx: p.cx, cy: p.cy })),
+      labels: pts.slice(-5).map((p) => p.label),
+    };
+  }, [salesTrend, resolvedOffer]);
+
+  // Section 3: Redemption Performance Bar Chart
+  const usageBars = useMemo(() => {
+    const series = redemptionTrend || [];
+    if (series.length === 0) {
+      return [{ label: "—", valuePct: 0, countPct: 0 }];
+    }
+    const maxAmt = Math.max(1, ...series.map((s) => s.amountRedeemed));
+    const maxCnt = Math.max(1, ...series.map((s) => s.redemptionCount));
+    return series.slice(-7).map((s) => ({
+      label: s.date.slice(5),
+      valuePct: Math.max(5, Math.round((s.amountRedeemed / maxAmt) * 100)),
+      countPct: Math.max(5, Math.round((s.redemptionCount / maxCnt) * 100)),
+    }));
+  }, [redemptionTrend]);
+
+  // Section 4: Status Breakdown
+  const statusBreakdown = useMemo(() => {
+    const available = offerAnalytics?.unusedVouchers ?? 0;
+    const partial = offerAnalytics?.partiallyRedeemedVouchers ?? 0;
+    const full = offerAnalytics?.fullyRedeemedVouchers ?? 0;
+    const expired = offerAnalytics?.expiredVouchers ?? 0;
+    const blocked = offerAnalytics?.blockedVouchers ?? 0;
+    const total = available + partial + full + expired + blocked;
+    const circumference = 238.7;
+    const seg = (n: number) => (total > 0 ? (n / total) * circumference : 0);
+    const pct = (n: number) => (total > 0 ? `${((n / total) * 100).toFixed(1)}%` : "0.0%");
+
+    const availableLen = seg(available);
+    const partialLen = seg(partial);
+    const fullLen = seg(full);
+    const expiredLen = seg(expired);
+
+    return {
+      total,
+      available,
+      partial,
+      full,
+      expired,
+      blocked,
+      circumference,
+      availableLen,
+      partialLen,
+      fullLen,
+      expiredLen,
+      pct,
+    };
+  }, [offerAnalytics]);
+
+  // Section 5 & 6: Customer Insights & Gifting
+  const customerItems = customerInsights?.items || [];
+  const issuedItems = issuedVouchersData?.items || [];
+  const redemptionItems = redemptionsData?.items || [];
+  const branchItems = branchPerformance || [];
+  const activityItems = activityLogs || [];
+
+  const customerSummary = useMemo(() => {
+    const buyerCounts = new Map<string, { name: string; mobile: string; count: number; totalPaid: number; latestDate: number }>();
+    let giftCount = 0;
+    const recipients = new Set<string>();
+
+    for (const item of customerItems) {
+      const key = item.buyerPhone || item.buyerName;
+      const existing = buyerCounts.get(key);
+      if (existing) {
+        existing.count += 1;
+        existing.totalPaid += resolvedOffer?.purchasePrice ?? item.originalValue;
+        if (item.issuedAt > existing.latestDate) existing.latestDate = item.issuedAt;
+      } else {
+        buyerCounts.set(key, {
+          name: item.buyerName,
+          mobile: item.buyerPhone,
+          count: 1,
+          totalPaid: resolvedOffer?.purchasePrice ?? item.originalValue,
+          latestDate: item.issuedAt,
+        });
+      }
+      if (item.isGift) {
+        giftCount++;
+        if (item.recipientName) recipients.add(item.recipientName);
+      }
+    }
+
+    const buyers = Array.from(buyerCounts.values());
+    const uniqueBuyers = buyers.length;
+    const repeatBuyers = buyers.filter((b) => b.count > 1).length;
+    const totalRevenue = offerAnalytics?.totalPurchaseRevenue ?? 0;
+    const totalSold = offerAnalytics?.totalVouchersSold ?? 0;
+    const avgPurchase = totalSold > 0 ? Math.round(totalRevenue / totalSold) : (resolvedOffer?.purchasePrice ?? 0);
+
+    return {
+      uniqueBuyers,
+      repeatBuyers,
+      giftCount,
+      recipientCount: recipients.size,
+      avgPurchase,
+      rows: buyers.slice(0, 10),
+    };
+  }, [customerItems, offerAnalytics, resolvedOffer]);
+
+  const giftingRows = useMemo(
+    () => customerItems.filter((item) => item.isGift).slice(0, 10),
+    [customerItems]
+  );
+
+  // Section 8 & 9: Order Type & Channel breakdown from redemptions
+  const channelAndOrderStats = useMemo(() => {
+    let posCount = 0;
+    let posAmount = 0;
+    let qrCount = 0;
+    let qrAmount = 0;
+
+    let dineInCount = 0;
+    let dineInAmount = 0;
+    let takeawayCount = 0;
+    let takeawayAmount = 0;
+    let deliveryCount = 0;
+    let deliveryAmount = 0;
+
+    for (const r of redemptionItems) {
+      if (r.status !== "completed") continue;
+      const ch = (r.channel || "").toLowerCase();
+      if (ch.includes("qr")) {
+        qrCount++;
+        qrAmount += r.redeemedAmount;
+      } else {
+        posCount++;
+        posAmount += r.redeemedAmount;
+      }
+
+      const ot = ((r as any).orderType || r.channel || "").toLowerCase();
+      if (ot.includes("take")) {
+        takeawayCount++;
+        takeawayAmount += r.redeemedAmount;
+      } else if (ot.includes("deliv")) {
+        deliveryCount++;
+        deliveryAmount += r.redeemedAmount;
+      } else {
+        dineInCount++;
+        dineInAmount += r.redeemedAmount;
+      }
+    }
+
+    const totalChannel = posCount + qrCount;
+    const posPct = totalChannel > 0 ? Math.round((posCount / totalChannel) * 100) : 0;
+    const qrPct = totalChannel > 0 ? 100 - posPct : 0;
+
+    return {
+      posCount,
+      posAmount,
+      posPct,
+      qrCount,
+      qrAmount,
+      qrPct,
+      dineInCount,
+      dineInAmount,
+      takeawayCount,
+      takeawayAmount,
+      deliveryCount,
+      deliveryAmount,
+    };
+  }, [redemptionItems]);
+
+  // Section 13: Performance Insights
+  const performanceInsights = useMemo(() => {
+    const topBranch =
+      branchItems.length > 0
+        ? [...branchItems].sort((a, b) => b.totalRedeemedAmount - a.totalRedeemedAmount)[0]
+        : null;
+    const totalCompletedRedemptions = redemptionItems.filter((r) => r.status === "completed").length;
+    const totalRedeemedVal = offerAnalytics?.totalRedeemedValue ?? 0;
+    const avgRedemption =
+      totalCompletedRedemptions > 0 ? Math.round(totalRedeemedVal / totalCompletedRedemptions) : 0;
+    const remainingVal = offerAnalytics?.remainingBalance ?? 0;
+    const issuedVal = offerAnalytics?.totalVoucherValueIssued ?? 0;
+    const unusedPct = issuedVal > 0 ? ((remainingVal / issuedVal) * 100).toFixed(1) : "0.0";
+
+    const now = Date.now();
+    const fourteenDays = 14 * 86400000;
+    const approachingExpiry = issuedItems.filter(
+      (v) =>
+        v.expiresAt &&
+        v.expiresAt > now &&
+        v.expiresAt - now <= fourteenDays &&
+        v.remainingBalance > 0
+    ).length;
+
+    const topDay =
+      salesTrend && salesTrend.length > 0
+        ? [...salesTrend].sort((a, b) => b.unitsSold - a.unitsSold)[0]
+        : null;
+
+    return [
+      {
+        label: "Best-Selling Period",
+        headline: topDay ? topDay.date : "No sales yet",
+        subtext: topDay ? `${topDay.unitsSold} vouchers sold` : "Awaiting first purchase",
+      },
+      {
+        label: "Highest-Performing Branch",
+        headline: topBranch ? topBranch.branch : "No redemptions yet",
+        subtext: topBranch
+          ? `${formatINRMinor(topBranch.totalRedeemedAmount)} redeemed across ${topBranch.redemptionCount} orders`
+          : "Awaiting first redemption",
+      },
+      {
+        label: "Most Common Redemption Method",
+        headline:
+          channelAndOrderStats.posCount >= channelAndOrderStats.qrCount
+            ? `Cashier POS (${channelAndOrderStats.posPct}%)`
+            : `QR Ordering (${channelAndOrderStats.qrPct}%)`,
+        subtext: `${channelAndOrderStats.posCount + channelAndOrderStats.qrCount} total completed redemptions`,
+      },
+      {
+        label: "Average Redemption Amount",
+        headline: formatINRMinor(avgRedemption),
+        subtext: `Across ${totalCompletedRedemptions} total redemptions`,
+      },
+      {
+        label: "Unused Voucher Balance",
+        headline: formatINRMinor(remainingVal),
+        subtext: `${unusedPct}% of issued value still active`,
+      },
+      {
+        label: "Vouchers Approaching Expiry",
+        headline: `${approachingExpiry} Vouchers`,
+        subtext: "Expiring within next 14 days",
+        isWarning: approachingExpiry > 0,
+      },
+    ];
+  }, [branchItems, redemptionItems, offerAnalytics, issuedItems, salesTrend, channelAndOrderStats]);
 
   const handleBack = () => {
     if (onBackToDashboard) {
@@ -388,21 +587,77 @@ export function VoucherOfferDetailAnalyticsView({
   const handleExport = () => {
     if (onExportReport) {
       onExportReport();
-    } else {
-      triggerToast(`Exporting analytics report for ${offerName}...`, "info");
+    }
+    const rows: string[] = [
+      "Section,Field,Value",
+      `Summary,Offer Name,"${resolvedOfferName}"`,
+      `Summary,Status,${resolvedStatus}`,
+      `Summary,Total Vouchers Sold,${offerAnalytics?.totalVouchersSold ?? 0}`,
+      `Summary,Total Money Collected,${formatINRMinor(offerAnalytics?.totalPurchaseRevenue ?? 0)}`,
+      `Summary,Total Voucher Value Issued,${formatINRMinor(offerAnalytics?.totalVoucherValueIssued ?? 0)}`,
+      `Summary,Total Value Redeemed,${formatINRMinor(offerAnalytics?.totalRedeemedValue ?? 0)}`,
+      `Summary,Remaining Balance,${formatINRMinor(offerAnalytics?.remainingBalance ?? 0)}`,
+      "",
+      "Issued Vouchers,Voucher Code,Buyer,Recipient,Original Value,Redeemed,Remaining,Status",
+      ...issuedItems.map(
+        (v) =>
+          `Issued,${v.voucherCode},"${v.buyerName}","${v.recipientName || "Self"}",${formatINRMinor(v.originalValue)},${formatINRMinor(v.redeemedValue)},${formatINRMinor(v.remainingBalance)},${v.effectiveStatus}`
+      ),
+      "",
+      "Redemptions,Voucher Code,Customer,Order Number,Branch,Channel,Amount Used,Remaining Balance",
+      ...redemptionItems.map(
+        (r) =>
+          `Redemption,${r.voucherCode},"${r.redeemedByName}",${r.orderId || r.redemptionId},"${r.branch}",${r.channel},${formatINRMinor(r.redeemedAmount)},${formatINRMinor(r.remainingBalance)}`
+      ),
+    ];
+
+    if (typeof window !== "undefined" && typeof document !== "undefined") {
+      const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${offerId || "offer"}-analytics-report.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    if (!onExportReport) {
+      triggerToast(`Exported analytics report for ${resolvedOfferName}`, "success");
     }
   };
 
-  const handlePauseToggle = () => {
+  const handlePauseToggle = async () => {
     const nextState = !isPaused;
-    setIsPaused(nextState);
-    if (onTogglePause) {
-      onTogglePause();
+    if (activeOrg && offerId) {
+      try {
+        if (nextState) {
+          await pauseOffer({ offerIdOrDocId: offerId, explicitOrgId: activeOrg._id });
+        } else {
+          await resumeOffer({ offerIdOrDocId: offerId, explicitOrgId: activeOrg._id });
+        }
+        setLocalPausedOverride(nextState);
+        onTogglePause?.();
+        if (!onTogglePause) {
+          triggerToast(
+            nextState ? `${resolvedOfferName} paused` : `${resolvedOfferName} resumed`,
+            nextState ? "warning" : "success"
+          );
+        }
+      } catch (err: any) {
+        triggerToast(err?.message || "Failed to update offer status", "error");
+      }
     } else {
-      triggerToast(
-        nextState ? `${offerName} paused` : `${offerName} resumed`,
-        nextState ? "warning" : "success"
-      );
+      setLocalPausedOverride(nextState);
+      if (onTogglePause) {
+        onTogglePause();
+      } else {
+        triggerToast(
+          nextState ? `${resolvedOfferName} paused` : `${resolvedOfferName} resumed`,
+          nextState ? "warning" : "success"
+        );
+      }
     }
   };
 
@@ -410,7 +665,7 @@ export function VoucherOfferDetailAnalyticsView({
     if (onEditOffer) {
       onEditOffer();
     } else {
-      triggerToast(`Editing ${offerName}...`, "info");
+      triggerToast(`Editing ${resolvedOfferName}...`, "info");
     }
   };
 
@@ -443,25 +698,25 @@ export function VoucherOfferDetailAnalyticsView({
           </div>
 
           <h1 className="font-garamond text-2xl sm:text-3xl lg:text-4xl font-bold text-[#0c0a09] tracking-tight">
-            {offerName} – Analytics
+            {resolvedOfferName} – Analytics
           </h1>
 
           <div className="flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-xs text-[#5e5e5e] pt-0.5">
             <span className="flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[16px]">calendar_today</span>
-              <span>Start: <strong className="text-[#0c0a09] font-medium">{startDate}</strong></span>
+              <span>Start: <strong className="text-[#0c0a09] font-medium">{resolvedStartDate}</strong></span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[16px]">event</span>
-              <span>End: <strong className="text-[#0c0a09] font-medium">{endDate}</strong></span>
+              <span>End: <strong className="text-[#0c0a09] font-medium">{resolvedEndDate}</strong></span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[16px]">payments</span>
-              <span>Customer Pays: <strong className="text-[#0c0a09] font-medium font-mono">{customerPays}</strong></span>
+              <span>Customer Pays: <strong className="text-[#0c0a09] font-medium font-mono">{resolvedCustomerPays}</strong></span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[16px]">confirmation_number</span>
-              <span>Voucher Value: <strong className="text-[#0c0a09] font-medium font-mono">{voucherValue}</strong></span>
+              <span>Voucher Value: <strong className="text-[#0c0a09] font-medium font-mono">{resolvedVoucherValue}</strong></span>
             </span>
           </div>
         </div>
@@ -514,7 +769,7 @@ export function VoucherOfferDetailAnalyticsView({
           <span className="text-[11px] text-[#5e5e5e]">Updated 2 mins ago</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4.5">
-          {SUMMARY_KPIS.map((kpi, idx) => (
+          {summaryKpis.map((kpi, idx) => (
             <div
               key={idx}
               className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e7e5e4] shadow-xs flex flex-col justify-between gap-3 hover:shadow-md transition-shadow"
@@ -558,7 +813,7 @@ export function VoucherOfferDetailAnalyticsView({
                 02 • Sales Performance
               </span>
               <h2 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
-                {offerName} Sales
+                {resolvedOfferName} Sales
               </h2>
             </div>
             <div className="flex items-center gap-1 bg-[#faf8f5] p-1 rounded-xl border border-[#e7e5e4] self-start sm:self-auto">
@@ -637,7 +892,10 @@ export function VoucherOfferDetailAnalyticsView({
 
                 {/* X Axis Labels */}
                 {salesConfig.labels.map((lbl, i) => {
-                  const x = 20 + i * ((580 - 20) / (salesConfig.labels.length - 1));
+                  const x =
+                    salesConfig.labels.length > 1
+                      ? 20 + i * ((580 - 20) / (salesConfig.labels.length - 1))
+                      : 20;
                   return (
                     <text
                       key={i}
@@ -727,60 +985,60 @@ export function VoucherOfferDetailAnalyticsView({
               04 • Voucher Status Breakdown
             </span>
             <h2 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
-              Distribution of 120 Issued Vouchers
+              Distribution of {statusBreakdown.total} Issued Vouchers
             </h2>
           </div>
           <div className="flex flex-col sm:flex-row items-center gap-6">
             <div className="relative w-40 h-40 shrink-0">
               <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
                 <circle cx="50" cy="50" fill="none" r="38" stroke="#faf8f5" strokeWidth="14" />
-                {/* Available 43.3% */}
+                {/* Available */}
                 <circle
                   cx="50"
                   cy="50"
                   fill="none"
                   r="38"
                   stroke="#0c0a09"
-                  strokeDasharray="103.4 238.7"
+                  strokeDasharray={`${statusBreakdown.availableLen.toFixed(1)} ${statusBreakdown.circumference}`}
                   strokeDashoffset="0"
                   strokeWidth="14"
                 />
-                {/* Partially Used 28.3% */}
+                {/* Partially Used */}
                 <circle
                   cx="50"
                   cy="50"
                   fill="none"
                   r="38"
                   stroke="#5e5e5e"
-                  strokeDasharray="67.5 238.7"
-                  strokeDashoffset="-103.4"
+                  strokeDasharray={`${statusBreakdown.partialLen.toFixed(1)} ${statusBreakdown.circumference}`}
+                  strokeDashoffset={(-statusBreakdown.availableLen).toFixed(1)}
                   strokeWidth="14"
                 />
-                {/* Fully Used 23.3% */}
+                {/* Fully Used */}
                 <circle
                   cx="50"
                   cy="50"
                   fill="none"
                   r="38"
                   stroke="#928c8a"
-                  strokeDasharray="55.6 238.7"
-                  strokeDashoffset="-170.9"
+                  strokeDasharray={`${statusBreakdown.fullLen.toFixed(1)} ${statusBreakdown.circumference}`}
+                  strokeDashoffset={(-(statusBreakdown.availableLen + statusBreakdown.partialLen)).toFixed(1)}
                   strokeWidth="14"
                 />
-                {/* Expired 3.3% */}
+                {/* Expired */}
                 <circle
                   cx="50"
                   cy="50"
                   fill="none"
                   r="38"
                   stroke="#ba1a1a"
-                  strokeDasharray="7.9 238.7"
-                  strokeDashoffset="-226.5"
+                  strokeDasharray={`${statusBreakdown.expiredLen.toFixed(1)} ${statusBreakdown.circumference}`}
+                  strokeDashoffset={(-(statusBreakdown.availableLen + statusBreakdown.partialLen + statusBreakdown.fullLen)).toFixed(1)}
                   strokeWidth="14"
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09]">120</span>
+                <span className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09]">{statusBreakdown.total}</span>
                 <span className="text-[11px] text-[#5e5e5e]">Total</span>
               </div>
             </div>
@@ -792,7 +1050,7 @@ export function VoucherOfferDetailAnalyticsView({
                   <span className="text-[#0c0a09]">Available</span>
                 </span>
                 <span className="font-semibold text-[#0c0a09]">
-                  52 <span className="text-[#5e5e5e] font-normal">(43.3%)</span>
+                  {statusBreakdown.available} <span className="text-[#5e5e5e] font-normal">({statusBreakdown.pct(statusBreakdown.available)})</span>
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -801,7 +1059,7 @@ export function VoucherOfferDetailAnalyticsView({
                   <span className="text-[#0c0a09]">Partially Used</span>
                 </span>
                 <span className="font-semibold text-[#0c0a09]">
-                  34 <span className="text-[#5e5e5e] font-normal">(28.3%)</span>
+                  {statusBreakdown.partial} <span className="text-[#5e5e5e] font-normal">({statusBreakdown.pct(statusBreakdown.partial)})</span>
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -810,7 +1068,7 @@ export function VoucherOfferDetailAnalyticsView({
                   <span className="text-[#0c0a09]">Fully Used</span>
                 </span>
                 <span className="font-semibold text-[#0c0a09]">
-                  28 <span className="text-[#5e5e5e] font-normal">(23.3%)</span>
+                  {statusBreakdown.full} <span className="text-[#5e5e5e] font-normal">({statusBreakdown.pct(statusBreakdown.full)})</span>
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -819,16 +1077,16 @@ export function VoucherOfferDetailAnalyticsView({
                   <span className="text-[#ba1a1a]">Expired</span>
                 </span>
                 <span className="font-semibold text-[#ba1a1a]">
-                  4 <span className="font-normal">(3.3%)</span>
+                  {statusBreakdown.expired} <span className="font-normal">({statusBreakdown.pct(statusBreakdown.expired)})</span>
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#e7e5e4]"></span>
-                  <span className="text-[#5e5e5e]">Cancelled</span>
+                  <span className="text-[#5e5e5e]">Blocked</span>
                 </span>
                 <span className="font-semibold text-[#5e5e5e]">
-                  2 <span className="font-normal">(1.7%)</span>
+                  {statusBreakdown.blocked} <span className="font-normal">({statusBreakdown.pct(statusBreakdown.blocked)})</span>
                 </span>
               </div>
             </div>
@@ -852,12 +1110,14 @@ export function VoucherOfferDetailAnalyticsView({
                   <span className="material-symbols-outlined text-[18px] text-[#5e5e5e]">point_of_sale</span>
                   Cashier POS Redemptions
                 </span>
-                <span className="font-bold text-[#0c0a09]">64%</span>
+                <span className="font-bold text-[#0c0a09]">{channelAndOrderStats.posPct}%</span>
               </div>
               <div className="w-full h-3 bg-[#faf8f5] border border-[#e7e5e4] rounded-full overflow-hidden">
-                <div className="h-full bg-[#0c0a09] rounded-full" style={{ width: "64%" }}></div>
+                <div className="h-full bg-[#0c0a09] rounded-full" style={{ width: `${channelAndOrderStats.posPct}%` }}></div>
               </div>
-              <span className="text-[11px] text-[#5e5e5e]">58 redemptions • ₹1,28,000</span>
+              <span className="text-[11px] text-[#5e5e5e]">
+                {channelAndOrderStats.posCount} redemptions • {formatINRMinor(channelAndOrderStats.posAmount)}
+              </span>
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -866,12 +1126,14 @@ export function VoucherOfferDetailAnalyticsView({
                   <span className="material-symbols-outlined text-[18px] text-[#5e5e5e]">qr_code_scanner</span>
                   QR Ordering Redemptions
                 </span>
-                <span className="font-bold text-[#0c0a09]">36%</span>
+                <span className="font-bold text-[#0c0a09]">{channelAndOrderStats.qrPct}%</span>
               </div>
               <div className="w-full h-3 bg-[#faf8f5] border border-[#e7e5e4] rounded-full overflow-hidden">
-                <div className="h-full bg-[#5e5e5e] rounded-full" style={{ width: "36%" }}></div>
+                <div className="h-full bg-[#5e5e5e] rounded-full" style={{ width: `${channelAndOrderStats.qrPct}%` }}></div>
               </div>
-              <span className="text-[11px] text-[#5e5e5e]">32 redemptions • ₹72,000</span>
+              <span className="text-[11px] text-[#5e5e5e]">
+                {channelAndOrderStats.qrCount} redemptions • {formatINRMinor(channelAndOrderStats.qrAmount)}
+              </span>
             </div>
           </div>
           <div className="p-3 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] text-xs text-[#5e5e5e]">
@@ -890,23 +1152,23 @@ export function VoucherOfferDetailAnalyticsView({
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Unique Buyers</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">104</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{customerSummary.uniqueBuyers}</div>
             </div>
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Repeat Buyers</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">16</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{customerSummary.repeatBuyers}</div>
             </div>
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Purchased as Gifts</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">48</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{giftingAnalytics?.totalGiftedVouchers ?? customerSummary.giftCount}</div>
             </div>
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Gift Recipients</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">45</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{customerSummary.recipientCount}</div>
             </div>
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs col-span-2 sm:col-span-1">
               <span className="text-[11px] text-[#5e5e5e]">Avg. Purchase Value</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">₹4,500</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{formatINRMinor(customerSummary.avgPurchase)}</div>
             </div>
           </div>
 
@@ -923,24 +1185,32 @@ export function VoucherOfferDetailAnalyticsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e7e5e4]/60">
-                {CUSTOMER_PURCHASES.map((cp, idx) => (
-                  <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
-                    <td className="py-3 px-4 font-semibold text-[#0c0a09]">{cp.name}</td>
-                    <td className="py-3 px-4 font-mono text-[#5e5e5e]">{cp.mobile}</td>
-                    <td className="py-3 px-4">{cp.purchased}</td>
-                    <td className="py-3 px-4 font-mono font-medium text-[#0c0a09]">{cp.totalPaid}</td>
-                    <td className="py-3 px-4 text-[#5e5e5e]">{cp.date}</td>
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onShowToast?.(`Viewing details for ${cp.name}`, "info")}
-                        className="text-[#0c0a09] font-medium hover:underline cursor-pointer"
-                      >
-                        View
-                      </button>
+                {customerSummary.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 px-4 text-center text-xs text-[#5e5e5e]">
+                      No customer purchases recorded for this offer yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  customerSummary.rows.map((cp, idx) => (
+                    <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
+                      <td className="py-3 px-4 font-semibold text-[#0c0a09]">{cp.name}</td>
+                      <td className="py-3 px-4 font-mono text-[#5e5e5e]">{cp.mobile}</td>
+                      <td className="py-3 px-4">{cp.count}</td>
+                      <td className="py-3 px-4 font-mono font-medium text-[#0c0a09]">{formatINRMinor(cp.totalPaid)}</td>
+                      <td className="py-3 px-4 text-[#5e5e5e]">{formatShortDate(cp.latestDate)}</td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onShowToast?.(`Viewing details for ${cp.name}`, "info")}
+                          className="text-[#0c0a09] font-medium hover:underline cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -954,19 +1224,19 @@ export function VoucherOfferDetailAnalyticsView({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Total Gifted Vouchers</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">48</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{giftingAnalytics?.totalGiftedVouchers ?? 0}</div>
             </div>
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Purchased for Self</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">72</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{giftingAnalytics?.purchasedForSelf ?? 0}</div>
             </div>
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Total Recipients</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">45</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{customerSummary.recipientCount}</div>
             </div>
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs">
               <span className="text-[11px] text-[#5e5e5e]">Gifted Vouchers Redeemed</span>
-              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">29</div>
+              <div className="font-garamond text-xl sm:text-2xl font-bold text-[#0c0a09] mt-1">{giftingAnalytics?.giftedVouchersRedeemed ?? 0}</div>
             </div>
           </div>
 
@@ -983,20 +1253,31 @@ export function VoucherOfferDetailAnalyticsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e7e5e4]/60">
-                {GIFTING_LIST.map((gift, idx) => (
-                  <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
-                    <td className="py-3 px-4 font-semibold text-[#0c0a09]">{gift.buyer}</td>
-                    <td className="py-3 px-4 text-[#0c0a09]">{gift.recipient}</td>
-                    <td className="py-3 px-4 font-mono text-[#5e5e5e]">{gift.recipientMobile}</td>
-                    <td className="py-3 px-4 font-mono text-xs">{gift.code}</td>
-                    <td className="py-3 px-4 text-[#5e5e5e]">{gift.date}</td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${gift.statusClass}`}>
-                        {gift.status}
-                      </span>
+                {giftingRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 px-4 text-center text-xs text-[#5e5e5e]">
+                      No gifted vouchers recorded for this offer yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  giftingRows.map((gift, idx) => {
+                    const st = formatStatusLabel(gift.status);
+                    return (
+                      <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
+                        <td className="py-3 px-4 font-semibold text-[#0c0a09]">{gift.buyerName}</td>
+                        <td className="py-3 px-4 text-[#0c0a09]">{gift.recipientName || "—"}</td>
+                        <td className="py-3 px-4 font-mono text-[#5e5e5e]">{gift.buyerPhone}</td>
+                        <td className="py-3 px-4 font-mono text-xs">{gift.voucherCode}</td>
+                        <td className="py-3 px-4 text-[#5e5e5e]">{formatShortDate(gift.issuedAt)}</td>
+                        <td className="py-3 px-4">
+                          <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${st.badgeClass}`}>
+                            {st.label}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -1021,15 +1302,23 @@ export function VoucherOfferDetailAnalyticsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e7e5e4]/60">
-                {BRANCH_BREAKDOWNS.map((br, idx) => (
-                  <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
-                    <td className="py-3 px-4 font-semibold text-[#0c0a09]">{br.branch}</td>
-                    <td className="py-3 px-4">{br.redeemed}</td>
-                    <td className="py-3 px-4 font-mono font-medium text-[#0c0a09]">{br.amountUsed}</td>
-                    <td className="py-3 px-4 text-[#5e5e5e]">{br.customers}</td>
-                    <td className="py-3 px-4 font-mono text-[#5e5e5e]">{br.avgUsage}</td>
+                {branchItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 px-4 text-center text-xs text-[#5e5e5e]">
+                      No branch redemptions recorded yet.
+                    </td>
                   </tr>
-                ))}
+                ) : (
+                  branchItems.map((br, idx) => (
+                    <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
+                      <td className="py-3 px-4 font-semibold text-[#0c0a09]">{br.branch}</td>
+                      <td className="py-3 px-4">{br.redemptionCount}</td>
+                      <td className="py-3 px-4 font-mono font-medium text-[#0c0a09]">{formatINRMinor(br.totalRedeemedAmount)}</td>
+                      <td className="py-3 px-4 text-[#5e5e5e]">{br.uniqueCustomersCount}</td>
+                      <td className="py-3 px-4 font-mono text-[#5e5e5e]">{formatINRMinor(br.averageRedemptionAmount)}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1047,10 +1336,10 @@ export function VoucherOfferDetailAnalyticsView({
                 </div>
                 <div>
                   <div className="text-xs sm:text-sm font-semibold text-[#0c0a09]">Dine-in</div>
-                  <div className="text-[11px] text-[#5e5e5e]">62 redemptions</div>
+                  <div className="text-[11px] text-[#5e5e5e]">{channelAndOrderStats.dineInCount} redemptions</div>
                 </div>
               </div>
-              <div className="font-garamond text-base sm:text-lg font-bold text-[#0c0a09]">₹1,42,000</div>
+              <div className="font-garamond text-base sm:text-lg font-bold text-[#0c0a09]">{formatINRMinor(channelAndOrderStats.dineInAmount)}</div>
             </div>
 
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs flex items-center justify-between">
@@ -1060,10 +1349,10 @@ export function VoucherOfferDetailAnalyticsView({
                 </div>
                 <div>
                   <div className="text-xs sm:text-sm font-semibold text-[#0c0a09]">Takeaway</div>
-                  <div className="text-[11px] text-[#5e5e5e]">18 redemptions</div>
+                  <div className="text-[11px] text-[#5e5e5e]">{channelAndOrderStats.takeawayCount} redemptions</div>
                 </div>
               </div>
-              <div className="font-garamond text-base sm:text-lg font-bold text-[#0c0a09]">₹38,000</div>
+              <div className="font-garamond text-base sm:text-lg font-bold text-[#0c0a09]">{formatINRMinor(channelAndOrderStats.takeawayAmount)}</div>
             </div>
 
             <div className="bg-white rounded-2xl p-4 border border-[#e7e5e4] shadow-xs flex items-center justify-between">
@@ -1073,10 +1362,10 @@ export function VoucherOfferDetailAnalyticsView({
                 </div>
                 <div>
                   <div className="text-xs sm:text-sm font-semibold text-[#0c0a09]">Delivery</div>
-                  <div className="text-[11px] text-[#5e5e5e]">10 redemptions</div>
+                  <div className="text-[11px] text-[#5e5e5e]">{channelAndOrderStats.deliveryCount} redemptions</div>
                 </div>
               </div>
-              <div className="font-garamond text-base sm:text-lg font-bold text-[#0c0a09]">₹20,000</div>
+              <div className="font-garamond text-base sm:text-lg font-bold text-[#0c0a09]">{formatINRMinor(channelAndOrderStats.deliveryAmount)}</div>
             </div>
           </div>
         </div>
@@ -1088,7 +1377,9 @@ export function VoucherOfferDetailAnalyticsView({
           <span className="text-[10px] uppercase font-bold text-[#5e5e5e] tracking-wider">
             10 • Issued Voucher List
           </span>
-          <span className="text-[11px] text-[#5e5e5e]">Showing 4 of 120 vouchers</span>
+          <span className="text-[11px] text-[#5e5e5e]">
+            Showing {issuedItems.length} of {issuedVouchersData?.total ?? issuedItems.length} vouchers
+          </span>
         </div>
         <div className="bg-white rounded-2xl border border-[#e7e5e4] shadow-xs overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs sm:text-sm">
@@ -1106,23 +1397,34 @@ export function VoucherOfferDetailAnalyticsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e7e5e4]/60">
-              {ISSUED_VOUCHERS.map((vch, idx) => (
-                <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
-                  <td className="py-3 px-4 font-mono text-xs font-semibold text-[#0c0a09]">{vch.code}</td>
-                  <td className="py-3 px-4 text-[#0c0a09]">{vch.purchasedBy}</td>
-                  <td className="py-3 px-4 text-[#5e5e5e]">{vch.giftedTo}</td>
-                  <td className="py-3 px-4 font-mono">{vch.originalValue}</td>
-                  <td className="py-3 px-4 font-mono text-[#5e5e5e]">{vch.amountUsed}</td>
-                  <td className="py-3 px-4 font-mono font-semibold text-[#0c0a09]">{vch.remaining}</td>
-                  <td className="py-3 px-4 text-[#5e5e5e]">{vch.purchaseDate}</td>
-                  <td className="py-3 px-4 text-[#5e5e5e]">{vch.expiryDate}</td>
-                  <td className="py-3 px-4">
-                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${vch.badgeClass}`}>
-                      {vch.status}
-                    </span>
+              {issuedItems.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-6 px-4 text-center text-xs text-[#5e5e5e]">
+                    No vouchers issued for this offer yet.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                issuedItems.map((vch, idx) => {
+                  const st = formatStatusLabel(vch.effectiveStatus || vch.status);
+                  return (
+                    <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-[#0c0a09]">{vch.voucherCode}</td>
+                      <td className="py-3 px-4 text-[#0c0a09]">{vch.buyerName}</td>
+                      <td className="py-3 px-4 text-[#5e5e5e]">{vch.isGift ? vch.recipientName || "Recipient" : "Self"}</td>
+                      <td className="py-3 px-4 font-mono">{formatINRMinor(vch.originalValue)}</td>
+                      <td className="py-3 px-4 font-mono text-[#5e5e5e]">{formatINRMinor(vch.redeemedValue)}</td>
+                      <td className="py-3 px-4 font-mono font-semibold text-[#0c0a09]">{formatINRMinor(vch.remainingBalance)}</td>
+                      <td className="py-3 px-4 text-[#5e5e5e]">{formatShortDate(vch.issuedAt)}</td>
+                      <td className="py-3 px-4 text-[#5e5e5e]">{vch.expiresAt ? formatShortDate(vch.expiresAt) : "Never"}</td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${st.badgeClass}`}>
+                          {st.label}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -1148,18 +1450,26 @@ export function VoucherOfferDetailAnalyticsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e7e5e4]/60">
-              {REDEMPTION_HISTORY.map((rh, idx) => (
-                <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
-                  <td className="py-3 px-4 font-mono text-xs font-semibold text-[#0c0a09]">{rh.code}</td>
-                  <td className="py-3 px-4 text-[#0c0a09]">{rh.customer}</td>
-                  <td className="py-3 px-4 font-mono text-[#5e5e5e]">{rh.orderNo}</td>
-                  <td className="py-3 px-4 text-[#0c0a09]">{rh.branch}</td>
-                  <td className="py-3 px-4 text-[#5e5e5e]">{rh.orderType}</td>
-                  <td className="py-3 px-4 font-mono font-semibold text-[#0c0a09]">{rh.amountUsed}</td>
-                  <td className="py-3 px-4 font-mono text-[#5e5e5e]">{rh.remaining}</td>
-                  <td className="py-3 px-4 text-[#5e5e5e]">{rh.dateTime}</td>
+              {redemptionItems.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-6 px-4 text-center text-xs text-[#5e5e5e]">
+                    No redemptions recorded for this offer yet.
+                  </td>
                 </tr>
-              ))}
+              ) : (
+                redemptionItems.map((rh, idx) => (
+                  <tr key={idx} className="hover:bg-[#faf8f5] transition-colors">
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-[#0c0a09]">{rh.voucherCode}</td>
+                    <td className="py-3 px-4 text-[#0c0a09]">{rh.redeemedByName}</td>
+                    <td className="py-3 px-4 font-mono text-[#5e5e5e]">{rh.orderId || rh.redemptionId}</td>
+                    <td className="py-3 px-4 text-[#0c0a09]">{rh.branch}</td>
+                    <td className="py-3 px-4 text-[#5e5e5e]">{(rh as any).orderType || rh.channel}</td>
+                    <td className="py-3 px-4 font-mono font-semibold text-[#0c0a09]">{formatINRMinor(rh.redeemedAmount)}</td>
+                    <td className="py-3 px-4 font-mono text-[#5e5e5e]">{formatINRMinor(rh.remainingBalance)}</td>
+                    <td className="py-3 px-4 text-[#5e5e5e]">{formatDateTime(rh.redeemedAt)}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1173,16 +1483,20 @@ export function VoucherOfferDetailAnalyticsView({
             12 • Offer Activity History
           </span>
           <div className="flex flex-col gap-4 relative pl-3 border-l-2 border-[#e7e5e4] ml-2">
-            {ACTIVITY_TIMELINE.map((act, idx) => (
-              <div key={idx} className="flex flex-col gap-0.5 relative">
-                <span className="absolute -left-[19px] top-1 w-3 h-3 rounded-full bg-white border-2 border-[#0c0a09]"></span>
-                <div className="flex items-center justify-between text-xs sm:text-sm">
-                  <span className="font-semibold text-[#0c0a09]">{act.title}</span>
-                  <span className="text-[11px] text-[#5e5e5e]">{act.time}</span>
+            {activityItems.length === 0 ? (
+              <div className="text-xs text-[#5e5e5e] py-2">No activity logs recorded yet.</div>
+            ) : (
+              activityItems.map((act, idx) => (
+                <div key={idx} className="flex flex-col gap-0.5 relative">
+                  <span className="absolute -left-[19px] top-1 w-3 h-3 rounded-full bg-white border-2 border-[#0c0a09]"></span>
+                  <div className="flex items-center justify-between text-xs sm:text-sm">
+                    <span className="font-semibold text-[#0c0a09]">{formatActionLabel(act.action)}</span>
+                    <span className="text-[11px] text-[#5e5e5e]">{formatDateTime(act.timestamp)}</span>
+                  </div>
+                  <span className="text-xs text-[#5e5e5e]">By {act.actorName || act.actorUserId}</span>
                 </div>
-                <span className="text-xs text-[#5e5e5e]">{act.actor}</span>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
@@ -1192,7 +1506,7 @@ export function VoucherOfferDetailAnalyticsView({
             13 • Performance Insights
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-            {PERFORMANCE_INSIGHTS.map((ins, idx) => (
+            {performanceInsights.map((ins, idx) => (
               <div
                 key={idx}
                 className={`rounded-2xl p-4 border shadow-xs flex flex-col gap-1 ${

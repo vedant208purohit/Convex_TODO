@@ -324,8 +324,55 @@ export const requestCashierVoucherRedemptionOtp = mutation({
       throw new Error("Cannot redeem an expired voucher.");
     }
 
+    // Enforce organization-level voucher policy & offer redemption limits
+    const [orgSettings, offer] = await Promise.all([
+      ctx.db
+        .query("voucherModuleSettings")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .first(),
+      ctx.db.get(voucher.offerDocId),
+    ]);
+    const policy = orgSettings?.policyConfig;
+    if (orgSettings && orgSettings.status !== "active") {
+      throw new Error("Vouchers & Gift Cards module is not active for this store.");
+    }
+    if (policy?.usageType === "single" && (voucher.redemptionCount || 0) > 0) {
+      throw new Error("Single-use voucher has already been redeemed.");
+    }
+    const allowOverrides = policy?.allowCampaignOverrides ?? true;
+
+    const minBillPaise =
+      allowOverrides && offer?.redemptionConfig.minimumOrderValue
+        ? offer.redemptionConfig.minimumOrderValue
+        : policy?.minBillRequirementPaise || 0;
+
+    if (minBillPaise > 0 && args.orderTotalMinorUnits < minBillPaise) {
+      throw new Error(
+        `Minimum bill of ${(minBillPaise / 100).toFixed(2)} required to redeem this voucher.`
+      );
+    }
+
+    const maxCapPaise =
+      allowOverrides && offer?.redemptionConfig.maximumRedemptionAmountPerOrder
+        ? offer.redemptionConfig.maximumRedemptionAmountPerOrder
+        : policy?.maxPerOrderUsagePaise || 0;
+
     // Calculate maximum permitted deduction
-    const maxRedeem = Math.min(voucher.remainingBalance, args.orderTotalMinorUnits);
+    let maxRedeem = Math.min(voucher.remainingBalance, args.orderTotalMinorUnits);
+    if (maxCapPaise > 0) {
+      maxRedeem = Math.min(maxRedeem, maxCapPaise);
+    }
+
+    const allowPartial =
+      orgSettings?.enabledFunctionality?.partialRedemption ??
+      policy?.allowPartialRedemption ??
+      true;
+    if (!allowPartial && voucher.remainingBalance > args.orderTotalMinorUnits) {
+      throw new Error(
+        "Partial redemption is disabled; order total must cover the full voucher balance."
+      );
+    }
+
     const targetRedeem = args.requestedRedeemAmount
       ? Math.min(args.requestedRedeemAmount, maxRedeem)
       : maxRedeem;
@@ -536,6 +583,31 @@ export const commitVoucherRedemptionForOrder = mutation({
 
       status: "completed",
       redeemedAt: now,
+      createdAt: now,
+    });
+
+    // Insert authoritative ledger entry
+    await ctx.db.insert("voucherLedgerEntries", {
+      organizationId: org._id,
+      entryId: `VLE-${now}-${Math.floor(1000 + Math.random() * 9000)}`,
+      voucherCode: voucher.voucherCode,
+      voucherDocId: voucher._id,
+      offerId: voucher.offerId,
+      offerDocId: voucher.offerDocId,
+      transactionType: newRemainingBalance === 0 ? "redemption" : "partial_redemption",
+      amount: -reservation.reservedAmount,
+      previousBalance: voucher.remainingBalance,
+      balanceAfter: newRemainingBalance,
+      currency: voucher.currency,
+      channel: "POS",
+      orderId: args.orderId,
+      redemptionId,
+      actorCustomerId: voucher.currentOwnerCustomerId,
+      actorPhone: reservation.customerPhone || voucher.currentOwnerPhone,
+      actorName: voucher.currentOwnerName,
+      actorUserId: args.cashierUserId,
+      actorRole: "cashier",
+      timestamp: now,
       createdAt: now,
     });
 

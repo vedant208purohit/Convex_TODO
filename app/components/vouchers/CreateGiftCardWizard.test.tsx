@@ -1,7 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { getFunctionName } from "convex/server";
 import { CreateGiftCardWizard } from "./CreateGiftCardWizard";
+
+let mockSearchParams = new URLSearchParams();
+let mockQueryHandler: (fnName: string, args: any) => any = () => undefined;
 
 // Mock next/navigation
 vi.mock("next/navigation", () => ({
@@ -10,8 +14,24 @@ vi.mock("next/navigation", () => ({
     replace: vi.fn(),
     prefetch: vi.fn(),
   }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => mockSearchParams,
   usePathname: () => "/vouchers-gift-cards/create",
+}));
+
+// Mock convex/react
+vi.mock("convex/react", () => ({
+  useQuery: vi.fn((queryKey, args) => {
+    if (args === "skip") return undefined;
+    let fnName = "";
+    try {
+      fnName = getFunctionName(queryKey);
+    } catch {
+      fnName = String(queryKey);
+    }
+    return mockQueryHandler(fnName, args);
+  }),
+  useMutation: vi.fn(() => vi.fn(async () => ({ success: true, offerId: "VO-1001" }))),
+  useAction: vi.fn(() => vi.fn(async () => ({}))),
 }));
 
 // Mock PosShell to simplify rendering
@@ -22,6 +42,23 @@ vi.mock("../PosShell", () => ({
 }));
 
 describe("CreateGiftCardWizard", () => {
+  beforeEach(() => {
+    mockSearchParams = new URLSearchParams();
+    mockQueryHandler = (fnName) => {
+      if (fnName === "organizations:list") {
+        return [{ _id: "org_1", name: "Ristori de l'Alma", currency: "INR" }];
+      }
+      if (fnName === "voucherModule:getOrganizationVoucherSettings") {
+        return {
+          status: "active",
+          defaultValidityType: "relative",
+          defaultValidityDays: 365,
+          defaultPartialRedemption: true,
+        };
+      }
+      return undefined;
+    };
+  });
   it("renders wizard header, breadcrumbs and stepper", () => {
     const html = renderToStaticMarkup(<CreateGiftCardWizard />);
 
@@ -44,22 +81,36 @@ describe("CreateGiftCardWizard", () => {
     expect(html).toContain("Celebration");
   });
 
-  it("renders audience and gifting options on Step 1", () => {
+  it("renders audience and gifting options on Step 1 with Selected Customers Only marked Coming Soon", () => {
     const html = renderToStaticMarkup(<CreateGiftCardWizard initialStep={1} />);
 
     expect(html).toContain("Who Can Purchase?");
     expect(html).toContain("Everyone (Publicly Available)");
     expect(html).toContain("Selected Customers Only");
+    expect(html).toContain("Coming Soon");
     expect(html).toContain("Gifting Options &amp; Delivery");
     expect(html).toContain("Buy for Myself");
     expect(html).toContain("Gift to Someone Else");
     expect(html).toContain("Allow Both");
   });
 
-  it("renders Step 1 live preview card", () => {
+  it("renders Step 1 artwork upload input and Curated PREST Presets grid", () => {
+    const html = renderToStaticMarkup(<CreateGiftCardWizard initialStep={1} />);
+
+    expect(html).toContain("type=\"file\"");
+    expect(html).toContain("Upload custom image");
+    expect(html).toContain("Curated PREST Presets");
+    expect(html).toContain("data-testid=\"prest-preset-grid\"");
+    expect(html).toContain("Michelin Gold");
+    expect(html).toContain("Classic Linen");
+    expect(html).toContain("Sommelier Reserve");
+  });
+
+  it("renders Step 1 live preview card without clipping and with Full Preview button", () => {
     const html = renderToStaticMarkup(<CreateGiftCardWizard initialStep={1} />);
 
     expect(html).toContain("Live Gift Card Preview");
+    expect(html).toContain("Full Preview");
     expect(html).toContain("RISTORI DE L&#x27;ALMA");
     expect(html).toContain("RA-••••-8942-VAL");
     expect(html).toContain("Dynamic Visual Sync");
@@ -90,6 +141,9 @@ describe("CreateGiftCardWizard", () => {
     expect(html).toContain("Dates &amp; Limits Summary");
     expect(html).toContain("Regulatory Compliance");
     expect(html).toContain("Reserve Bank directives");
+    expect(html).not.toContain("Per-offer validity overrides are locked");
+    expect(html).not.toContain("Per-customer purchase limit configuration is locked");
+    expect(html).toContain("Automated guest alerts and notification triggers are disabled");
     expect(html).toContain("Continue to Review &amp; Publish");
   });
 
@@ -115,9 +169,39 @@ describe("CreateGiftCardWizard", () => {
     expect(html).toContain("8 / 8 READY");
     expect(html).toContain("SECTION 06");
     expect(html).toContain("Live Pass Simulation");
-    expect(html).toContain("GTS RESTAURANT • PREST");
+    expect(html).toContain("RISTORI DE L&#x27;ALMA • PREST");
     expect(html).toContain("GC-88219");
     expect(html).toContain("Schedule Offer");
     expect(html).toContain("Publish Now");
+  });
+
+  it("queries existing offer when edit search param is provided", () => {
+    mockSearchParams = new URLSearchParams("edit=VO-999");
+    const queriedFns: string[] = [];
+    mockQueryHandler = (fnName) => {
+      queriedFns.push(fnName);
+      if (fnName === "organizations:list") {
+        return [{ _id: "org_1", name: "GTS Restaurant", currency: "INR" }];
+      }
+      if (fnName === "voucherOffers:getVoucherOffer") {
+        return {
+          offer: {
+            offerId: "VO-999",
+            internalName: "Festive Dining Pass",
+            customerDisplayName: "Festive Dining Pass",
+            category: "gift",
+            status: "draft",
+            purchasePrice: 200000,
+            totalVoucherValue: 250000,
+          },
+        };
+      }
+      return undefined;
+    };
+
+    const html = renderToStaticMarkup(<CreateGiftCardWizard initialStep={4} />);
+    expect(queriedFns).toContain("voucherOffers:getVoucherOffer");
+    expect(html).toContain("Offer ID: VO-999");
+    expect(html).toContain("GTS RESTAURANT • PREST");
   });
 });

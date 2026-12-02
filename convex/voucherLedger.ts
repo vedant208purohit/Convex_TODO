@@ -61,7 +61,58 @@ export const getUnifiedCustomerVoucherLedger = query({
       }
     }
 
-    const relevantEntries = Array.from(entriesMap.values());
+    // 3. Reconcile any completed voucherRedemptions that were committed via orders/cashier without a ledger row
+    const [orgRedemptions, orgOffers, orgPurchases] = await Promise.all([
+      ctx.db
+        .query("voucherRedemptions")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db
+        .query("voucherOffers")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db
+        .query("voucherPurchases")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+    ]);
+
+    const phoneSet = new Set(phoneCandidates);
+    const seenRedemptionIds = new Set<string>();
+    for (const e of entriesMap.values()) {
+      if (e.redemptionId) seenRedemptionIds.add(e.redemptionId);
+    }
+
+    const relevantEntries: any[] = Array.from(entriesMap.values());
+    for (const r of orgRedemptions) {
+      if (r.status !== "completed") continue;
+      if (seenRedemptionIds.has(r.redemptionId)) continue;
+      const belongsToCustomer =
+        voucherDocIds.has(r.voucherDocId) ||
+        (r.redeemedByPhone && phoneSet.has(r.redeemedByPhone)) ||
+        (r.currentOwnerPhone && phoneSet.has(r.currentOwnerPhone));
+      if (!belongsToCustomer) continue;
+
+      seenRedemptionIds.add(r.redemptionId);
+      relevantEntries.push({
+        _id: `RDM-SYNTH-${r._id}`,
+        entryId: r.redemptionId,
+        voucherCode: r.voucherCode,
+        voucherDocId: r.voucherDocId,
+        offerId: r.offerId,
+        offerDocId: r.offerDocId,
+        offerName: r.offerName,
+        transactionType: r.remainingBalance === 0 ? "redemption" : "partial_redemption",
+        amount: -Math.abs(r.redeemedAmount),
+        previousBalance: r.previousBalance,
+        balanceAfter: r.remainingBalance,
+        currency: r.currency,
+        channel: r.channel,
+        orderId: r.orderId,
+        redemptionId: r.redemptionId,
+        timestamp: r.redeemedAt || r.createdAt,
+      });
+    }
 
     // Filter by channel if specified
     const filtered = relevantEntries.filter((e) => {
@@ -69,25 +120,106 @@ export const getUnifiedCustomerVoucherLedger = query({
       return e.channel === filterChannel;
     });
 
-    // Sort descending by timestamp
-    filtered.sort((a, b) => b.timestamp - a.timestamp);
+    // Deduplicate by entryId or (voucherCode + transactionType + ref)
+    const dedupMap = new Map<string, (typeof filtered)[number]>();
+    for (const e of filtered) {
+      const refKey = e.redemptionId || e.purchaseId || e.orderId || e.entryId;
+      const dedupKey = e.entryId
+        ? `${e.voucherCode}:${e.transactionType}:${refKey}:${e.timestamp}`
+        : String(e._id);
+      if (!dedupMap.has(dedupKey)) {
+        dedupMap.set(dedupKey, e);
+      }
+    }
+    const deduped = Array.from(dedupMap.values());
 
-    return filtered.map((e) => ({
-      entryId: e.entryId,
-      voucherCode: e.voucherCode,
-      offerId: e.offerId,
-      transactionType: e.transactionType,
-      amount: e.amount,
-      previousBalance: e.previousBalance,
-      balanceAfter: e.balanceAfter,
-      currency: e.currency,
-      channel: e.channel,
-      orderId: e.orderId,
-      purchaseId: e.purchaseId,
-      redemptionId: e.redemptionId,
-      reversalReason: e.reversalReason,
-      timestamp: e.timestamp,
-    }));
+    // Enrich with live offerName from voucherOffers / issuedVouchers / voucherPurchases
+    const allIssuedForEntries = await Promise.all(
+      Array.from(new Set(deduped.map((e) => e.voucherDocId))).map((id) =>
+        ctx.db.get(id as any)
+      )
+    );
+
+    const offerNameByDocId = new Map<string, string>();
+    const offerNameByOfferId = new Map<string, string>();
+    for (const o of orgOffers) {
+      const name = o.customerDisplayName || o.internalName;
+      offerNameByDocId.set(String(o._id), name);
+      offerNameByOfferId.set(o.offerId, name);
+    }
+
+    const purchaseOfferNameById = new Map<string, string>();
+    for (const p of orgPurchases) {
+      if (p.offerName) purchaseOfferNameById.set(p.purchaseId, p.offerName);
+    }
+
+    const voucherByDocId = new Map<string, any>();
+    const voucherByCode = new Map<string, any>();
+    for (const v of ownedVouchers) {
+      voucherByDocId.set(String(v._id), v);
+      voucherByCode.set(v.voucherCode, v);
+    }
+    for (const v of allIssuedForEntries) {
+      const vDoc = v as any;
+      if (vDoc) {
+        voucherByDocId.set(String(vDoc._id), vDoc);
+        if (vDoc.voucherCode) voucherByCode.set(vDoc.voucherCode, vDoc);
+      }
+    }
+
+    // Sort ascending by timestamp first to verify/normalize per-voucher running balance
+    deduped.sort((a, b) => a.timestamp - b.timestamp);
+    const runningByVoucher = new Map<string, number>();
+    const normalizedEntries = deduped.map((e) => {
+      const vKey = String(e.voucherDocId);
+      const tType = (e.transactionType || "").toLowerCase();
+      const isDebit =
+        tType.includes("redemption") || tType === "expiration" || tType === "block";
+      const signedAmount = isDebit ? -Math.abs(e.amount) : Math.abs(e.amount);
+      const prev =
+        typeof e.previousBalance === "number"
+          ? e.previousBalance
+          : runningByVoucher.get(vKey) ?? 0;
+      const computedAfter = Math.max(0, prev + signedAmount);
+      const balAfter =
+        typeof e.balanceAfter === "number" && e.balanceAfter >= 0
+          ? e.balanceAfter
+          : computedAfter;
+      runningByVoucher.set(vKey, balAfter);
+
+      const voucherDoc = voucherByDocId.get(vKey) || voucherByCode.get(e.voucherCode);
+      const liveOfferName =
+        (e.offerDocId ? offerNameByDocId.get(String(e.offerDocId)) : undefined) ||
+        offerNameByOfferId.get(e.offerId) ||
+        (e.purchaseId ? purchaseOfferNameById.get(e.purchaseId) : undefined) ||
+        voucherDoc?.offerName ||
+        e.offerName ||
+        "Gift Voucher";
+
+      return {
+        entryId: e.entryId,
+        voucherCode: e.voucherCode,
+        offerId: e.offerId,
+        offerName: liveOfferName,
+        transactionType: e.transactionType,
+        status: tType === "reversal" ? "reversed" : "completed",
+        amount: signedAmount,
+        previousBalance: prev,
+        balanceAfter: balAfter,
+        currency: e.currency || org.defaultCurrency || "INR",
+        channel: e.channel,
+        orderId: e.orderId,
+        purchaseId: e.purchaseId,
+        redemptionId: e.redemptionId,
+        referenceId: e.orderId || e.purchaseId || e.redemptionId || e.entryId,
+        reversalReason: e.reversalReason,
+        timestamp: e.timestamp,
+      };
+    });
+
+    // Return descending by timestamp (newest first)
+    normalizedEntries.sort((a, b) => b.timestamp - a.timestamp);
+    return normalizedEntries;
   },
 });
 
