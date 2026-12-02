@@ -1610,7 +1610,7 @@ export function RazorpayRefundsView({
                     <div>
                       <span className="text-stone-500 text-[11px]">ORDER ID</span>
                       <p className="font-semibold text-[#0c0a09]">
-                        {selectedTxForRefund.metadata?.orderId || selectedTxForRefund.metadata?.order_id || "ORD-229103"}
+                        {selectedTxForRefund.metadata?.orderId || selectedTxForRefund.metadata?.order_id || "—"}
                       </p>
                     </div>
                     <div>

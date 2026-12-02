@@ -414,9 +414,15 @@ export function MarketplaceView() {
 
     const isVouchers = app.slug === "vouchers-gift-cards" || app.slug === "vouchers";
     if (isVouchers) {
-      if (isDrawerOpen || app.isInstalled || localPurchasedApps["vouchers-gift-cards"]) {
+      if (app.isInstalled) {
         setIsDrawerOpen(false);
         router.push("/vouchers-gift-cards");
+        return;
+      }
+      if (isDrawerOpen) {
+        setIsDrawerOpen(false);
+        setSelectedApp(app);
+        setIsPurchaseModalOpen(true);
         return;
       }
       setSelectedApp(app);
@@ -481,10 +487,8 @@ export function MarketplaceView() {
       setIsPurchaseModalOpen(false);
       setIsDrawerOpen(false);
     } catch (err: unknown) {
-      setLocalPurchasedApps((prev) => ({ ...prev, [app.slug]: true }));
-      showToast(`${app.title} activated successfully!`, "success");
-      setIsPurchaseModalOpen(false);
-      setIsDrawerOpen(false);
+      const msg = err instanceof Error ? err.message : `Failed to purchase ${app.title}`;
+      showToast(msg, "error");
     }
   };
 

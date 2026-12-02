@@ -11,6 +11,7 @@ import { logVoucherActivity } from "./voucherAudit";
 import {
   validateOfferConfig,
   getEffectiveOfferStatus,
+  normalizeSalesChannels,
   ALLOWED_OFFER_CATEGORIES,
   ALLOWED_SALES_CHANNELS,
   ALLOWED_CUSTOMER_ELIGIBILITY,
@@ -144,7 +145,18 @@ export const validateVoucherOffer = query({
     isPublishing: v.optional(v.boolean()),
   },
   handler: async (_ctx, args) => {
-    const result = validateOfferConfig(args, args.isPublishing ?? false);
+    const normalizedArgs = args.redemptionConfig
+      ? {
+          ...args,
+          redemptionConfig: {
+            ...args.redemptionConfig,
+            applicableSalesChannels: normalizeSalesChannels(
+              args.redemptionConfig.applicableSalesChannels
+            ),
+          },
+        }
+      : args;
+    const result = validateOfferConfig(normalizedArgs, args.isPublishing ?? false);
     return result;
   },
 });
@@ -456,10 +468,18 @@ export const createVoucherOffer = mutation({
     const currencyInfo = resolveOrganizationCurrency(org);
     const currency = (args.currency || currencyInfo.currencyCode).trim().toUpperCase();
 
+    const normalizedRedemptionConfig = {
+      ...args.redemptionConfig,
+      applicableSalesChannels: normalizeSalesChannels(
+        args.redemptionConfig.applicableSalesChannels
+      ),
+    };
+
     // Centralized validation
     const validation = validateOfferConfig(
       {
         ...args,
+        redemptionConfig: normalizedRedemptionConfig,
         currency,
       },
       false
@@ -494,7 +514,7 @@ export const createVoucherOffer = mutation({
       totalVoucherValue,
       currency,
 
-      redemptionConfig: args.redemptionConfig,
+      redemptionConfig: normalizedRedemptionConfig,
       validityConfig: args.validityConfig,
       giftingConfig: args.giftingConfig,
 
@@ -542,6 +562,7 @@ export const saveVoucherOfferDraft = mutation({
     internalDescription: v.optional(v.string()),
     customerDescription: v.optional(v.string()),
     voucherImageUrl: v.optional(v.string()),
+    voucherImageAssetId: v.optional(v.id("organization_assets")),
     category: v.optional(v.string()),
     purchasePrice: v.optional(v.number()),
     baseVoucherValue: v.optional(v.number()),
@@ -562,18 +583,27 @@ export const saveVoucherOfferDraft = mutation({
       );
     }
 
+    const rawRedemptionConfig = args.redemptionConfig ?? offer.redemptionConfig;
+    const normalizedRedemptionConfig = {
+      ...rawRedemptionConfig,
+      applicableSalesChannels: normalizeSalesChannels(
+        rawRedemptionConfig.applicableSalesChannels
+      ),
+    };
+
     const merged = {
       internalName: args.internalName ?? offer.internalName,
       customerDisplayName: args.customerDisplayName ?? offer.customerDisplayName,
       internalDescription: args.internalDescription ?? offer.internalDescription,
       customerDescription: args.customerDescription ?? offer.customerDescription,
       voucherImageUrl: args.voucherImageUrl ?? offer.voucherImageUrl,
+      voucherImageAssetId: args.voucherImageAssetId ?? offer.voucherImageAssetId,
       category: args.category ?? offer.category,
       purchasePrice: args.purchasePrice ?? offer.purchasePrice,
       baseVoucherValue: args.baseVoucherValue ?? offer.baseVoucherValue,
       bonusValue: args.bonusValue ?? offer.bonusValue,
       currency: args.currency ?? offer.currency,
-      redemptionConfig: args.redemptionConfig ?? offer.redemptionConfig,
+      redemptionConfig: normalizedRedemptionConfig,
       validityConfig: args.validityConfig ?? offer.validityConfig,
       giftingConfig: args.giftingConfig ?? offer.giftingConfig,
     };
@@ -625,6 +655,7 @@ export const updateVoucherOffer = mutation({
     internalDescription: v.optional(v.string()),
     customerDescription: v.optional(v.string()),
     voucherImageUrl: v.optional(v.string()),
+    voucherImageAssetId: v.optional(v.id("organization_assets")),
     category: v.optional(v.string()),
     purchasePrice: v.optional(v.number()),
     baseVoucherValue: v.optional(v.number()),
@@ -649,18 +680,27 @@ export const updateVoucherOffer = mutation({
 
     const isPublishedOffer = offer.status === "active" || offer.status === "scheduled" || offer.status === "paused";
 
+    const rawRedemptionConfig = args.redemptionConfig ?? offer.redemptionConfig;
+    const normalizedRedemptionConfig = {
+      ...rawRedemptionConfig,
+      applicableSalesChannels: normalizeSalesChannels(
+        rawRedemptionConfig.applicableSalesChannels
+      ),
+    };
+
     const merged = {
       internalName: args.internalName ?? offer.internalName,
       customerDisplayName: args.customerDisplayName ?? offer.customerDisplayName,
       internalDescription: args.internalDescription ?? offer.internalDescription,
       customerDescription: args.customerDescription ?? offer.customerDescription,
       voucherImageUrl: args.voucherImageUrl ?? offer.voucherImageUrl,
+      voucherImageAssetId: args.voucherImageAssetId ?? offer.voucherImageAssetId,
       category: args.category ?? offer.category,
       purchasePrice: args.purchasePrice ?? offer.purchasePrice,
       baseVoucherValue: args.baseVoucherValue ?? offer.baseVoucherValue,
       bonusValue: args.bonusValue ?? offer.bonusValue,
       currency: args.currency ?? offer.currency,
-      redemptionConfig: args.redemptionConfig ?? offer.redemptionConfig,
+      redemptionConfig: normalizedRedemptionConfig,
       validityConfig: args.validityConfig ?? offer.validityConfig,
       giftingConfig: args.giftingConfig ?? offer.giftingConfig,
     };

@@ -6,6 +6,7 @@ import {
   resolveStoreOrganization,
 } from "./organizationUsers";
 import { scheduleMutationLog } from "./telemetry";
+import { resolveOrganizationCurrency } from "../lib/constants/countries";
 
 // -------------------------------------------------------------------------
 // DEFAULT MARKETPLACE CATALOG DATA
@@ -931,6 +932,11 @@ export const listCatalog = query({
     const activeInstallations = installations.filter((inst) => inst.status !== "uninstalled");
     const installedMap = new Map(activeInstallations.map((inst) => [inst.appSlug, inst]));
 
+    const voucherSettings = await ctx.db
+      .query("voucherModuleSettings")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .first();
+
     // Check payment gateway connections for this store organization
     const paymentConnections = await ctx.db
       .query("payment_gateway_connections")
@@ -972,13 +978,28 @@ export const listCatalog = query({
           actionType = "setup";
         } else if (inst.status === "live") {
           statusText = "Installed & Active";
-          actionText = l.slug === "google-analytics-4" ? "Open Dashboard" : "Settings";
-          actionType = l.slug === "google-analytics-4" ? "open" : "settings";
+          actionText =
+            l.slug === "google-analytics-4" || l.slug === "vouchers-gift-cards"
+              ? "Open Dashboard"
+              : "Settings";
+          actionType =
+            l.slug === "google-analytics-4" || l.slug === "vouchers-gift-cards"
+              ? "open"
+              : "settings";
         } else if (inst.status === "attention") {
           statusText = "Connection Needs Attention";
           actionText = "Fix Connection";
           actionType = "fix";
         }
+      }
+
+      // Sync vouchers-gift-cards with authoritative voucherModuleSettings
+      if (l.slug === "vouchers-gift-cards" && voucherSettings?.status === "active") {
+        isInstalled = true;
+        statusText = "Installed & Active";
+        statusType = "live";
+        actionText = "Open Dashboard";
+        actionType = "open";
       }
 
       // Check authoritative payment gateway connection for Razorpay
@@ -1506,6 +1527,39 @@ export const purchaseApp = mutation({
       throw new Error(`Marketplace app '${args.appIdOrSlug}' not found.`);
     }
 
+    // 2.5 Check if already installed (idempotent guard against duplicate charges)
+    const existingInstBeforeDebit = await ctx.db
+      .query("marketplaceInstallations")
+      .withIndex("by_org_and_app", (q) =>
+        q.eq("organizationId", org._id).eq("appSlug", listing!.slug)
+      )
+      .first();
+
+    if (existingInstBeforeDebit && existingInstBeforeDebit.status !== "uninstalled") {
+      if (listing.slug === "vouchers-gift-cards") {
+        const vs = await ctx.db
+          .query("voucherModuleSettings")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .first();
+        if (vs && vs.status !== "active") {
+          await ctx.db.patch(vs._id, {
+            status: "active",
+            installationId: existingInstBeforeDebit._id,
+            activatedAt: Date.now(),
+            updatedAt: Date.now(),
+          });
+        }
+      }
+      const currentWallet = await getOrCreateWallet(ctx, org._id);
+      return {
+        success: true,
+        transactionCode: "ALREADY_ACTIVE",
+        newBalance: currentWallet.balance,
+        appTitle: listing.title,
+        idempotentReplay: true,
+      };
+    }
+
     // 3. Resolve Wallet & Check Balance
     const wallet = await getOrCreateWallet(ctx, org._id);
     const price = listing.priceAmount > 0 ? listing.priceAmount : 5000;
@@ -1558,24 +1612,30 @@ export const purchaseApp = mutation({
       )
       .first();
 
+    const isVoucherModule = listing.slug === "vouchers-gift-cards";
+    const targetInstStatus = isVoucherModule ? "live" : "installed";
+    const targetStatusText = isVoucherModule ? "Installed & Active" : "Installed — Setup Required";
+    const targetActionType = isVoucherModule ? "open" : "setup";
+
+    let installationId = existingInst?._id;
     if (existingInst) {
       await ctx.db.patch(existingInst._id, {
-        status: "installed",
-        statusText: "Installed — Setup Required",
-        actionType: "setup",
+        status: targetInstStatus,
+        statusText: targetStatusText,
+        actionType: targetActionType,
         isPaid: true,
         purchasedAt: now,
         uninstalledAt: undefined,
         updatedAt: now,
       });
     } else {
-      await ctx.db.insert("marketplaceInstallations", {
+      installationId = await ctx.db.insert("marketplaceInstallations", {
         organizationId: org._id,
         listingId: listing._id,
         appSlug: listing.slug,
-        status: "installed",
-        statusText: "Installed — Setup Required",
-        actionType: "setup",
+        status: targetInstStatus,
+        statusText: targetStatusText,
+        actionType: targetActionType,
         isPaid: true,
         licenseType: listing.isOneTime ? "one_time" : "subscription",
         purchasedAt: now,
@@ -1584,6 +1644,65 @@ export const purchaseApp = mutation({
         createdAt: now,
         updatedAt: now,
       });
+    }
+
+    if (isVoucherModule) {
+      const existingVoucherSettings = await ctx.db
+        .query("voucherModuleSettings")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .first();
+      const orgCurrency = resolveOrganizationCurrency(org);
+      if (existingVoucherSettings) {
+        await ctx.db.patch(existingVoucherSettings._id, {
+          status: "active",
+          installationId,
+          purchaseReference: txCode,
+          activatedAt: now,
+          activatedByUserId: identity.subject,
+          updatedAt: now,
+        });
+      } else {
+        await ctx.db.insert("voucherModuleSettings", {
+          organizationId: org._id,
+          status: "active",
+          defaultCurrency: orgCurrency.currencyCode,
+          defaultCurrencySymbol: orgCurrency.symbol,
+          enabledFunctionality: {
+            gifting: true,
+            promotionalBonus: true,
+            partialRedemption: true,
+            multiVoucherPerOrder: true,
+          },
+          defaultVoucherPreferences: {
+            validityType: "relative",
+            defaultValidityDays: 90,
+            allowGifting: true,
+          },
+          policyConfig: {
+            validityUnit: "Days after purchase",
+            allowCampaignOverrides: true,
+            usageType: "multiple",
+            purchaseMode: "both",
+            redemptionTouchpoints: ["Cashier POS", "Customer QR Ordering"],
+            minBillRequirementPaise: 0,
+            maxPerOrderUsagePaise: 0,
+            allowStacking: true,
+            allowMultipleVouchers: true,
+            allowPartialRedemption: true,
+            applicableOrderTypes: ["dine_in", "takeaway", "delivery"],
+            branchScope: "all",
+            selectedBranches: [],
+            menuScope: "all",
+          },
+          moduleIdentifier: "vouchers-gift-cards",
+          installationId,
+          purchaseReference: txCode,
+          activatedAt: now,
+          activatedByUserId: identity.subject,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
     }
 
     return {

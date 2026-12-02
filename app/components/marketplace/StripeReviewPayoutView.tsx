@@ -162,7 +162,7 @@ export function StripeReviewPayoutView({
           {/* Account Holder */}
           <div className="flex items-center justify-between py-1 border-t border-dashed border-[#e5e0db] pt-3">
             <span className="text-[#645d58] font-light">Account Holder</span>
-            <span className="text-[#1f1f1f] font-medium">{activeOrg?.name || "Bistrot de l'Alma LLC"}</span>
+            <span className="text-[#1f1f1f] font-medium">{activeOrg?.name || "Store"}</span>
           </div>
 
           {/* Estimated Arrival */}

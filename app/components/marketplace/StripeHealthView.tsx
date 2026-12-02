@@ -310,7 +310,7 @@ export function StripeHealthView({
                 </div>
                 <div className="flex flex-col">
                   <span className="text-xs font-semibold text-[#060607]">Payment Synced</span>
-                  <span className="text-xs text-[#645d58] mt-0.5">Order #PREST-1028 verified in 12ms</span>
+                  <span className="text-xs text-[#645d58] mt-0.5">Payment intent verified in 12ms</span>
                   <span className="text-[10px] text-[#7f7570] mt-1">2 minutes ago</span>
                 </div>
               </div>
@@ -321,7 +321,7 @@ export function StripeHealthView({
                 </div>
                 <div className="flex flex-col">
                   <span className="text-xs font-semibold text-[#060607]">Refund Synced</span>
-                  <span className="text-xs text-[#645d58] mt-0.5">Table 12 customer refund processed</span>
+                  <span className="text-xs text-[#645d58] mt-0.5">Customer refund processed</span>
                   <span className="text-[10px] text-[#7f7570] mt-1">14 minutes ago</span>
                 </div>
               </div>

@@ -1132,7 +1132,7 @@ export const createOrder = mutation({
             offerName: voucher.offerName,
             orderId: orderNumber || orderId,
             branch: "main",
-            channel: "POS",
+            channel: reservation.channel || "POS",
             redeemedAmount: reservation.reservedAmount,
             previousBalance: voucher.remainingBalance,
             remainingBalance: newRemainingBalance,
@@ -1146,6 +1146,31 @@ export const createOrder = mutation({
             redeemedByPhone: voucher.currentOwnerPhone,
             status: "completed",
             redeemedAt: now,
+            createdAt: now,
+          });
+
+          // Insert authoritative ledger entry
+          await ctx.db.insert("voucherLedgerEntries", {
+            organizationId: args.organizationId,
+            entryId: `VLE-${now}-${Math.floor(1000 + Math.random() * 9000)}`,
+            voucherCode: voucher.voucherCode,
+            voucherDocId: voucher._id,
+            offerId: voucher.offerId,
+            offerDocId: voucher.offerDocId,
+            transactionType: newRemainingBalance === 0 ? "redemption" : "partial_redemption",
+            amount: -reservation.reservedAmount,
+            previousBalance: voucher.remainingBalance,
+            balanceAfter: newRemainingBalance,
+            currency: voucher.currency,
+            channel: reservation.channel || "POS",
+            orderId: orderNumber || orderId,
+            redemptionId,
+            actorCustomerId: voucher.currentOwnerCustomerId,
+            actorPhone: reservation.customerPhone || voucher.currentOwnerPhone,
+            actorName: voucher.currentOwnerName,
+            actorUserId: args.cashierUserId,
+            actorRole: args.cashierUserId ? "cashier" : "customer",
+            timestamp: now,
             createdAt: now,
           });
 

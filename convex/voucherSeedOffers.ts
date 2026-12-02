@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
+import { resolveStoreOrganization } from "./organizationUsers";
 
 export const SEEDED_OFFER_DEFINITIONS = [
   {
@@ -469,7 +470,7 @@ export const seedVedantTestCustomerVouchers = mutation({
           allowWithOtherPromotions: true,
           allowWithCoupons: true,
           entireStoreEligible: true,
-          applicableBranches: ["all", "GTS Main Floor", "Table T12"],
+          applicableBranches: ["all"],
           applicableSalesChannels: ["all", "POS", "QROrdering", "CUSTOMER_WEBSITE"],
         },
         validityConfig: {
@@ -529,7 +530,7 @@ export const seedVedantTestCustomerVouchers = mutation({
           allowWithOtherPromotions: true,
           allowWithCoupons: true,
           entireStoreEligible: true,
-          applicableBranches: ["all", "GTS Main Floor", "Table T12"],
+          applicableBranches: ["all"],
           applicableSalesChannels: ["all", "POS", "QROrdering", "CUSTOMER_WEBSITE"],
         },
         validityConfig: {
@@ -581,7 +582,7 @@ export const seedVedantTestCustomerVouchers = mutation({
         redemptionCount: 2,
         lastRedeemedAt: now - 8 * 24 * 3600 * 1000,
         lastRedeemerName: customerDisplayName,
-        applicableBranches: ["all", "GTS Main Floor", "Table T12"],
+        applicableBranches: ["all"],
         applicableSalesChannels: ["all", "POS", "QROrdering", "CUSTOMER_WEBSITE"],
         expiresAt: now + 339 * 24 * 3600 * 1000,
         updatedAt: now,
@@ -639,7 +640,7 @@ export const seedVedantTestCustomerVouchers = mutation({
         redemptionCount: 2,
         lastRedeemedAt: now - 8 * 24 * 3600 * 1000,
         lastRedeemerName: customerDisplayName,
-        applicableBranches: ["all", "GTS Main Floor", "Table T12"],
+        applicableBranches: ["all"],
         applicableSalesChannels: ["all", "POS", "QROrdering", "CUSTOMER_WEBSITE"],
         issuedAt: now - 26 * 24 * 3600 * 1000,
         expiresAt: now + 339 * 24 * 3600 * 1000,
@@ -681,7 +682,7 @@ export const seedVedantTestCustomerVouchers = mutation({
         currentOwnerPhone: primaryPhone,
         redeemedByName: customerDisplayName,
         redeemedByPhone: primaryPhone,
-        branch: "Table T12",
+        branch: org.name || "Store Outlet",
         channel: "QROrdering",
         status: "completed",
         redeemedAt: now - 15 * 24 * 3600 * 1000,
@@ -708,7 +709,7 @@ export const seedVedantTestCustomerVouchers = mutation({
         currentOwnerPhone: primaryPhone,
         redeemedByName: customerDisplayName,
         redeemedByPhone: primaryPhone,
-        branch: "GTS Main Floor",
+        branch: org.name || "Main Outlet",
         channel: "POS",
         status: "completed",
         redeemedAt: now - 8 * 24 * 3600 * 1000,
@@ -818,7 +819,7 @@ export const seedVedantTestCustomerVouchers = mutation({
         currentOwnerName: customerDisplayName,
         currentOwnerPhone: primaryPhone,
         redemptionCount: 0,
-        applicableBranches: ["all", "GTS Main Floor", "Table T12"],
+        applicableBranches: ["all"],
         applicableSalesChannels: ["all", "POS", "QROrdering", "CUSTOMER_WEBSITE"],
         expiresAt: now + 345 * 24 * 3600 * 1000,
         updatedAt: now,
@@ -874,7 +875,7 @@ export const seedVedantTestCustomerVouchers = mutation({
         currentOwnerName: customerDisplayName,
         currentOwnerPhone: primaryPhone,
         redemptionCount: 0,
-        applicableBranches: ["all", "GTS Main Floor", "Table T12"],
+        applicableBranches: ["all"],
         applicableSalesChannels: ["all", "POS", "QROrdering", "CUSTOMER_WEBSITE"],
         issuedAt: now - 20 * 24 * 3600 * 1000,
         expiresAt: now + 345 * 24 * 3600 * 1000,
@@ -928,6 +929,90 @@ export const seedVedantTestCustomerVouchers = mutation({
       activeVouchersCount: 2,
       totalRedeemed: 200000, // ₹2,000.00
       voucherCodes: [code1, code2],
+    };
+  },
+});
+
+/**
+ * Replaces any legacy hardcoded "Table T12" or "GTS Main Floor" branch/table references
+ * in voucherRedemptions, issuedVouchers, and voucherOffers with the store's actual org name / table.
+ */
+export const cleanupSeededStoreReferences = mutation({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
+    const tables = await ctx.db.query("organizationTables").collect();
+    const firstTable = tables.find((t) => t.deletedAt === undefined);
+    const tableLabel = firstTable ? `Table ${firstTable.tableNumber}` : org.name;
+    const storeBranchLabel = org.name;
+
+    let updatedRedemptions = 0;
+    let updatedVouchers = 0;
+    let updatedOffers = 0;
+
+    const redemptions = await ctx.db
+      .query("voucherRedemptions")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .collect();
+    for (const r of redemptions) {
+      if (r.branch === "Table T12") {
+        await ctx.db.patch(r._id, { branch: tableLabel });
+        updatedRedemptions++;
+      } else if (r.branch === "GTS Main Floor" || r.branch.includes("GTS")) {
+        await ctx.db.patch(r._id, { branch: storeBranchLabel });
+        updatedRedemptions++;
+      }
+    }
+
+    const vouchers = await ctx.db
+      .query("issuedVouchers")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .collect();
+    for (const iv of vouchers) {
+      if (
+        iv.applicableBranches.includes("Table T12") ||
+        iv.applicableBranches.includes("GTS Main Floor")
+      ) {
+        const cleaned = iv.applicableBranches.filter(
+          (b) => b !== "Table T12" && b !== "GTS Main Floor"
+        );
+        await ctx.db.patch(iv._id, {
+          applicableBranches: cleaned.length > 0 ? cleaned : ["all"],
+        });
+        updatedVouchers++;
+      }
+    }
+
+    const offers = await ctx.db
+      .query("voucherOffers")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .collect();
+    for (const o of offers) {
+      if (
+        o.redemptionConfig.applicableBranches.includes("Table T12") ||
+        o.redemptionConfig.applicableBranches.includes("GTS Main Floor")
+      ) {
+        const cleaned = o.redemptionConfig.applicableBranches.filter(
+          (b) => b !== "Table T12" && b !== "GTS Main Floor"
+        );
+        await ctx.db.patch(o._id, {
+          redemptionConfig: {
+            ...o.redemptionConfig,
+            applicableBranches: cleaned.length > 0 ? cleaned : ["all"],
+          },
+        });
+        updatedOffers++;
+      }
+    }
+
+    return {
+      organizationName: org.name,
+      tableLabel,
+      updatedRedemptions,
+      updatedVouchers,
+      updatedOffers,
     };
   },
 });

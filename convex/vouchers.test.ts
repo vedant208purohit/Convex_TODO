@@ -3,6 +3,11 @@ import { convexTest } from "convex-test";
 import { expect, test, describe } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
+import {
+  normalizeSalesChannel,
+  normalizeSalesChannels,
+  validateOfferConfig,
+} from "./voucherValidation";
 
 const modules = import.meta.glob("./**/*.*s");
 
@@ -1259,5 +1264,820 @@ describe("Vouchers & Gift Cards Backend Engine (Subtask 01)", () => {
     expect(analytics.totalOffersCount).toBe(5);
     expect(analytics.draftOffersCount).toBe(5);
     expect(analytics.totalVouchersSold).toBe(0); // Real record derived = 0
+  });
+
+  test("21. Canonical sales channel normalization and exact channel matching", async () => {
+    expect(normalizeSalesChannel("Dine In")).toBe("DineIn");
+    expect(normalizeSalesChannel("dine_in")).toBe("DineIn");
+    expect(normalizeSalesChannel("dine-in")).toBe("DineIn");
+    expect(normalizeSalesChannel("Takeaway")).toBe("TakeAway");
+    expect(normalizeSalesChannel("Take Away")).toBe("TakeAway");
+    expect(normalizeSalesChannel("take_away")).toBe("TakeAway");
+    expect(normalizeSalesChannel("Delivery")).toBe("Delivery");
+    expect(normalizeSalesChannel("Scheduled Pickup")).toBe("ScheduledPickup");
+    expect(normalizeSalesChannel("scheduled_pickup")).toBe("ScheduledPickup");
+    expect(normalizeSalesChannel("Scheduled Delivery")).toBe("ScheduledDelivery");
+    expect(normalizeSalesChannel("scheduled_delivery")).toBe("ScheduledDelivery");
+    expect(normalizeSalesChannel("QR Ordering")).toBe("QROrdering");
+    expect(normalizeSalesChannel("qr_ordering")).toBe("QROrdering");
+    expect(normalizeSalesChannel("CustomerWebsite")).toBe("QROrdering");
+    expect(normalizeSalesChannel("Customer Website")).toBe("QROrdering");
+    expect(normalizeSalesChannel("web")).toBe("QROrdering");
+    expect(normalizeSalesChannel("CashierPOS")).toBe("POS");
+    expect(normalizeSalesChannel("Cashier POS")).toBe("POS");
+    expect(normalizeSalesChannel("cashier_pos")).toBe("POS");
+    expect(normalizeSalesChannel("pos")).toBe("POS");
+
+    expect(
+      normalizeSalesChannels(["Dine In", "dine_in", "Takeaway", "Customer Website", "pos"])
+    ).toEqual(["DineIn", "TakeAway", "QROrdering", "POS"]);
+
+    expect(normalizeSalesChannels(["all"])).toEqual([
+      "DineIn",
+      "TakeAway",
+      "Delivery",
+      "QROrdering",
+      "POS",
+    ]);
+
+    const unknownValidation = validateOfferConfig({
+      redemptionConfig: {
+        applicableSalesChannels: normalizeSalesChannels(["Dine In", "UnknownChannel"]),
+      },
+    });
+    expect(unknownValidation.isValid).toBe(false);
+    expect(unknownValidation.errors).toContain("Invalid sales channel: 'UnknownChannel'.");
+
+    const t = convexTest(schema, modules);
+    const { orgId, admin } = await setupOrg(t, "Channel Norm Org");
+    await activateModuleForOrg(t, admin, orgId);
+
+    const created = await admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: orgId,
+      internalName: "QR Only Offer",
+      customerDisplayName: "QR Only Gift Card",
+      category: "gift",
+      purchasePrice: 50000,
+      baseVoucherValue: 50000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["Customer Website", "qr_ordering", "Cashier POS"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: true,
+        bothEnabled: true,
+      },
+    });
+
+    const fetched = await admin.query(api.voucherOffers.getVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: created.offerId,
+    });
+    expect(fetched.offer.redemptionConfig.applicableSalesChannels).toEqual([
+      "QROrdering",
+      "POS",
+    ]);
+
+    await admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: created.offerId,
+    });
+
+    // QROrdering should match, TakeAway and Delivery should NOT match
+    const qrOffers = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "QROrdering",
+    });
+    expect(qrOffers.length).toBe(1);
+
+    const takeawayOffers = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "TakeAway",
+    });
+    expect(takeawayOffers.length).toBe(0);
+
+    const deliveryOffers = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "Delivery",
+    });
+    expect(deliveryOffers.length).toBe(0);
+  });
+
+  // -----------------------------------------------------------------------
+  // TEST 19: Org-level applicableOrderTypes & bill/cap limits enforcement
+  // -----------------------------------------------------------------------
+  test("19. Enforces org applicableOrderTypes, minBillRequirementPaise, and maxPerOrderUsagePaise", async () => {
+    const t = convexTest(schema, modules);
+    const { orgId, admin } = await setupOrg(t, "Policy Enforcement Bistro");
+    await activateModuleForOrg(t, admin, orgId);
+
+    // Disable Delivery, keep Dine-In & Takeaway, set Min Bill ₹500 (50000) & Max Cap ₹2,000 (200000)
+    await admin.mutation(api.voucherModule.updateOrganizationVoucherSettings, {
+      explicitOrgId: orgId,
+      policyConfig: {
+        validityUnit: "days",
+        allowCampaignOverrides: true,
+        usageType: "multiple",
+        purchaseMode: "self",
+        redemptionTouchpoints: ["Customer QR Ordering", "POS Cashier"],
+        minBillRequirementPaise: 50000,
+        maxPerOrderUsagePaise: 200000,
+        allowStacking: false,
+        allowMultipleVouchers: false,
+        allowPartialRedemption: true,
+        applicableOrderTypes: ["dine_in", "takeaway"],
+        branchScope: "all",
+        selectedBranches: [],
+        menuScope: "entire",
+      },
+    });
+
+    const created = await admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: orgId,
+      internalName: "All Channel Offer",
+      customerDisplayName: "All Channel Gift Card",
+      category: "gift",
+      purchasePrice: 300000,
+      baseVoucherValue: 300000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn", "TakeAway", "Delivery"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: false,
+        bothEnabled: false,
+      },
+    });
+
+    await admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: created.offerId,
+    });
+
+    // 1. Delivery is disabled at org level -> listPublishedVoucherOffers returns []
+    const deliveryOffers = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "Delivery",
+    });
+    expect(deliveryOffers.length).toBe(0);
+
+    // DineIn & TakeAway remain visible
+    const dineInOffers = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "DineIn",
+    });
+    expect(dineInOffers.length).toBe(1);
+
+    const takeawayOffers = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "TakeAway",
+    });
+    expect(takeawayOffers.length).toBe(1);
+
+    // 2. Purchase on Delivery is rejected
+    await expect(
+      t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+        organizationId: orgId,
+        offerId: created.offerId,
+        isGift: false,
+        buyerName: "Test Guest",
+        buyerPhone: "+919876543210",
+        salesChannel: "Delivery",
+      })
+    ).rejects.toThrow(/Delivery/i);
+
+    // 3. Seed an issued voucher and test validateVoucherForQrOrder + createQrVoucherReservation
+    const offerDoc = await t.run(async (ctx) => {
+      return await ctx.db
+        .query("voucherOffers")
+        .withIndex("by_org_and_offer_id", (q) =>
+          q.eq("organizationId", orgId).eq("offerId", created.offerId)
+        )
+        .first();
+    });
+    expect(offerDoc).toBeTruthy();
+
+    await t.run(async (ctx) => {
+      const purDocId = await ctx.db.insert("voucherPurchases", {
+        organizationId: orgId,
+        purchaseId: "PUR-POLICY-001",
+        offerId: created.offerId,
+        offerDocId: offerDoc!._id,
+        offerVersion: 1,
+        offerName: "All Channel Gift Card",
+        buyerName: "Test Guest",
+        buyerPhone: "+919876543210",
+        isGift: false,
+        purchaseAmount: 300000,
+        baseVoucherValue: 300000,
+        bonusValue: 0,
+        totalVoucherValue: 300000,
+        currency: "INR",
+        paymentStatus: "successful",
+        paymentMethod: "mock",
+        purchasedAt: Date.now(),
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      await ctx.db.insert("issuedVouchers", {
+        organizationId: orgId,
+        offerDocId: offerDoc!._id,
+        offerId: created.offerId,
+        offerVersion: 1,
+        offerName: "All Channel Gift Card",
+        voucherCode: "GFT-POLICY-001",
+        purchaseId: "PUR-POLICY-001",
+        purchaseDocId: purDocId,
+        originalValue: 300000,
+        baseValue: 300000,
+        bonusValue: 0,
+        redeemedValue: 0,
+        remainingBalance: 300000,
+        currency: "INR",
+        status: "active",
+        isBlocked: false,
+        redemptionCount: 0,
+        currentOwnerPhone: "+919876543210",
+        currentOwnerName: "Test Guest",
+        buyerPhone: "+919876543210",
+        buyerName: "Test Guest",
+        isGift: false,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn", "TakeAway", "Delivery"],
+        issuedAt: Date.now(),
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    });
+
+    // Delivery validation fails due to org applicableOrderTypes
+    const deliveryValidation = await t.query(api.voucherSharedEngine.validateVoucherForQrOrder, {
+      explicitOrgId: orgId,
+      voucherCode: "GFT-POLICY-001",
+      customerPhone: "+919876543210",
+      orderTotalMinorUnits: 100000,
+      salesChannel: "Delivery",
+    });
+    expect(deliveryValidation.isValid).toBe(false);
+    expect(deliveryValidation.error).toMatch(/Delivery/i);
+
+    // Delivery reservation throws
+    await expect(
+      t.mutation(api.voucherSharedEngine.createQrVoucherReservation, {
+        explicitOrgId: orgId,
+        voucherCode: "GFT-POLICY-001",
+        customerPhone: "+919876543210",
+        orderTotalMinorUnits: 100000,
+        channel: "Delivery",
+      })
+    ).rejects.toThrow(/Delivery/i);
+
+    // Min bill ₹500: ₹400 (40000) fails
+    const belowMinBill = await t.query(api.voucherSharedEngine.validateVoucherForQrOrder, {
+      explicitOrgId: orgId,
+      voucherCode: "GFT-POLICY-001",
+      customerPhone: "+919876543210",
+      orderTotalMinorUnits: 40000,
+      salesChannel: "DineIn",
+    });
+    expect(belowMinBill.isValid).toBe(false);
+    expect(belowMinBill.error).toMatch(/Minimum bill/i);
+
+    // Max cap ₹2,000: ₹2,500 (250000) caps applicableDiscount at 200000
+    const cappedValidation = await t.query(api.voucherSharedEngine.validateVoucherForQrOrder, {
+      explicitOrgId: orgId,
+      voucherCode: "GFT-POLICY-001",
+      customerPhone: "+919876543210",
+      orderTotalMinorUnits: 250000,
+      salesChannel: "TakeAway",
+    });
+    expect(cappedValidation.isValid).toBe(true);
+    expect(cappedValidation.applicableDiscount).toBe(200000);
+    expect(cappedValidation.remainingCustomerPayable).toBe(50000);
+
+    const reservation = await t.mutation(api.voucherSharedEngine.createQrVoucherReservation, {
+      explicitOrgId: orgId,
+      voucherCode: "GFT-POLICY-001",
+      customerPhone: "+919876543210",
+      orderTotalMinorUnits: 250000,
+      channel: "TakeAway",
+    });
+    expect(reservation.reservedAmount).toBe(200000);
+  });
+
+  // -----------------------------------------------------------------------
+  // TEST 20: Paused offer exclusion & checkout blocking + reactivation sync
+  // -----------------------------------------------------------------------
+  test("20. Paused gift cards are excluded from customer listings, rejected at purchase/issuance, and restored on resume", async () => {
+    const t = convexTest(schema, modules);
+    const { orgId, admin } = await setupOrg(t, "Pause Sync Bistro");
+    await activateModuleForOrg(t, admin, orgId);
+
+    const created = await admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: orgId,
+      internalName: "Pause Test Card",
+      customerDisplayName: "Pause Test Gift Card",
+      category: "gift",
+      purchasePrice: 100000,
+      baseVoucherValue: 100000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn", "TakeAway", "Delivery"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: false,
+        bothEnabled: false,
+      },
+    });
+
+    await admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: created.offerId,
+    });
+
+    // 1. Active offer appears in customer listing
+    const activeListings = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "DineIn",
+    });
+    expect(activeListings.length).toBe(1);
+    expect(activeListings[0].offerId).toBe(created.offerId);
+
+    // Customer initiates pending checkout before pause
+    const pendingPurchase = await t.mutation(
+      api.voucherCustomerOffers.createCustomerVoucherPurchase,
+      {
+        organizationId: orgId,
+        offerId: created.offerId,
+        isGift: false,
+        buyerName: "Guest One",
+        buyerPhone: "+919876543210",
+        salesChannel: "DineIn",
+      }
+    );
+
+    // 2. Admin pauses offer -> disappears from customer listing, blocks new purchase & pending confirmation
+    await admin.mutation(api.voucherOffers.pauseVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: created.offerId,
+    });
+
+    const pausedListings = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "DineIn",
+    });
+    expect(pausedListings.length).toBe(0);
+
+    await expect(
+      t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+        organizationId: orgId,
+        offerId: created.offerId,
+        isGift: false,
+        buyerName: "Guest Two",
+        buyerPhone: "+919876543211",
+        salesChannel: "DineIn",
+      })
+    ).rejects.toThrow(/unavailable|not published/i);
+
+    const purchaseStatus = await t.query(api.voucherCustomerOffers.getVoucherPurchase, {
+      organizationId: orgId,
+      purchaseId: pendingPurchase.purchaseId,
+    });
+    expect(purchaseStatus?.offerDetails?.offerStatus).toBe("paused");
+    expect(purchaseStatus?.offerDetails?.isOfferAvailable).toBe(false);
+
+    await expect(
+      t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+        organizationId: orgId,
+        purchaseId: pendingPurchase.purchaseId,
+        paymentReference: "PAY-PAUSED-001",
+      })
+    ).rejects.toThrow(/paused|unavailable/i);
+
+    // 3. Admin resumes offer -> reappears and issuance succeeds
+    await admin.mutation(api.voucherOffers.resumeVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: created.offerId,
+    });
+
+    const resumedListings = await t.query(api.voucherCustomerOffers.listPublishedVoucherOffers, {
+      organizationId: orgId,
+      salesChannel: "DineIn",
+    });
+    expect(resumedListings.length).toBe(1);
+
+    const issued = await t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+      organizationId: orgId,
+      purchaseId: pendingPurchase.purchaseId,
+      paymentReference: "PAY-RESUMED-001",
+    });
+    expect(issued.success).toBe(true);
+    expect(issued.voucherCode).toBeTruthy();
+  });
+
+  // -----------------------------------------------------------------------
+  // TEST 21: View All Issued Vouchers sync with live offers & org isolation
+  // -----------------------------------------------------------------------
+  test("21. listIssuedVouchers syncs live offer name, status, issued count, and isolates stores", async () => {
+    const t = convexTest(schema, modules);
+    const storeA = await setupOrg(t, "Store Alpha Issued");
+    const storeB = await setupOrg(t, "Store Beta Issued");
+    await activateModuleForOrg(t, storeA.admin, storeA.orgId);
+    await activateModuleForOrg(t, storeB.admin, storeB.orgId);
+
+    const offerA = await storeA.admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: storeA.orgId,
+      internalName: "Alpha Card",
+      customerDisplayName: "Alpha Original Name",
+      category: "gift",
+      purchasePrice: 50000,
+      baseVoucherValue: 50000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: false,
+        bothEnabled: false,
+      },
+    });
+    await storeA.admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: storeA.orgId,
+      offerIdOrDocId: offerA.offerId,
+    });
+
+    const offerB = await storeB.admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: storeB.orgId,
+      internalName: "Beta Card",
+      customerDisplayName: "Beta Secret Card",
+      category: "gift",
+      purchasePrice: 50000,
+      baseVoucherValue: 50000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: false,
+        bothEnabled: false,
+      },
+    });
+    await storeB.admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: storeB.orgId,
+      offerIdOrDocId: offerB.offerId,
+    });
+
+    // Issue one voucher in Store A and one in Store B
+    const purA = await t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+      organizationId: storeA.orgId,
+      offerId: offerA.offerId,
+      isGift: false,
+      buyerName: "Alice A",
+      buyerPhone: "+919000000001",
+    });
+    await t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+      organizationId: storeA.orgId,
+      purchaseId: purA.purchaseId,
+      paymentReference: "PAY-A-1",
+    });
+
+    const purB = await t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+      organizationId: storeB.orgId,
+      offerId: offerB.offerId,
+      isGift: false,
+      buyerName: "Bob B",
+      buyerPhone: "+919000000002",
+    });
+    await t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+      organizationId: storeB.orgId,
+      purchaseId: purB.purchaseId,
+      paymentReference: "PAY-B-1",
+    });
+
+    // Edit & pause Store A's offer
+    await storeA.admin.mutation(api.voucherOffers.updateVoucherOffer, {
+      explicitOrgId: storeA.orgId,
+      offerIdOrDocId: offerA.offerId,
+      customerDisplayName: "Alpha Updated Name",
+    });
+    await storeA.admin.mutation(api.voucherOffers.pauseVoucherOffer, {
+      explicitOrgId: storeA.orgId,
+      offerIdOrDocId: offerA.offerId,
+    });
+
+    const issuedA = await storeA.admin.query(api.voucherAdminIssued.listIssuedVouchers, {
+      explicitOrgId: storeA.orgId,
+      offerId: offerA.offerId,
+    });
+    expect(issuedA.total).toBe(1);
+    expect(issuedA.items[0].offerName).toBe("Alpha Updated Name");
+    expect(issuedA.items[0].offerStatus).toBe("paused");
+    expect(issuedA.items[0].offerTotalIssued).toBe(1);
+
+    // Store B isolation check
+    const issuedB = await storeB.admin.query(api.voucherAdminIssued.listIssuedVouchers, {
+      explicitOrgId: storeB.orgId,
+    });
+    expect(issuedB.total).toBe(1);
+    expect(issuedB.items[0].offerName).toBe("Beta Secret Card");
+  });
+
+  // -----------------------------------------------------------------------
+  // TEST 22: Unified Customer Voucher Ledger accuracy, deduplication & isolation
+  // -----------------------------------------------------------------------
+  test("22. getUnifiedCustomerVoucherLedger returns real offerName, signed amounts, accurate running balances, and store isolation", async () => {
+    const t = convexTest(schema, modules);
+    const storeA = await setupOrg(t, "Ledger Store Alpha");
+    const storeB = await setupOrg(t, "Ledger Store Beta");
+    await activateModuleForOrg(t, storeA.admin, storeA.orgId);
+    await activateModuleForOrg(t, storeB.admin, storeB.orgId);
+
+    const offerA = await storeA.admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: storeA.orgId,
+      internalName: "Chef Tasting Pass",
+      customerDisplayName: "Chef Tasting Pass",
+      category: "gift",
+      purchasePrice: 100000,
+      baseVoucherValue: 100000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn", "QROrdering"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: false,
+        bothEnabled: false,
+      },
+    });
+    await storeA.admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: storeA.orgId,
+      offerIdOrDocId: offerA.offerId,
+    });
+
+    const phone = "+919888777666";
+    const pur = await t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+      organizationId: storeA.orgId,
+      offerId: offerA.offerId,
+      isGift: false,
+      buyerName: "Ledger Guest",
+      buyerPhone: phone,
+    });
+    const issued = await t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+      organizationId: storeA.orgId,
+      purchaseId: pur.purchaseId,
+      paymentReference: "PAY-LEDGER-1",
+    });
+
+    // Partial redemption of ₹400 (40000 paise)
+    const reservation = await t.mutation(api.voucherSharedEngine.createQrVoucherReservation, {
+      explicitOrgId: storeA.orgId,
+      voucherCode: issued.voucherCode,
+      customerPhone: phone,
+      orderTotalMinorUnits: 40000,
+      channel: "QROrdering",
+    });
+    await t.mutation(api.voucherSharedEngine.commitQrVoucherRedemption, {
+      explicitOrgId: storeA.orgId,
+      reservationId: reservation.reservationId,
+      orderId: "ORD-LEDGER-400",
+    });
+
+    const ledgerA = await t.query(api.voucherLedger.getUnifiedCustomerVoucherLedger, {
+      explicitOrgId: storeA.orgId,
+      customerPhone: phone,
+      channel: "all",
+    });
+    expect(ledgerA.length).toBe(2);
+
+    // Sorted newest first: redemption (-40000 -> balanceAfter 60000), then issuance (+100000 -> balanceAfter 100000)
+    expect(ledgerA[0].transactionType).toBe("partial_redemption");
+    expect(ledgerA[0].offerName).toBe("Chef Tasting Pass");
+    expect(ledgerA[0].amount).toBe(-40000);
+    expect(ledgerA[0].balanceAfter).toBe(60000);
+    expect(ledgerA[0].orderId).toBe("ORD-LEDGER-400");
+
+    expect(ledgerA[1].transactionType).toBe("issuance");
+    expect(ledgerA[1].offerName).toBe("Chef Tasting Pass");
+    expect(ledgerA[1].amount).toBe(100000);
+    expect(ledgerA[1].balanceAfter).toBe(100000);
+
+    // Store B sees 0 entries for the same phone
+    const ledgerB = await t.query(api.voucherLedger.getUnifiedCustomerVoucherLedger, {
+      explicitOrgId: storeB.orgId,
+      customerPhone: phone,
+      channel: "all",
+    });
+    expect(ledgerB.length).toBe(0);
+  });
+
+  // -----------------------------------------------------------------------
+  // TEST 23: Reconciles completed voucherRedemptions & excludes failed ones
+  // -----------------------------------------------------------------------
+  test("23. Reconciles completed voucherRedemptions into ledger without duplicates and excludes failed redemptions", async () => {
+    const t = convexTest(schema, modules);
+    const { orgId, admin } = await setupOrg(t, "Redemption Sync Bistro");
+    await activateModuleForOrg(t, admin, orgId);
+
+    const offer = await admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: orgId,
+      internalName: "Royal Dining Gift Card",
+      customerDisplayName: "Royal Dining Gift Card",
+      category: "gift",
+      purchasePrice: 200000,
+      baseVoucherValue: 200000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn", "POS", "QROrdering"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: false,
+        bothEnabled: false,
+      },
+    });
+    await admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: offer.offerId,
+    });
+
+    const phone = "+919777666555";
+    const pur = await t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+      organizationId: orgId,
+      offerId: offer.offerId,
+      isGift: false,
+      buyerName: "Redemption Guest",
+      buyerPhone: phone,
+    });
+    const issued = await t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+      organizationId: orgId,
+      purchaseId: pur.purchaseId,
+      paymentReference: "PAY-RDM-SYNC-1",
+    });
+
+    // Simulate a legacy/orders.ts completed redemption row + a failed redemption row
+    await t.run(async (ctx) => {
+      const voucherDoc = await ctx.db.get(issued.voucherId);
+      await ctx.db.insert("voucherRedemptions", {
+        organizationId: orgId,
+        redemptionId: "RDM-ORDERS-101",
+        voucherCode: issued.voucherCode,
+        voucherDocId: issued.voucherId,
+        offerId: offer.offerId,
+        offerDocId: voucherDoc!.offerDocId,
+        offerVersion: 1,
+        offerName: "Royal Dining Gift Card",
+        orderId: "ORD-POS-101",
+        branch: "main",
+        channel: "POS",
+        redeemedAmount: 75000,
+        previousBalance: 200000,
+        remainingBalance: 125000,
+        currency: "INR",
+        originalBuyerName: "Redemption Guest",
+        originalBuyerPhone: phone,
+        currentOwnerName: "Redemption Guest",
+        currentOwnerPhone: phone,
+        redeemedByName: "Redemption Guest",
+        redeemedByPhone: phone,
+        status: "completed",
+        redeemedAt: Date.now() + 1000,
+        createdAt: Date.now() + 1000,
+      });
+
+      await ctx.db.insert("voucherRedemptions", {
+        organizationId: orgId,
+        redemptionId: "RDM-FAILED-102",
+        voucherCode: issued.voucherCode,
+        voucherDocId: issued.voucherId,
+        offerId: offer.offerId,
+        offerDocId: voucherDoc!.offerDocId,
+        offerVersion: 1,
+        offerName: "Royal Dining Gift Card",
+        orderId: "ORD-POS-FAILED",
+        branch: "main",
+        channel: "POS",
+        redeemedAmount: 50000,
+        previousBalance: 125000,
+        remainingBalance: 75000,
+        currency: "INR",
+        originalBuyerName: "Redemption Guest",
+        originalBuyerPhone: phone,
+        currentOwnerName: "Redemption Guest",
+        currentOwnerPhone: phone,
+        redeemedByName: "Redemption Guest",
+        redeemedByPhone: phone,
+        status: "failed",
+        redeemedAt: Date.now() + 2000,
+        createdAt: Date.now() + 2000,
+      });
+    });
+
+    const ledger = await t.query(api.voucherLedger.getUnifiedCustomerVoucherLedger, {
+      explicitOrgId: orgId,
+      customerPhone: phone,
+      channel: "all",
+    });
+
+    // Should have 2 entries: completed redemption + issuance (failed is excluded)
+    expect(ledger.length).toBe(2);
+    expect(ledger[0].redemptionId).toBe("RDM-ORDERS-101");
+    expect(ledger[0].offerName).toBe("Royal Dining Gift Card");
+    expect(ledger[0].amount).toBe(-75000);
+    expect(ledger[0].balanceAfter).toBe(125000);
+    expect(ledger[0].orderId).toBe("ORD-POS-101");
+
+    expect(ledger[1].transactionType).toBe("issuance");
+    expect(ledger[1].offerName).toBe("Royal Dining Gift Card");
+    expect(ledger[1].amount).toBe(200000);
+    expect(ledger[1].balanceAfter).toBe(200000);
   });
 });

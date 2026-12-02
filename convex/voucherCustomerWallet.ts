@@ -124,6 +124,16 @@ export const getMyVouchers = query({
     }
     const owned = Array.from(ownedMap.values());
 
+    // Batch-resolve offer metadata (artwork & redemption config) once per distinct offerDocId
+    const offerMap = new Map<string, any>();
+    for (const v of owned) {
+      const key = String(v.offerDocId);
+      if (!offerMap.has(key)) {
+        const offer = await ctx.db.get(v.offerDocId);
+        offerMap.set(key, offer || null);
+      }
+    }
+
     const result = owned.map((v) => {
       const isExpired = v.expiresAt ? v.expiresAt < now : false;
       let displayStatus = v.status;
@@ -131,12 +141,23 @@ export const getMyVouchers = query({
         displayStatus = "expired";
       }
       const isSentGift = Boolean(v.isGift && phoneCandidates.includes(v.buyerPhone) && !phoneCandidates.includes(v.currentOwnerPhone || ""));
+      const offer = offerMap.get(String(v.offerDocId));
 
       return {
         _id: v._id,
         voucherCode: v.voucherCode,
         offerName: v.offerName,
         offerId: v.offerId,
+        voucherImageUrl: offer?.voucherImageUrl,
+        applicableSalesChannels:
+          v.applicableSalesChannels ?? offer?.redemptionConfig?.applicableSalesChannels,
+        applicableBranches:
+          v.applicableBranches ?? offer?.redemptionConfig?.applicableBranches,
+        entireStoreEligible: offer?.redemptionConfig?.entireStoreEligible,
+        partialRedemption: offer?.redemptionConfig?.partialRedemption,
+        minimumOrderValue: offer?.redemptionConfig?.minimumOrderValue,
+        maximumRedemptionAmountPerOrder:
+          offer?.redemptionConfig?.maximumRedemptionAmountPerOrder,
         originalValue: v.originalValue,
         baseValue: v.baseValue,
         bonusValue: v.bonusValue,

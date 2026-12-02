@@ -81,18 +81,42 @@ export const listIssuedVouchers = query({
   handler: async (ctx, args) => {
     const { org } = await requireMember(ctx, args.explicitOrgId);
 
-    const all = await ctx.db
-      .query("issuedVouchers")
-      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-      .collect();
+    const [all, orgOffers] = await Promise.all([
+      ctx.db
+        .query("issuedVouchers")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db
+        .query("voucherOffers")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+    ]);
+
+    const offerByDocId = new Map<string, (typeof orgOffers)[number]>();
+    const offerByOfferId = new Map<string, (typeof orgOffers)[number]>();
+    for (const o of orgOffers) {
+      offerByDocId.set(String(o._id), o);
+      offerByOfferId.set(o.offerId, o);
+    }
 
     const now = Date.now();
 
-    // Attach real-time effective status
-    let processed = all.map((v) => ({
-      ...v,
-      effectiveStatus: deriveEffectiveVoucherStatus(v, now),
-    }));
+    // Attach real-time effective status & live associated offer metadata
+    let processed = all.map((v) => {
+      const offer =
+        (v.offerDocId ? offerByDocId.get(String(v.offerDocId)) : undefined) ||
+        offerByOfferId.get(v.offerId);
+      const liveOfferName =
+        offer?.customerDisplayName || offer?.internalName || v.offerName;
+      return {
+        ...v,
+        offerName: liveOfferName,
+        offerStatus: offer?.status || "deleted",
+        offerTotalIssued: offer?.stats?.totalIssued ?? 0,
+        offerTotalIssueLimit: offer?.validityConfig?.totalIssueLimit,
+        effectiveStatus: deriveEffectiveVoucherStatus(v, now),
+      };
+    });
 
     // Filter by status
     if (args.status && args.status !== "all") {

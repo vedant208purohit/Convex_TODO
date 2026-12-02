@@ -33,115 +33,6 @@ interface PaymentItem {
   timestamp: string;
 }
 
-const DEFAULT_PAYMENTS: PaymentItem[] = [
-  {
-    id: "TXN-9847102",
-    orderId: "#ORD-8891",
-    guestName: "Aarav Sharma",
-    channelBadge: "Dine-in · Table 4",
-    amount: 2499.0,
-    method: "PhonePe UPI",
-    status: "Successful",
-    guestPhone: "+91 98201 44210",
-    channelDetail: "Dine-in · Table 4 · 3 Guests",
-    items: [
-      { name: "Truffle Butter Gnocchi", quantity: 2, price: 1398.0 },
-      { name: "Roasted Duck Breast", quantity: 1, price: 780.0 },
-      { name: "San Pellegrino (750ml)", quantity: 2, price: 321.0 },
-    ],
-    phonePeTxnId: "T2410241542001",
-    providerRef: "429810928412",
-    instrument: "PhonePe UPI Intent",
-    gatewayFee: "₹0.00 (UPI zero-cost)",
-    settledTo: "HDFC Current A/c •••• 4129 (T+1)",
-    timestamp: "2024-10-24 15:42:19 IST",
-  },
-  {
-    id: "TXN-9847098",
-    orderId: "#ORD-8890",
-    guestName: "Meera Patel",
-    channelBadge: "Takeaway",
-    amount: 890.0,
-    method: "PhonePe Cards",
-    status: "Successful",
-    guestPhone: "+91 98334 11223",
-    channelDetail: "Takeaway · Counter Pickup",
-    items: [
-      { name: "Wild Mushroom Risotto", quantity: 1, price: 650.0 },
-      { name: "Sparkling Water (500ml)", quantity: 1, price: 240.0 },
-    ],
-    phonePeTxnId: "T2410241539002",
-    providerRef: "429810928399",
-    instrument: "Mastercard Credit",
-    gatewayFee: "₹17.80 (2.0% MDR)",
-    settledTo: "HDFC Current A/c •••• 4129 (T+1)",
-    timestamp: "2024-10-24 15:39:10 IST",
-  },
-  {
-    id: "TXN-9847085",
-    orderId: "#ORD-8889",
-    guestName: "Rohan Sen",
-    channelBadge: "Delivery (Direct)",
-    amount: 5120.0,
-    method: "PhonePe UPI",
-    status: "Pending",
-    guestPhone: "+91 99200 88712",
-    channelDetail: "Delivery · Direct Web Store",
-    items: [
-      { name: "Family Degustation Platter", quantity: 1, price: 4200.0 },
-      { name: "Artisan Bread Basket", quantity: 2, price: 920.0 },
-    ],
-    phonePeTxnId: "T2410241530018",
-    providerRef: "429810928301",
-    instrument: "PhonePe UPI Collect",
-    gatewayFee: "₹0.00 (UPI zero-cost)",
-    settledTo: "Awaiting Confirmation",
-    timestamp: "2024-10-24 15:30:45 IST",
-  },
-  {
-    id: "TXN-9847061",
-    orderId: "#ORD-8888",
-    guestName: "Vikram Verma",
-    channelBadge: "Dine-in · Table 12",
-    amount: 14990.0,
-    method: "PhonePe NetBanking",
-    status: "Failed",
-    guestPhone: "+91 98111 55432",
-    channelDetail: "Dine-in · Table 12 · 6 Guests",
-    items: [
-      { name: "Chef's Table Grand Menu", quantity: 2, price: 12000.0 },
-      { name: "Château Reserve Wine", quantity: 1, price: 2990.0 },
-    ],
-    phonePeTxnId: "T2410241515092",
-    providerRef: "429810928111",
-    instrument: "ICICI NetBanking",
-    gatewayFee: "₹0.00",
-    settledTo: "Not Settled (Failed)",
-    timestamp: "2024-10-24 15:15:33 IST",
-  },
-  {
-    id: "TXN-9847044",
-    orderId: "#ORD-8885",
-    guestName: "Ananya Iyer",
-    channelBadge: "Takeaway",
-    amount: 750.0,
-    method: "PhonePe QR",
-    status: "Successful",
-    guestPhone: "+91 97690 33419",
-    channelDetail: "Takeaway · QR Counter",
-    items: [
-      { name: "Cold Brew Tonic", quantity: 2, price: 500.0 },
-      { name: "Almond Croissant", quantity: 1, price: 250.0 },
-    ],
-    phonePeTxnId: "T2410241502014",
-    providerRef: "429810927954",
-    instrument: "Dynamic Merchant QR",
-    gatewayFee: "₹0.00 (UPI zero-cost)",
-    settledTo: "HDFC Current A/c •••• 4129 (T+1)",
-    timestamp: "2024-10-24 15:02:50 IST",
-  },
-];
-
 export function PhonePeOverviewView({
   embeddedInMarketplace = false,
   onBackToMarketplace,
@@ -153,7 +44,7 @@ export function PhonePeOverviewView({
   // Queries
   const organizations = useQuery(api.organizations.list);
   const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
-  const orgName = activeOrg?.name || "Bistrot de l'Aïna";
+  const orgName = activeOrg?.name || "Store";
 
   const phonePeConnections = useQuery(api.paymentGateways.listConnections, { provider: "phonepe" });
   const activeConnection = Array.isArray(phonePeConnections)
@@ -228,7 +119,7 @@ export function PhonePeOverviewView({
           ? `#ORD-${cleanOrderNum}`
           : t.internalOrderId
             ? `#ORD-${String(t.internalOrderId).slice(-4).toUpperCase()}`
-            : "#ORD-8891";
+            : "—";
         const orderType = t.metadata?.orderType || t.orderType || "DineIn";
         const channelBadge =
           orderType === "Delivery"

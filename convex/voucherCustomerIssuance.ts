@@ -83,21 +83,62 @@ export const confirmVoucherPurchaseAndIssue = mutation({
       throw new Error("This purchase has been marked as failed and cannot be confirmed.");
     }
 
-    // 2. Fetch Offer
-    const offer = await ctx.db.get(purchase.offerDocId);
+    // 2. Fetch Offer & Org Settings
+    const [offer, settings] = await Promise.all([
+      ctx.db.get(purchase.offerDocId),
+      ctx.db
+        .query("voucherModuleSettings")
+        .withIndex("by_org", (q) => q.eq("organizationId", orgId))
+        .first(),
+    ]);
     if (!offer) {
       throw new Error("Associated voucher offer does not exist.");
     }
 
-    // 3. Expiration calculation
+    const isOfferLive =
+      Boolean(offer.currentPublishedVersion) &&
+      (offer.status === "active" ||
+        (offer.status === "scheduled" && offer.validityConfig.offerStartDate <= now)) &&
+      (!offer.validityConfig.offerEndDate || offer.validityConfig.offerEndDate >= now);
+    if (!isOfferLive) {
+      throw new Error(
+        "This gift card offer is currently paused or unavailable and cannot be purchased."
+      );
+    }
+
+    // Atomic issuance pool guard (prevents concurrent over-issuance)
+    if (
+      offer.validityConfig.totalIssueLimit !== undefined &&
+      offer.stats.totalIssued >= offer.validityConfig.totalIssueLimit
+    ) {
+      throw new Error("This voucher offer has reached its maximum issuance capacity.");
+    }
+
+    // 3. Expiration calculation (respecting org default policy & override rules)
+    const allowOverrides = settings?.policyConfig?.allowCampaignOverrides ?? true;
+    const defaultPrefs = settings?.defaultVoucherPreferences;
     let expiresAt: number | undefined;
-    if (offer.validityConfig.validityType === "fixed" && offer.validityConfig.fixedExpiryDate) {
+    if (
+      !allowOverrides &&
+      defaultPrefs &&
+      defaultPrefs.validityType !== "no_expiry" &&
+      defaultPrefs.defaultValidityDays > 0
+    ) {
+      expiresAt = now + defaultPrefs.defaultValidityDays * 24 * 60 * 60 * 1000;
+    } else if (offer.validityConfig.validityType === "fixed" && offer.validityConfig.fixedExpiryDate) {
       expiresAt = offer.validityConfig.fixedExpiryDate;
     } else if (
       offer.validityConfig.validityType === "relative" &&
       offer.validityConfig.validityDurationDays
     ) {
       expiresAt = now + offer.validityConfig.validityDurationDays * 24 * 60 * 60 * 1000;
+    } else if (
+      offer.validityConfig.validityType !== "no_expiry" &&
+      defaultPrefs &&
+      defaultPrefs.validityType !== "no_expiry" &&
+      defaultPrefs.defaultValidityDays > 0
+    ) {
+      expiresAt = now + defaultPrefs.defaultValidityDays * 24 * 60 * 60 * 1000;
     }
 
     // 4. Generate unique collision-free voucher code
