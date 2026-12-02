@@ -230,7 +230,7 @@ export function PhonePeSettingsView({
                   </span>
                 </div>
                 <p className="text-xs text-[#645d58]">
-                  Manage your PhonePe account, merchant credentials, payment methods, and settlement rules for {activeOrg?.name || "Bistrot de l'Aïna"} POS &amp; online dining orders.
+                  Manage your PhonePe account, merchant credentials, payment methods, and settlement rules for {activeOrg?.name || "Store"} POS &amp; online dining orders.
                 </p>
               </div>
             </div>

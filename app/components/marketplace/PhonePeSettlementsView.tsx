@@ -43,109 +43,6 @@ export interface SettlementItem {
   channels: SettlementChannelBreakdown[];
 }
 
-export const DEFAULT_PHONEPE_SETTLEMENTS: SettlementItem[] = [
-  {
-    id: "STL_PP_20241024_01",
-    dateAndCycle: "24 Oct, 06:00 IST",
-    dateFormatted: "24 Oct,",
-    cycleFormatted: "06:00 IST",
-    period: "23 Oct 00:00 – 23 Oct 23:59 IST",
-    txnsCount: 184,
-    grossAmount: 145200.0,
-    refundsAmount: -1850.0,
-    refundsCount: 2,
-    chargesAmount: -500.0,
-    netAmount: 142850.0,
-    status: "Completed",
-    utrReference: "UTR2410240981290",
-    linkedAccount: "HDFC Bank (•••• 9102)",
-    accountHolder: "Bistrot de l'Aïna",
-    accountHolderFull: "Bistrot de l'Aïna (SBS Retail Pvt Ltd)",
-    ifscCode: "HDFC0000240",
-    transferType: "Automated Nodal NEFT",
-    channels: [
-      { channel: "Dine-in POS (142)", count: 142, amount: 118400.0, bulletColor: "bg-black" },
-      { channel: "Takeaway (28)", count: 28, amount: 18900.0, bulletColor: "bg-[#78716c]" },
-      { channel: "Direct Delivery (14)", count: 14, amount: 7900.0, bulletColor: "bg-[#d6d3d1]" },
-    ],
-  },
-  {
-    id: "STL_PP_20241023_01",
-    dateAndCycle: "23 Oct, 06:00 IST",
-    dateFormatted: "23 Oct,",
-    cycleFormatted: "06:00 IST",
-    period: "22 Oct 00:00 – 22 Oct 23:59 IST",
-    txnsCount: 112,
-    grossAmount: 89610.0,
-    refundsAmount: -800.0,
-    refundsCount: 1,
-    chargesAmount: -400.0,
-    netAmount: 88410.0,
-    status: "Completed",
-    utrReference: "UTR2310240772109",
-    linkedAccount: "HDFC Bank (•••• 9102)",
-    accountHolder: "Bistrot de l'Aïna",
-    accountHolderFull: "Bistrot de l'Aïna (SBS Retail Pvt Ltd)",
-    ifscCode: "HDFC0000240",
-    transferType: "Automated Nodal NEFT",
-    channels: [
-      { channel: "Dine-in POS (85)", count: 85, amount: 68400.0, bulletColor: "bg-black" },
-      { channel: "Takeaway (18)", count: 18, amount: 12500.0, bulletColor: "bg-[#78716c]" },
-      { channel: "Direct Delivery (9)", count: 9, amount: 7510.0, bulletColor: "bg-[#d6d3d1]" },
-    ],
-  },
-  {
-    id: "STL_PP_20241022_01",
-    dateAndCycle: "22 Oct, 06:00 IST",
-    dateFormatted: "22 Oct,",
-    cycleFormatted: "06:00 IST",
-    period: "21 Oct 00:00 – 21 Oct 23:59 IST",
-    txnsCount: 89,
-    grossAmount: 65250.0,
-    refundsAmount: -700.0,
-    refundsCount: 1,
-    chargesAmount: -300.0,
-    netAmount: 64250.0,
-    status: "Completed",
-    utrReference: "UTR2210240411832",
-    linkedAccount: "HDFC Bank (•••• 9102)",
-    accountHolder: "Bistrot de l'Aïna",
-    accountHolderFull: "Bistrot de l'Aïna (SBS Retail Pvt Ltd)",
-    ifscCode: "HDFC0000240",
-    transferType: "Automated Nodal NEFT",
-    channels: [
-      { channel: "Dine-in POS (64)", count: 64, amount: 48200.0, bulletColor: "bg-black" },
-      { channel: "Takeaway (15)", count: 15, amount: 9800.0, bulletColor: "bg-[#78716c]" },
-      { channel: "Direct Delivery (10)", count: 10, amount: 6250.0, bulletColor: "bg-[#d6d3d1]" },
-    ],
-  },
-  {
-    id: "STL_PP_20241021_01",
-    dateAndCycle: "21 Oct, 06:00 IST",
-    dateFormatted: "21 Oct,",
-    cycleFormatted: "06:00 IST",
-    period: "20 Oct 00:00 – 20 Oct 23:59 IST",
-    txnsCount: 145,
-    grossAmount: 114100.0,
-    refundsAmount: -1200.0,
-    refundsCount: 2,
-    chargesAmount: -600.0,
-    netAmount: 112300.0,
-    status: "Completed",
-    utrReference: "UTR2110240192834",
-    linkedAccount: "HDFC Bank (•••• 9102)",
-    accountHolder: "Bistrot de l'Aïna",
-    accountHolderFull: "Bistrot de l'Aïna (SBS Retail Pvt Ltd)",
-    ifscCode: "HDFC0000240",
-    transferType: "Automated Nodal NEFT",
-    channels: [
-      { channel: "Dine-in POS (110)", count: 110, amount: 89100.0, bulletColor: "bg-black" },
-      { channel: "Takeaway (22)", count: 22, amount: 14200.0, bulletColor: "bg-[#78716c]" },
-      { channel: "Direct Delivery (13)", count: 13, amount: 9000.0, bulletColor: "bg-[#d6d3d1]" },
-    ],
-  },
-];
-
 export function PhonePeSettlementsView({
   embeddedInMarketplace = false,
   onBackToMarketplace,
@@ -220,7 +117,7 @@ export function PhonePeSettlementsView({
           utrReference: item.utrOrReference || item.utr || "N/A",
           period: item.period || "Daily T+1 Cycle",
           linkedAccount: item.metadata?.bankAccount || "PhonePe Escrow Nodal A/C",
-          accountHolder: item.metadata?.accountHolder || "Bistrot de l'Aina Operations",
+          accountHolder: item.metadata?.accountHolder || activeOrg?.name || "Store",
           ifscCode,
           transferType,
           channels,
@@ -322,7 +219,7 @@ export function PhonePeSettlementsView({
   };
 
   const handleViewBankLedger = () => {
-    showToast("Opening PhonePe Nodal Bank Escrow Ledger for Bistrot de l'Aina...", "info");
+    showToast(`Opening PhonePe Nodal Bank Escrow Ledger for ${activeOrg?.name || "Store"}...`, "info");
   };
 
   const handleTabClick = (tab: "Overview" | "Settings" | "Payments" | "Refunds" | "Settlements") => {

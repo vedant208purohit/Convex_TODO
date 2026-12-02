@@ -19,7 +19,7 @@ export interface CashierOrderConfirmationViewProps {
 export function CashierOrderConfirmationView({
   completedOrderData,
   activeOrg,
-  cashierName = "Vedant Purohit",
+  cashierName = "Cashier",
   onResetToNewOrder,
   onPrintThermal,
   isPrintingThermal = false,
@@ -27,7 +27,7 @@ export function CashierOrderConfirmationView({
   const currencySymbol = activeOrg?.defaultCurrencySymbol || "₹";
   const orderIdentifier =
     completedOrderData.orderNumber ||
-    (completedOrderData.orderId ? String(completedOrderData.orderId).slice(-4).toUpperCase() : "ORD-9842");
+    (completedOrderData.orderId ? String(completedOrderData.orderId).slice(-4).toUpperCase() : "");
 
   // Authoritative voucher redemption info directly passed from transaction commit
   const voucherInfo =
@@ -114,7 +114,7 @@ export function CashierOrderConfirmationView({
           ? voucherInfo.remainingPaise
           : 358275;
 
-  const voucherCode = voucherInfo?.voucherCode || "GTS-GIFT-8K92-45PX";
+  const voucherCode = voucherInfo?.voucherCode || "";
   const voucherName = voucherInfo?.offerName || "PREST Gift Voucher";
 
   const formattedDate = new Date(completedOrderData.createdAt || Date.now()).toLocaleDateString("en-GB", {
@@ -128,7 +128,7 @@ export function CashierOrderConfirmationView({
     hour12: true,
   });
 
-  const orgCode = activeOrg?.slug ? activeOrg.slug.toUpperCase() : "GTS-REST-01";
+  const orgCode = activeOrg?.slug ? activeOrg.slug.toUpperCase() : (activeOrg?._id ? String(activeOrg._id).slice(-6).toUpperCase() : "—");
 
   return (
     <div className="min-h-screen flex flex-col justify-between bg-[#f7f8fa] text-[#1a1a1a] font-sans selection:bg-neutral-800 selection:text-white">
@@ -148,7 +148,7 @@ export function CashierOrderConfirmationView({
           <div className="flex items-center space-x-2">
             <span className="font-serif font-bold text-xl tracking-tight text-gray-900">Cashier</span>
             <span className="text-xs text-gray-500 font-medium tracking-wide">
-              {activeOrg?.name || "GTS"} • Main Floor POS
+              {activeOrg?.name || "Store"} • Cashier POS
             </span>
           </div>
         </div>
@@ -179,7 +179,7 @@ export function CashierOrderConfirmationView({
         <div className="flex items-center space-x-3">
           <div className="text-right">
             <div className="text-xs font-semibold text-gray-900 leading-tight">{cashierName}</div>
-            <div className="text-[11px] text-gray-400">{activeOrg?.name ? `${activeOrg.name} (POS)` : "GTS (POS)"}</div>
+            <div className="text-[11px] text-gray-400">{activeOrg?.name ? `${activeOrg.name} (POS)` : "Store (POS)"}</div>
           </div>
           <div className="w-8 h-8 rounded-full bg-stone-900 text-white flex items-center justify-center font-bold text-xs border border-gray-200 shadow-inner">
             {cashierName.split(" ").map((n: string) => n[0]).slice(0, 2).join("")}
@@ -296,7 +296,7 @@ export function CashierOrderConfirmationView({
                     New Live Voucher Balance
                   </div>
                   <div className="text-xs text-gray-300">
-                    Available across all {activeOrg?.name || "GTS"} POS outlets
+                    Available across all {activeOrg?.name || "Store"} POS outlets
                   </div>
                 </div>
                 <div className="text-xl font-bold font-mono text-emerald-400 tracking-tight">
@@ -306,15 +306,17 @@ export function CashierOrderConfirmationView({
             </div>
 
             {/* Notification Dispatch Status */}
-            <div className="flex items-center space-x-2 text-[11px] sm:text-xs text-emerald-800 bg-emerald-50 px-3 py-2 rounded-md border border-emerald-100">
-              <svg className="w-4 h-4 text-emerald-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
-              </svg>
-              <span className="leading-relaxed">
-                WhatsApp &amp; SMS confirmation sent to{" "}
-                <strong>{completedOrderData.customerPhone || "+91 98201 44512"}</strong> with updated live balance receipt.
-              </span>
-            </div>
+            {completedOrderData.customerPhone && (
+              <div className="flex items-center space-x-2 text-[11px] sm:text-xs text-emerald-800 bg-emerald-50 px-3 py-2 rounded-md border border-emerald-100">
+                <svg className="w-4 h-4 text-emerald-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
+                </svg>
+                <span className="leading-relaxed">
+                  WhatsApp &amp; SMS confirmation sent to{" "}
+                  <strong>{completedOrderData.customerPhone}</strong> with updated live balance receipt.
+                </span>
+              </div>
+            )}
           </section>
 
           {/* Transaction Metadata Row */}
@@ -325,7 +327,7 @@ export function CashierOrderConfirmationView({
             </div>
             <div>
               <span className="block text-gray-400 font-medium">Channel</span>
-              <span className="font-semibold text-gray-800">CASHIER_POS (Stn #02)</span>
+              <span className="font-semibold text-gray-800">{completedOrderData.orderSource || "CASHIER_POS"}</span>
             </div>
             <div>
               <span className="block text-gray-400 font-medium">Cashier</span>

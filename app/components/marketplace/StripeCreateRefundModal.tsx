@@ -532,7 +532,7 @@ export function StripeCreateRefundModal({
                 rows={2}
                 value={posNote}
                 onChange={(e) => setPosNote(e.target.value)}
-                placeholder="e.g., Table 12 guest requested comp for steak temperature issue"
+                placeholder="e.g., Guest requested comp for order issue"
                 className="w-full px-3.5 py-2.5 border border-[#dcd4cc] rounded-lg text-sm text-stone-900 placeholder-stone-400 focus:outline-none focus:ring-1 focus:ring-stone-900 focus:border-stone-900 resize-none"
               />
             </div>

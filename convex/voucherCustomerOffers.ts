@@ -1,11 +1,33 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { Id } from "./_generated/dataModel";
+import {
+  normalizeSalesChannel,
+  normalizeSalesChannels,
+} from "./voucherValidation";
 
 /**
  * Customer Voucher Offer Discovery & Purchase Initialization
  * Scoped to organization and store.
  */
+
+function isOrgOrderTypeEnabled(
+  settings: { policyConfig?: { applicableOrderTypes?: string[] } } | null | undefined,
+  channel: string
+): boolean {
+  const orderTypes = settings?.policyConfig?.applicableOrderTypes;
+  if (!orderTypes) return true;
+  if (channel === "Delivery" || channel === "ScheduledDelivery") {
+    return orderTypes.includes("delivery");
+  }
+  if (channel === "TakeAway" || channel === "ScheduledPickup") {
+    return orderTypes.includes("takeaway");
+  }
+  if (channel === "DineIn" || channel === "QROrdering") {
+    return orderTypes.includes("dine_in");
+  }
+  return true;
+}
 
 export const listPublishedVoucherOffers = query({
   args: {
@@ -26,15 +48,24 @@ export const listPublishedVoucherOffers = query({
     }
 
     const now = Date.now();
-    const channel = args.salesChannel || "web";
+    const rawChannel = args.salesChannel || "web";
+    const channel =
+      rawChannel.trim().toLowerCase() === "all"
+        ? "all"
+        : normalizeSalesChannel(rawChannel);
 
-    // 2. Fetch all active published offers for the org
-    const offers = await ctx.db
+    if (channel !== "all" && !isOrgOrderTypeEnabled(settings, channel)) {
+      return [];
+    }
+
+    // 2. Fetch all published offers (active or scheduled whose start time has arrived)
+    const allOrgOffers = await ctx.db
       .query("voucherOffers")
-      .withIndex("by_org_and_status", (q) =>
-        q.eq("organizationId", args.organizationId).eq("status", "active")
-      )
+      .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
       .collect();
+    const offers = allOrgOffers.filter(
+      (o) => o.status === "active" || o.status === "scheduled"
+    );
 
     // 3. Filter by date validity, category, branch, and sales channel
     const validOffers = offers.filter((offer) => {
@@ -49,14 +80,15 @@ export const listPublishedVoucherOffers = query({
       if (args.category && offer.category !== args.category) return false;
 
       // Sales channel check (empty means all channels)
-      const salesChannels = offer.redemptionConfig.applicableSalesChannels;
+      const rawSalesChannels = offer.redemptionConfig.applicableSalesChannels;
+      const salesChannels =
+        rawSalesChannels && rawSalesChannels.length > 0
+          ? normalizeSalesChannels(rawSalesChannels)
+          : [];
       if (
-        salesChannels &&
         salesChannels.length > 0 &&
         channel !== "all" &&
-        !salesChannels.includes(channel) &&
-        !salesChannels.includes("all") &&
-        !(channel === "web" && (salesChannels.includes("QROrdering") || salesChannels.includes("DineIn")))
+        !salesChannels.includes(channel)
       ) {
         return false;
       }
@@ -98,11 +130,25 @@ export const listPublishedVoucherOffers = query({
       validityType: o.validityConfig.validityType,
       validityDurationDays: o.validityConfig.validityDurationDays,
       fixedExpiryDate: o.validityConfig.fixedExpiryDate,
+      offerStartDate: o.validityConfig.offerStartDate,
+      offerEndDate: o.validityConfig.offerEndDate,
+      totalIssueLimit: o.validityConfig.totalIssueLimit,
+      maxPurchasesPerCustomer: o.validityConfig.maxPurchasesPerCustomer,
+      customerEligibility: o.validityConfig.customerEligibility,
+      partialRedemption: o.redemptionConfig.partialRedemption,
+      multipleRedemptions: o.redemptionConfig.multipleRedemptions,
+      minimumOrderValue: o.redemptionConfig.minimumOrderValue,
+      maximumRedemptionAmountPerOrder: o.redemptionConfig.maximumRedemptionAmountPerOrder,
+      multipleVouchersPerOrder: o.redemptionConfig.multipleVouchersPerOrder,
+      allowWithOtherPromotions: o.redemptionConfig.allowWithOtherPromotions,
+      allowWithCoupons: o.redemptionConfig.allowWithCoupons,
+      entireStoreEligible: o.redemptionConfig.entireStoreEligible,
+      applicableBranches: o.redemptionConfig.applicableBranches,
+      applicableSalesChannels: o.redemptionConfig.applicableSalesChannels,
       allowGifting: o.giftingConfig.giftingEnabled || o.giftingConfig.bothEnabled,
       selfPurchaseEnabled: o.giftingConfig.selfPurchaseEnabled || o.giftingConfig.bothEnabled,
       voucherImageUrl: o.voucherImageUrl,
       stats: o.stats,
-      maxPurchasesPerCustomer: o.validityConfig.maxPurchasesPerCustomer,
     }));
   },
 });
@@ -151,6 +197,7 @@ export const createCustomerVoucherPurchase = mutation({
     recipientEmail: v.optional(v.string()),
     giftMessage: v.optional(v.string()),
     paymentMethod: v.optional(v.string()), // "razorpay" | "stripe" | "mock" | "upi"
+    salesChannel: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
@@ -165,6 +212,25 @@ export const createCustomerVoucherPurchase = mutation({
       throw new Error("Voucher module is not active for this store.");
     }
 
+    const purchaseMode = settings.policyConfig?.purchaseMode || "both";
+    const giftingEnabled =
+      settings.enabledFunctionality?.gifting !== false && purchaseMode !== "self";
+    if (args.isGift && !giftingEnabled) {
+      throw new Error("Gifting vouchers is currently disabled by store policy.");
+    }
+    if (!args.isGift && purchaseMode === "gifting") {
+      throw new Error("Self-purchase is currently disabled by store policy; only gifting is enabled.");
+    }
+
+    const purchaseChannel = args.salesChannel
+      ? args.salesChannel.trim().toLowerCase() === "all"
+        ? "all"
+        : normalizeSalesChannel(args.salesChannel.trim())
+      : null;
+    if (purchaseChannel && purchaseChannel !== "all" && !isOrgOrderTypeEnabled(settings, purchaseChannel)) {
+      throw new Error(`Gift vouchers are not enabled for ${purchaseChannel} orders.`);
+    }
+
     // 2. Fetch published offer
     const offer = await ctx.db
       .query("voucherOffers")
@@ -173,8 +239,26 @@ export const createCustomerVoucherPurchase = mutation({
       )
       .first();
 
-    if (!offer || offer.status !== "active" || !offer.currentPublishedVersion) {
+    if (!offer || !offer.currentPublishedVersion) {
       throw new Error("Voucher offer is unavailable or not published.");
+    }
+    const isLiveBySchedule =
+      offer.status === "active" ||
+      (offer.status === "scheduled" && offer.validityConfig.offerStartDate <= now);
+
+    if (!isLiveBySchedule) {
+      throw new Error("Voucher offer is unavailable or not published.");
+    }
+
+    if (purchaseChannel && purchaseChannel !== "all") {
+      const offerChannels =
+        offer.redemptionConfig.applicableSalesChannels &&
+        offer.redemptionConfig.applicableSalesChannels.length > 0
+          ? normalizeSalesChannels(offer.redemptionConfig.applicableSalesChannels)
+          : [];
+      if (offerChannels.length > 0 && !offerChannels.includes(purchaseChannel)) {
+        throw new Error(`This voucher offer is not available for ${purchaseChannel}.`);
+      }
     }
 
     // Check validity dates
@@ -185,29 +269,43 @@ export const createCustomerVoucherPurchase = mutation({
       throw new Error("This voucher offer has expired.");
     }
 
-    // Check inventory cap
-    if (
-      offer.validityConfig.totalIssueLimit !== undefined &&
-      offer.stats.totalIssued >= offer.validityConfig.totalIssueLimit
-    ) {
-      throw new Error("This voucher offer has reached maximum purchase capacity.");
+    // Check inventory cap (including active pending checkouts in last 10 mins to prevent overselling)
+    if (offer.validityConfig.totalIssueLimit !== undefined) {
+      const recentPendingThreshold = now - 10 * 60 * 1000;
+      const offerPurchases = await ctx.db
+        .query("voucherPurchases")
+        .withIndex("by_org_and_offer", (q) =>
+          q.eq("organizationId", args.organizationId).eq("offerId", args.offerId)
+        )
+        .collect();
+      const activePendingCount = offerPurchases.filter(
+        (p) => p.paymentStatus === "pending" && p.purchasedAt >= recentPendingThreshold
+      ).length;
+      if (offer.stats.totalIssued + activePendingCount >= offer.validityConfig.totalIssueLimit) {
+        throw new Error("This voucher offer has reached maximum purchase capacity.");
+      }
     }
 
-    // Check per-customer limit
+    // Check per-customer limit (normalized phone digits to prevent bypass)
     const maxPerCustomer = offer.validityConfig.maxPurchasesPerCustomer;
     if (maxPerCustomer && maxPerCustomer > 0) {
-      const priorPurchases = await ctx.db
+      const cleanTargetDigits = args.buyerPhone.replace(/\D/g, "").slice(-10);
+      const allOrgPurchases = await ctx.db
         .query("voucherPurchases")
-        .withIndex("by_org_and_buyer_phone", (q) =>
-          q.eq("organizationId", args.organizationId).eq("buyerPhone", args.buyerPhone)
+        .withIndex("by_org_and_offer", (q) =>
+          q.eq("organizationId", args.organizationId).eq("offerId", args.offerId)
         )
         .collect();
 
-      const successfulCount = priorPurchases.filter(
-        (p) => p.offerId === args.offerId && p.paymentStatus === "successful"
-      ).length;
+      const customerPurchaseCount = allOrgPurchases.filter((p) => {
+        if (p.paymentStatus !== "successful") return false;
+        const pDigits = (p.buyerPhone || "").replace(/\D/g, "").slice(-10);
+        return cleanTargetDigits
+          ? pDigits === cleanTargetDigits
+          : p.buyerPhone === args.buyerPhone;
+      }).length;
 
-      if (successfulCount >= maxPerCustomer) {
+      if (customerPurchaseCount >= maxPerCustomer) {
         throw new Error(
           `You have reached the limit of ${maxPerCustomer} voucher(s) for this offer.`
         );
@@ -323,8 +421,36 @@ export const getVoucherPurchase = query({
       issuedVoucher = await ctx.db.get(purchase.issuedVoucherId);
     }
 
+    const offer = purchase.offerDocId ? await ctx.db.get(purchase.offerDocId) : null;
+    const now = Date.now();
+    const isOfferAvailable = Boolean(
+      offer &&
+        offer.currentPublishedVersion &&
+        (offer.status === "active" ||
+          (offer.status === "scheduled" && offer.validityConfig.offerStartDate <= now)) &&
+        (!offer.validityConfig.offerEndDate || offer.validityConfig.offerEndDate >= now)
+    );
+
     return {
       ...purchase,
+      offerDetails: offer
+        ? {
+            offerStatus: offer.status,
+            isOfferAvailable,
+            voucherImageUrl: offer.voucherImageUrl,
+            validityType: offer.validityConfig?.validityType,
+            validityDurationDays: offer.validityConfig?.validityDurationDays,
+            fixedExpiryDate: offer.validityConfig?.fixedExpiryDate,
+            partialRedemption: offer.redemptionConfig?.partialRedemption,
+            multipleRedemptions: offer.redemptionConfig?.multipleRedemptions,
+            minimumOrderValue: offer.redemptionConfig?.minimumOrderValue,
+            maximumRedemptionAmountPerOrder:
+              offer.redemptionConfig?.maximumRedemptionAmountPerOrder,
+            entireStoreEligible: offer.redemptionConfig?.entireStoreEligible,
+            applicableBranches: offer.redemptionConfig?.applicableBranches,
+            applicableSalesChannels: offer.redemptionConfig?.applicableSalesChannels,
+          }
+        : null,
       issuedVoucher: issuedVoucher
         ? {
             voucherCode: issuedVoucher.voucherCode,

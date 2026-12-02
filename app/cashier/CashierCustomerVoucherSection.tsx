@@ -17,6 +17,7 @@ export interface AppliedVoucherState {
 
 export interface CashierCustomerVoucherSectionProps {
   organizationId: any;
+  organizationName?: string;
   customerPhone: string;
   orderTotalPaise: number;
   appliedVoucher: AppliedVoucherState | null;
@@ -29,6 +30,7 @@ export interface CashierCustomerVoucherSectionProps {
 
 export function CashierCustomerVoucherSection({
   organizationId,
+  organizationName,
   customerPhone,
   orderTotalPaise,
   appliedVoucher,
@@ -692,7 +694,7 @@ export function CashierCustomerVoucherSection({
                   Customer Voucher History
                 </h4>
                 <p className="text-xs text-stone-500">
-                  Phone: <strong>{cleanPhone}</strong> • Store: GTS
+                  Phone: <strong>{cleanPhone}</strong> • Store: {organizationName || "Current Store"}
                 </p>
               </div>
               <button

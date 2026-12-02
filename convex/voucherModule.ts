@@ -96,6 +96,22 @@ export async function getOrCreateVoucherSettings(
       defaultValidityDays: 90,
       allowGifting: true,
     },
+    policyConfig: {
+      validityUnit: "Days after purchase",
+      allowCampaignOverrides: true,
+      usageType: "multiple",
+      purchaseMode: "both",
+      redemptionTouchpoints: ["Cashier POS", "Customer QR Ordering"],
+      minBillRequirementPaise: 0,
+      maxPerOrderUsagePaise: 0,
+      allowStacking: true,
+      allowMultipleVouchers: true,
+      allowPartialRedemption: true,
+      applicableOrderTypes: ["dine_in", "takeaway", "delivery"],
+      branchScope: "all",
+      selectedBranches: [],
+      menuScope: "all",
+    },
     moduleIdentifier: VOUCHER_MODULE_SLUG,
     createdAt: now,
     updatedAt: now,
@@ -224,6 +240,51 @@ export const getOrganizationVoucherSettings = query({
   handler: async (ctx, args) => {
     const { org } = await requireMember(ctx, args.explicitOrgId);
     return await getOrCreateVoucherSettings(ctx, org._id);
+  },
+});
+
+/**
+ * Public store-scoped voucher configuration for customer-facing channels (POS-User).
+ * Exposes non-sensitive policy & module activation state reactively.
+ */
+export const getPublicVoucherConfiguration = query({
+  args: {
+    organizationId: v.optional(v.id("organizations")),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.organizationId);
+    const settings = await ctx.db
+      .query("voucherModuleSettings")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .first();
+
+    const installation = await ctx.db
+      .query("marketplaceInstallations")
+      .withIndex("by_org_and_app", (q) =>
+        q.eq("organizationId", org._id).eq("appSlug", VOUCHER_MODULE_SLUG)
+      )
+      .first();
+
+    const isInstalled = Boolean(installation && installation.status !== "uninstalled");
+    const isActive = settings?.status === "active" || (isInstalled && installation?.status === "live");
+
+    const currencyInfo = resolveOrganizationCurrency(org);
+    const fallback = await getOrCreateVoucherSettings(ctx, org._id);
+
+    return {
+      organizationId: org._id,
+      organizationName: org.name,
+      isActive,
+      isInstalled,
+      status: settings?.status ?? (isActive ? "active" : "uninstalled"),
+      defaultCurrency: settings?.defaultCurrency ?? currencyInfo.currencyCode,
+      defaultCurrencySymbol: settings?.defaultCurrencySymbol ?? currencyInfo.symbol,
+      enabledFunctionality: settings?.enabledFunctionality ?? fallback.enabledFunctionality,
+      defaultVoucherPreferences:
+        settings?.defaultVoucherPreferences ?? fallback.defaultVoucherPreferences,
+      policyConfig: settings?.policyConfig ?? fallback.policyConfig,
+      updatedAt: settings?.updatedAt ?? org.updatedAt ?? Date.now(),
+    };
   },
 });
 
@@ -677,11 +738,45 @@ export const updateOrganizationVoucherSettings = mutation({
         allowGifting: v.boolean(),
       })
     ),
+    policyConfig: v.optional(
+      v.object({
+        validityUnit: v.string(),
+        allowCampaignOverrides: v.boolean(),
+        usageType: v.string(),
+        purchaseMode: v.string(),
+        redemptionTouchpoints: v.array(v.string()),
+        minBillRequirementPaise: v.number(),
+        maxPerOrderUsagePaise: v.number(),
+        allowStacking: v.boolean(),
+        allowMultipleVouchers: v.boolean(),
+        allowPartialRedemption: v.boolean(),
+        applicableOrderTypes: v.array(v.string()),
+        branchScope: v.string(),
+        selectedBranches: v.array(v.string()),
+        menuScope: v.string(),
+      })
+    ),
     explicitOrgId: v.optional(v.id("organizations")),
   },
   handler: async (ctx, args) => {
     const { identity, org } = await requireAdmin(ctx, args.explicitOrgId);
     const settings = await getOrCreateVoucherSettings(ctx, org._id);
+
+    if (args.policyConfig) {
+      if (args.policyConfig.minBillRequirementPaise < 0) {
+        throw new Error("Minimum bill requirement cannot be negative.");
+      }
+      if (args.policyConfig.maxPerOrderUsagePaise < 0) {
+        throw new Error("Maximum redemption cap per order cannot be negative.");
+      }
+    }
+    if (
+      args.defaultVoucherPreferences &&
+      args.defaultVoucherPreferences.validityType !== "no_expiry" &&
+      args.defaultVoucherPreferences.defaultValidityDays < 1
+    ) {
+      throw new Error("Default validity period must be at least 1 day.");
+    }
 
     const now = Date.now();
     const patch: any = { updatedAt: now };
@@ -691,6 +786,24 @@ export const updateOrganizationVoucherSettings = mutation({
     }
     if (args.defaultVoucherPreferences) {
       patch.defaultVoucherPreferences = args.defaultVoucherPreferences;
+    }
+    if (args.policyConfig) {
+      patch.policyConfig = args.policyConfig;
+      // Keep top-level enabledFunctionality & defaultVoucherPreferences synchronized
+      if (!args.enabledFunctionality) {
+        patch.enabledFunctionality = {
+          ...settings.enabledFunctionality,
+          gifting: args.policyConfig.purchaseMode !== "self",
+          partialRedemption: args.policyConfig.allowPartialRedemption,
+          multiVoucherPerOrder: args.policyConfig.allowMultipleVouchers,
+        };
+      }
+      if (args.defaultVoucherPreferences) {
+        patch.defaultVoucherPreferences = {
+          ...args.defaultVoucherPreferences,
+          allowGifting: args.policyConfig.purchaseMode !== "self",
+        };
+      }
     }
 
     await ctx.db.patch(settings._id, patch);
@@ -705,6 +818,7 @@ export const updateOrganizationVoucherSettings = mutation({
       previousState: {
         enabledFunctionality: settings.enabledFunctionality,
         defaultVoucherPreferences: settings.defaultVoucherPreferences,
+        policyConfig: settings.policyConfig,
       },
       newState: patch,
     });

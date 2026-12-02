@@ -1,14 +1,116 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo, useRef, ChangeEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery, useMutation, useAction } from "convex/react";
+import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
+import { uploadAssetToR2 } from "../../lib/r2Upload";
 import { PosShell } from "../PosShell";
 import { Toast, type ToastMessage } from "../Toast";
+import { getPhoneCodeForCountry } from "../../../lib/constants/countries";
 
 type VisualTheme = "classic" | "premium" | "celebration";
 type PurchaserEligibility = "everyone" | "selected";
 type GiftingMode = "myself" | "someone" | "both";
+type OfferCategory = "promotional" | "seasonal" | "gift" | "loyalty" | "event" | "general";
+
+interface PrestPreset {
+  id: string;
+  name: string;
+  subtitle: string;
+  theme: VisualTheme;
+  imageUrl: string;
+}
+
+function buildSvgDataUri(svg: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const PREST_ARTWORK_PRESETS: PrestPreset[] = [
+  {
+    id: "prest-michelin-gold",
+    name: "Michelin Gold",
+    subtitle: "Charcoal & gold filigree",
+    theme: "premium",
+    imageUrl: buildSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1c1917"/><stop offset="55%" stop-color="#292524"/><stop offset="100%" stop-color="#0c0a09"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><circle cx="520" cy="80" r="140" fill="none" stroke="#d4af37" stroke-opacity="0.28" stroke-width="1.5"/><circle cx="520" cy="80" r="105" fill="none" stroke="#d4af37" stroke-opacity="0.18" stroke-width="1"/><path d="M40 330 Q200 260 380 330 T600 310" fill="none" stroke="#d4af37" stroke-opacity="0.3" stroke-width="1.5"/></svg>`
+    ),
+  },
+  {
+    id: "prest-linen-classic",
+    name: "Classic Linen",
+    subtitle: "Warm ivory & espresso",
+    theme: "classic",
+    imageUrl: buildSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#faf8f5"/><stop offset="100%" stop-color="#ebe4d8"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><rect x="24" y="24" width="592" height="352" rx="16" fill="none" stroke="#a89f91" stroke-opacity="0.45" stroke-width="1.5"/><circle cx="540" cy="310" r="90" fill="#d6cbb9" fill-opacity="0.35"/></svg>`
+    ),
+  },
+  {
+    id: "prest-sommelier-wine",
+    name: "Sommelier Reserve",
+    subtitle: "Burgundy & rose gold",
+    theme: "celebration",
+    imageUrl: buildSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4a1c1a"/><stop offset="50%" stop-color="#35110f"/><stop offset="100%" stop-color="#1e0908"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><circle cx="110" cy="320" r="150" fill="#e6b8a2" fill-opacity="0.1"/><circle cx="530" cy="90" r="110" fill="none" stroke="#e6b8a2" stroke-opacity="0.28" stroke-width="1.5"/></svg>`
+    ),
+  },
+  {
+    id: "prest-botanical-sage",
+    name: "Botanical Table",
+    subtitle: "Deep sage & champagne",
+    theme: "premium",
+    imageUrl: buildSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1f2d24"/><stop offset="100%" stop-color="#121a15"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><path d="M460 360 C460 220 560 150 610 60" fill="none" stroke="#c7d3bf" stroke-opacity="0.28" stroke-width="2"/><circle cx="510" cy="140" r="70" fill="#c7d3bf" fill-opacity="0.08"/></svg>`
+    ),
+  },
+  {
+    id: "prest-midnight-tasting",
+    name: "Midnight Tasting",
+    subtitle: "Obsidian & silver",
+    theme: "premium",
+    imageUrl: buildSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#020617"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><polygon points="500,40 600,140 500,240 400,140" fill="none" stroke="#cbd5e1" stroke-opacity="0.22" stroke-width="1.5"/><circle cx="140" cy="300" r="120" fill="#94a3b8" fill-opacity="0.08"/></svg>`
+    ),
+  },
+  {
+    id: "prest-celebration-terracotta",
+    name: "Festive Terracotta",
+    subtitle: "Warm clay & saffron",
+    theme: "celebration",
+    imageUrl: buildSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7c2d12"/><stop offset="100%" stop-color="#431407"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><circle cx="540" cy="90" r="125" fill="#fbbf24" fill-opacity="0.14"/><circle cx="100" cy="340" r="100" fill="#fdba74" fill-opacity="0.1"/></svg>`
+    ),
+  },
+];
+
+const ALLOWED_ARTWORK_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/svg+xml",
+]);
+const MAX_ARTWORK_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+
+function parseDateTimeToTimestamp(dateStr: string, timeStr?: string): number | undefined {
+  if (!dateStr || !dateStr.trim()) return undefined;
+  const combined = timeStr ? `${dateStr.trim()} ${timeStr.trim()}` : dateStr.trim();
+  const parsed = Date.parse(combined);
+  if (!Number.isNaN(parsed)) return parsed;
+  const dateOnly = Date.parse(dateStr.trim());
+  return Number.isNaN(dateOnly) ? undefined : dateOnly;
+}
+
+function formatDateFromTimestamp(ts?: number): string {
+  if (!ts) return "";
+  return new Date(ts).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
 
 export function CreateGiftCardWizard({
   initialStep = 1,
@@ -16,6 +118,33 @@ export function CreateGiftCardWizard({
   initialStep?: 1 | 2 | 3 | 4;
 } = {}) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const editOfferId = searchParams?.get("edit") || null;
+
+  const organizations = useQuery(api.organizations.list);
+  const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
+
+  const orgVoucherSettings = useQuery(
+    api.voucherModule.getOrganizationVoucherSettings,
+    activeOrg ? { explicitOrgId: activeOrg._id } : "skip"
+  );
+
+  const existingOfferData = useQuery(
+    api.voucherOffers.getVoucherOffer,
+    activeOrg && editOfferId
+      ? { offerIdOrDocId: editOfferId, explicitOrgId: activeOrg._id }
+      : "skip"
+  );
+
+  const createVoucherOffer = useMutation(api.voucherOffers.createVoucherOffer);
+  const saveVoucherOfferDraft = useMutation(api.voucherOffers.saveVoucherOfferDraft);
+  const updateVoucherOffer = useMutation(api.voucherOffers.updateVoucherOffer);
+  const publishVoucherOffer = useMutation(api.voucherOffers.publishVoucherOffer);
+  const scheduleVoucherOffer = useMutation(api.voucherOffers.scheduleVoucherOffer);
+
+  const createAssetUpload = useAction(api.r2.createAssetUpload);
+  const confirmAssetUpload = useAction(api.r2.confirmAssetUpload);
+  const getAssetDownloadUrl = useAction(api.r2.getAssetDownloadUrl);
 
   // Wizard Step State (1 to 4)
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(initialStep);
@@ -25,18 +154,31 @@ export function CreateGiftCardWizard({
   const [description, setDescription] = useState(
     "Give your loved ones a special dining experience at our restaurant."
   );
+  const [category, setCategory] = useState<OfferCategory>("gift");
   const [theme, setTheme] = useState<VisualTheme>("classic");
+  const [voucherImageUrl, setVoucherImageUrl] = useState<string>("");
+  const [voucherImageAssetId, setVoucherImageAssetId] = useState<Id<"organization_assets"> | undefined>(
+    undefined
+  );
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [showPresetLibrary, setShowPresetLibrary] = useState<boolean>(true);
+  const [isUploadingArtwork, setIsUploadingArtwork] = useState<boolean>(false);
+  const [artworkUploadError, setArtworkUploadError] = useState<string | null>(null);
+  const artworkFileInputRef = useRef<HTMLInputElement>(null);
+  const [isFullPreviewOpen, setIsFullPreviewOpen] = useState<boolean>(false);
 
   // Section 02 Form State
   const [purchaserEligibility, setPurchaserEligibility] =
     useState<PurchaserEligibility>("everyone");
 
-  // Section 03 Form State
-  const [giftingMode, setGiftingMode] = useState<GiftingMode>("both");
+  // Section 03 Form State (Gifting is Coming Soon — default and lock to self-purchase)
+  const [giftingMode, setGiftingMode] = useState<GiftingMode>("myself");
 
   // Step 2: Value & Pricing Engine State
   const [customerPays, setCustomerPays] = useState<number>(4500);
   const [denomination, setDenomination] = useState<number>(5000);
+  const [minBill, setMinBill] = useState<number>(0);
+  const [maxCap, setMaxCap] = useState<number>(0);
 
   // Step 3: Dates & Limits State
   const [scheduleType, setScheduleType] = useState<"immediate" | "later">("later");
@@ -54,6 +196,17 @@ export function CreateGiftCardWizard({
   const [purchaseCapType, setPurchaseCapType] = useState<"unlimited" | "one" | "max">("max");
   const [maxPerCustomer, setMaxPerCustomer] = useState<number>(5);
 
+  const [redemptionConfig, setRedemptionConfig] = useState({
+    partialRedemption: true,
+    multipleRedemptions: true,
+    multipleVouchersPerOrder: false,
+    allowWithOtherPromotions: false,
+    allowWithCoupons: false,
+    entireStoreEligible: true,
+    applicableBranches: [] as string[],
+    applicableSalesChannels: ["DineIn", "TakeAway", "Delivery", "QROrdering"],
+  });
+
   // Step 3: Guest Messaging Notifications State
   const [notifyPurchase, setNotifyPurchase] = useState(true);
   const [notifyRecipient, setNotifyRecipient] = useState(true);
@@ -61,10 +214,146 @@ export function CreateGiftCardWizard({
   const [notifyBalance, setNotifyBalance] = useState(true);
   const [notifyExpiry, setNotifyExpiry] = useState(true);
 
+  // Hydration tracking
+  const [activeDraftOfferId, setActiveDraftOfferId] = useState<string | null>(editOfferId);
+  const [hydratedOfferId, setHydratedOfferId] = useState<string | null>(null);
+  const [settingsApplied, setSettingsApplied] = useState(false);
+
+  useEffect(() => {
+    if (editOfferId && editOfferId !== activeDraftOfferId) {
+      setActiveDraftOfferId(editOfferId);
+    }
+  }, [editOfferId, activeDraftOfferId]);
+
   // UI Toast & Submission State
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
+
+  // Apply organization default voucher settings for new offers (never overwrite user-entered name/description)
+  useEffect(() => {
+    if (editOfferId || activeDraftOfferId || settingsApplied || !orgVoucherSettings) return;
+    const settings: any = orgVoucherSettings;
+    const prefs = settings.defaultVoucherPreferences;
+    const policy = settings.policyConfig;
+
+    setValidityOption("default");
+    if (prefs?.defaultValidityDays && typeof prefs.defaultValidityDays === "number") {
+      setCustomValidityDays(prefs.defaultValidityDays);
+    }
+    if (typeof policy?.minBillRequirementPaise === "number") {
+      setMinBill(policy.minBillRequirementPaise / 100);
+    }
+    if (typeof policy?.maxPerOrderUsagePaise === "number") {
+      setMaxCap(policy.maxPerOrderUsagePaise / 100);
+    }
+    setRedemptionConfig((prev) => ({
+      ...prev,
+      partialRedemption:
+        policy?.allowPartialRedemption ??
+        settings.enabledFunctionality?.partialRedemption ??
+        prev.partialRedemption,
+      multipleVouchersPerOrder:
+        policy?.allowMultipleVouchers ??
+        settings.enabledFunctionality?.multiVoucherPerOrder ??
+        prev.multipleVouchersPerOrder,
+    }));
+    setSettingsApplied(true);
+  }, [editOfferId, activeDraftOfferId, settingsApplied, orgVoucherSettings]);
+
+  // Hydrate form state when editing an existing offer
+  useEffect(() => {
+    const offer = existingOfferData?.offer;
+    if (!offer || hydratedOfferId === offer.offerId) return;
+
+    setGiftCardName(offer.customerDisplayName || offer.internalName || "");
+    setDescription(offer.customerDescription || offer.internalDescription || "");
+    if (offer.category) {
+      setCategory(offer.category as OfferCategory);
+    }
+    if (offer.voucherImageUrl) {
+      setVoucherImageUrl(offer.voucherImageUrl);
+      const matchedPreset = PREST_ARTWORK_PRESETS.find(
+        (preset) => preset.imageUrl === offer.voucherImageUrl
+      );
+      if (matchedPreset) {
+        setSelectedPresetId(matchedPreset.id);
+        setTheme(matchedPreset.theme);
+      } else {
+        setSelectedPresetId(null);
+      }
+    }
+    if (offer.voucherImageAssetId) {
+      setVoucherImageAssetId(offer.voucherImageAssetId);
+    }
+    setCustomerPays((offer.purchasePrice || 0) / 100);
+    setDenomination((offer.totalVoucherValue || 0) / 100);
+
+    if (offer.redemptionConfig) {
+      setMinBill((offer.redemptionConfig.minimumOrderValue || 0) / 100);
+      setMaxCap((offer.redemptionConfig.maximumRedemptionAmountPerOrder || 0) / 100);
+      setRedemptionConfig({
+        partialRedemption: offer.redemptionConfig.partialRedemption ?? true,
+        multipleRedemptions: offer.redemptionConfig.multipleRedemptions ?? true,
+        multipleVouchersPerOrder: offer.redemptionConfig.multipleVouchersPerOrder ?? false,
+        allowWithOtherPromotions: offer.redemptionConfig.allowWithOtherPromotions ?? false,
+        allowWithCoupons: offer.redemptionConfig.allowWithCoupons ?? false,
+        entireStoreEligible: offer.redemptionConfig.entireStoreEligible ?? true,
+        applicableBranches: offer.redemptionConfig.applicableBranches || [],
+        applicableSalesChannels:
+          offer.redemptionConfig.applicableSalesChannels?.length
+            ? offer.redemptionConfig.applicableSalesChannels
+            : ["DineIn", "TakeAway", "Delivery", "QROrdering"],
+      });
+    }
+
+    if (offer.validityConfig) {
+      const vc = offer.validityConfig;
+      // "Selected Customers Only" is Coming Soon — always force "everyone"
+      setPurchaserEligibility("everyone");
+      if (vc.offerStartDate) {
+        setScheduleType(vc.offerStartDate > Date.now() ? "later" : "immediate");
+        setStartDate(formatDateFromTimestamp(vc.offerStartDate));
+      }
+      if (vc.offerStartTime) setStartTime(vc.offerStartTime);
+      if (vc.offerEndDate) setEndDate(formatDateFromTimestamp(vc.offerEndDate));
+      if (vc.offerEndTime) setEndTime(vc.offerEndTime);
+
+      if (vc.validityType === "no_expiry") {
+        setValidityOption("never");
+      } else if (vc.validityDurationDays === 365) {
+        setValidityOption("12");
+      } else if (vc.validityDurationDays === 730) {
+        setValidityOption("24");
+      } else if (vc.validityDurationDays) {
+        setValidityOption("custom");
+        setCustomValidityDays(vc.validityDurationDays);
+      }
+
+      if (vc.totalIssueLimit) {
+        setQuantityType("limited");
+        setTotalQuantity(vc.totalIssueLimit);
+      } else {
+        setQuantityType("unlimited");
+      }
+
+      if (vc.maxPurchasesPerCustomer === 1) {
+        setPurchaseCapType("one");
+      } else if (vc.maxPurchasesPerCustomer) {
+        setPurchaseCapType("max");
+        setMaxPerCustomer(vc.maxPurchasesPerCustomer);
+      } else {
+        setPurchaseCapType("unlimited");
+      }
+    }
+
+    if (offer.giftingConfig) {
+      // Gifting is Coming Soon — keep UI locked to self-purchase
+      setGiftingMode("myself");
+    }
+
+    setHydratedOfferId(offer.offerId);
+  }, [existingOfferData, hydratedOfferId]);
 
   // Dynamic Calculations for Step 2
   const extraValue = Math.max(0, denomination - customerPays);
@@ -80,10 +369,90 @@ export function CreateGiftCardWizard({
 
   const formatINR = (val: number) => "₹" + Number(val || 0).toLocaleString("en-IN");
 
+  const handleArtworkFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!ALLOWED_ARTWORK_MIME_TYPES.has(file.type)) {
+      const errMsg = "Unsupported image format. Please upload PNG, JPG, WebP, GIF, or SVG.";
+      setArtworkUploadError(errMsg);
+      setToast({ message: errMsg, type: "error" });
+      return;
+    }
+
+    if (file.size > MAX_ARTWORK_FILE_SIZE_BYTES) {
+      const errMsg = "Image file size exceeds the 5MB limit.";
+      setArtworkUploadError(errMsg);
+      setToast({ message: errMsg, type: "error" });
+      return;
+    }
+
+    if (!activeOrg?._id) {
+      const errMsg = "No active organization selected for upload.";
+      setArtworkUploadError(errMsg);
+      setToast({ message: errMsg, type: "error" });
+      return;
+    }
+
+    setIsUploadingArtwork(true);
+    setArtworkUploadError(null);
+
+    try {
+      const uploaded = await uploadAssetToR2({
+        file,
+        assetType: "general",
+        createAssetUploadAction: createAssetUpload,
+        confirmAssetUploadAction: confirmAssetUpload,
+        organizationId: String(activeOrg._id),
+      });
+
+      let resolvedUrl = "";
+      try {
+        const downloadRes = await getAssetDownloadUrl({ assetId: uploaded.assetId });
+        resolvedUrl = downloadRes?.downloadUrl || "";
+      } catch {
+        resolvedUrl = URL.createObjectURL(file);
+      }
+
+      if (!resolvedUrl) {
+        resolvedUrl = URL.createObjectURL(file);
+      }
+
+      setVoucherImageUrl(resolvedUrl);
+      setVoucherImageAssetId(uploaded.assetId);
+      setSelectedPresetId(null);
+      setToast({
+        message: "Gift card artwork uploaded to cloud storage.",
+        type: "success",
+      });
+    } catch (err: any) {
+      const errMsg = err?.message || "Failed to upload gift card artwork.";
+      setArtworkUploadError(errMsg);
+      setToast({ message: errMsg, type: "error" });
+    } finally {
+      setIsUploadingArtwork(false);
+    }
+  };
+
+  const handleSelectPreset = (preset: PrestPreset) => {
+    setSelectedPresetId(preset.id);
+    setVoucherImageUrl(preset.imageUrl);
+    setVoucherImageAssetId(undefined);
+    setTheme(preset.theme);
+    setArtworkUploadError(null);
+  };
+
   const getValidityDisplay = () => {
     switch (validityOption) {
-      case "default":
-        return "Default Org Policy (Never Expires)";
+      case "default": {
+        const prefs = (orgVoucherSettings as any)?.defaultVoucherPreferences;
+        if (prefs?.validityType === "no_expiry") {
+          return "Default Org Policy (Never Expires)";
+        }
+        const days = prefs?.defaultValidityDays ?? 90;
+        return `Default Org Policy (${days} Days from purchase)`;
+      }
       case "never":
         return "Never Expires";
       case "12":
@@ -104,6 +473,28 @@ export function CreateGiftCardWizard({
   };
 
   const handleNextStep = () => {
+    if (currentStep === 1 && giftCardName.trim().length < 3) {
+      showToast("Please enter a gift card name (at least 3 characters).", "error");
+      return;
+    }
+    if (currentStep === 2 && (Number(customerPays) <= 0 || Number(denomination) < Number(customerPays))) {
+      showToast("Spendable value must be greater than or equal to customer price.", "error");
+      return;
+    }
+    if (currentStep === 3) {
+      if (scheduleType === "later") {
+        const s = parseDateTimeToTimestamp(startDate, startTime);
+        const e = parseDateTimeToTimestamp(endDate, endTime);
+        if (!s || (e && e <= s)) {
+          showToast("End date/time must be after start date/time.", "error");
+          return;
+        }
+      }
+      if (validityOption === "custom" && Number(customValidityDays) < 1) {
+        showToast("Custom validity must be at least 1 day.", "error");
+        return;
+      }
+    }
     if (currentStep < 4) {
       setCurrentStep((prev) => (prev + 1) as 1 | 2 | 3 | 4);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -119,31 +510,290 @@ export function CreateGiftCardWizard({
     }
   };
 
+  const validationChecks = useMemo(() => {
+    const parsedStart = parseDateTimeToTimestamp(startDate, startTime);
+    const parsedEnd = parseDateTimeToTimestamp(endDate, endTime);
+    const nameValid = giftCardName.trim().length >= 3;
+    const payValid = Number(customerPays) > 0;
+    const valueValid = Number(denomination) > 0 && Number(denomination) >= Number(customerPays);
+    const channelsValid = redemptionConfig.applicableSalesChannels.length > 0;
+    const orderTypesValid = redemptionConfig.applicableSalesChannels.length > 0;
+    const branchesValid =
+      redemptionConfig.entireStoreEligible || redemptionConfig.applicableBranches.length > 0;
+    const datesValid =
+      scheduleType === "immediate" ||
+      (Boolean(parsedStart) && (!parsedEnd || parsedEnd > (parsedStart || 0)));
+    const validityValid =
+      validityOption === "never" ||
+      validityOption === "default" ||
+      validityOption === "12" ||
+      validityOption === "24" ||
+      (validityOption === "custom" && Number(customValidityDays) > 0);
+
+    const checks = [
+      nameValid,
+      payValid,
+      valueValid,
+      channelsValid,
+      orderTypesValid,
+      branchesValid,
+      datesValid,
+      validityValid,
+    ];
+    return {
+      nameValid,
+      payValid,
+      valueValid,
+      channelsValid,
+      orderTypesValid,
+      branchesValid,
+      datesValid,
+      validityValid,
+      passedCount: checks.filter(Boolean).length,
+      totalCount: checks.length,
+      allPassed: checks.every(Boolean),
+    };
+  }, [
+    giftCardName,
+    customerPays,
+    denomination,
+    redemptionConfig,
+    scheduleType,
+    startDate,
+    startTime,
+    endDate,
+    endTime,
+    validityOption,
+    customValidityDays,
+  ]);
+
+  const buildOfferPayload = () => {
+    const purchasePrice = Math.round(Number(customerPays) * 100);
+    const baseVoucherValue = Math.round(Number(customerPays) * 100);
+    const bonusValue = Math.max(0, Math.round((Number(denomination) - Number(customerPays)) * 100));
+
+    const parsedStart =
+      scheduleType === "immediate"
+        ? Date.now()
+        : parseDateTimeToTimestamp(startDate, startTime) ?? Date.now();
+    const parsedEnd =
+      scheduleType === "immediate"
+        ? undefined
+        : parseDateTimeToTimestamp(endDate, endTime);
+
+    const orgPrefs = (orgVoucherSettings as any)?.defaultVoucherPreferences;
+    let validityType: "relative" | "fixed" | "no_expiry" = "relative";
+    let validityDurationDays: number | undefined = undefined;
+
+    if (validityOption === "never") {
+      validityType = "no_expiry";
+    } else if (validityOption === "default") {
+      if (orgPrefs?.validityType === "no_expiry") {
+        validityType = "no_expiry";
+      } else {
+        validityType = "relative";
+        validityDurationDays = orgPrefs?.defaultValidityDays ?? 90;
+      }
+    } else if (validityOption === "12") {
+      validityType = "relative";
+      validityDurationDays = 365;
+    } else if (validityOption === "24") {
+      validityType = "relative";
+      validityDurationDays = 730;
+    } else {
+      validityType = "relative";
+      validityDurationDays = Number(customValidityDays) || 90;
+    }
+
+    const existingValidity = existingOfferData?.offer?.validityConfig;
+    const effectiveValidityType = existingValidity?.validityType ?? validityType;
+    const effectiveValidityDurationDays =
+      existingValidity?.validityType !== undefined
+        ? existingValidity.validityDurationDays
+        : validityDurationDays;
+    const effectiveFixedExpiryDate = existingValidity?.fixedExpiryDate;
+
+    return {
+      internalName: giftCardName.trim(),
+      customerDisplayName: giftCardName.trim(),
+      internalDescription: description.trim() || undefined,
+      customerDescription: description.trim() || undefined,
+      voucherImageUrl: voucherImageUrl.trim() || undefined,
+      voucherImageAssetId,
+      category,
+      purchasePrice,
+      baseVoucherValue,
+      bonusValue,
+      currency: activeOrg?.defaultCurrency || "INR",
+      redemptionConfig: {
+        partialRedemption: redemptionConfig.partialRedemption,
+        multipleRedemptions: redemptionConfig.multipleRedemptions,
+        minimumOrderValue: minBill > 0 ? Math.round(Number(minBill) * 100) : undefined,
+        maximumRedemptionAmountPerOrder: maxCap > 0 ? Math.round(Number(maxCap) * 100) : undefined,
+        multipleVouchersPerOrder: redemptionConfig.multipleVouchersPerOrder,
+        allowWithOtherPromotions: redemptionConfig.allowWithOtherPromotions,
+        allowWithCoupons: redemptionConfig.allowWithCoupons,
+        entireStoreEligible: redemptionConfig.entireStoreEligible,
+        applicableBranches: redemptionConfig.applicableBranches,
+        applicableSalesChannels: redemptionConfig.applicableSalesChannels,
+      },
+      validityConfig: {
+        offerStartDate: parsedStart,
+        offerEndDate: parsedEnd,
+        offerStartTime: (() => {
+          const m = startTime.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+          if (!m) return "00:00";
+          let h = parseInt(m[1], 10);
+          const min = m[2];
+          const mer = (m[3] || "").toUpperCase();
+          if (mer === "PM" && h < 12) h += 12;
+          if (mer === "AM" && h === 12) h = 0;
+          return `${String(Math.min(23, Math.max(0, h))).padStart(2, "0")}:${min}`;
+        })(),
+        offerEndTime: (() => {
+          const m = endTime.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+          if (!m) return "23:59";
+          let h = parseInt(m[1], 10);
+          const min = m[2];
+          const mer = (m[3] || "").toUpperCase();
+          if (mer === "PM" && h < 12) h += 12;
+          if (mer === "AM" && h === 12) h = 0;
+          return `${String(Math.min(23, Math.max(0, h))).padStart(2, "0")}:${min}`;
+        })(),
+        validityType: effectiveValidityType,
+        validityDurationDays: effectiveValidityDurationDays,
+        fixedExpiryDate: effectiveFixedExpiryDate,
+        totalIssueLimit: quantityType === "limited" ? Number(totalQuantity) : undefined,
+        maxPurchasesPerCustomer:
+          purchaseCapType === "one"
+            ? 1
+            : purchaseCapType === "max"
+            ? Number(maxPerCustomer)
+            : undefined,
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: giftingMode === "myself" || giftingMode === "both",
+        giftingEnabled: giftingMode === "someone" || giftingMode === "both",
+        bothEnabled: giftingMode === "both",
+      },
+    };
+  };
+
   const handlePublish = () => {
     setIsPublishModalOpen(true);
   };
 
-  const handleConfirmPublish = () => {
+  const handleConfirmPublish = async () => {
     setIsSubmitting(true);
-    setTimeout(() => {
-      setIsSubmitting(false);
+    try {
+      const payload = buildOfferPayload();
+      let targetOfferId = activeDraftOfferId || editOfferId;
+      if (targetOfferId) {
+        await updateVoucherOffer({
+          offerIdOrDocId: targetOfferId,
+          ...payload,
+          explicitOrgId: activeOrg?._id,
+        });
+        if (!existingOfferData?.offer || existingOfferData.offer.status === "draft") {
+          await publishVoucherOffer({
+            offerIdOrDocId: targetOfferId,
+            explicitOrgId: activeOrg?._id,
+          });
+        }
+      } else {
+        const created = await createVoucherOffer({
+          ...payload,
+          explicitOrgId: activeOrg?._id,
+        });
+        targetOfferId = created.offerId;
+        await publishVoucherOffer({
+          offerIdOrDocId: targetOfferId,
+          explicitOrgId: activeOrg?._id,
+        });
+      }
       setIsPublishModalOpen(false);
       showToast("Gift card offer published successfully! Redirecting to Gift Card Management Dashboard...");
       setTimeout(() => {
         router.push("/vouchers-gift-cards");
       }, 800);
-    }, 1000);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to publish gift card offer", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleScheduleOffer = () => {
-    showToast("Gift card offer scheduled successfully!");
-    setTimeout(() => {
-      router.push("/vouchers-gift-cards");
-    }, 800);
+  const handleScheduleOffer = async () => {
+    setIsSubmitting(true);
+    try {
+      const payload = buildOfferPayload();
+      let targetOfferId = activeDraftOfferId || editOfferId;
+      if (targetOfferId) {
+        await updateVoucherOffer({
+          offerIdOrDocId: targetOfferId,
+          ...payload,
+          explicitOrgId: activeOrg?._id,
+        });
+      } else {
+        const created = await createVoucherOffer({
+          ...payload,
+          explicitOrgId: activeOrg?._id,
+        });
+        targetOfferId = created.offerId;
+      }
+      const startTs = parseDateTimeToTimestamp(startDate, startTime);
+      const futureStart = startTs && startTs > Date.now() ? startTs : Date.now() + 86400000;
+      await scheduleVoucherOffer({
+        offerIdOrDocId: targetOfferId,
+        offerStartDate: futureStart,
+        explicitOrgId: activeOrg?._id,
+      });
+      showToast("Gift card offer scheduled successfully!");
+      setTimeout(() => {
+        router.push("/vouchers-gift-cards");
+      }, 800);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to schedule gift card offer", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSaveDraft = () => {
-    showToast("Draft saved successfully!");
+  const handleSaveDraft = async () => {
+    setIsSubmitting(true);
+    try {
+      const payload = buildOfferPayload();
+      const targetId = activeDraftOfferId || editOfferId;
+      if (targetId) {
+        if (!existingOfferData?.offer || existingOfferData.offer.status === "draft") {
+          await saveVoucherOfferDraft({
+            offerIdOrDocId: targetId,
+            ...payload,
+            explicitOrgId: activeOrg?._id,
+          });
+        } else {
+          await updateVoucherOffer({
+            offerIdOrDocId: targetId,
+            ...payload,
+            explicitOrgId: activeOrg?._id,
+          });
+        }
+      } else {
+        const created = await createVoucherOffer({
+          ...payload,
+          explicitOrgId: activeOrg?._id,
+        });
+        setActiveDraftOfferId(created.offerId);
+        setHydratedOfferId(created.offerId);
+        router.replace(`/vouchers-gift-cards/create?edit=${encodeURIComponent(created.offerId)}`);
+      }
+      showToast("Draft saved successfully!");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to save draft", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Dynamic Theme Data for Step 1 Live Preview
@@ -230,7 +880,9 @@ export function CreateGiftCardWizard({
               {currentStep === 4 ? (
                 <span className="text-[#5e5e5e] text-[11px] font-mono flex items-center gap-1">
                   <span className="material-symbols-outlined text-[13px] text-emerald-600">verified</span>
-                  Draft ID: GC-88219-V5
+                  {existingOfferData?.offer?.offerId
+                    ? `Offer ID: ${existingOfferData.offer.offerId}`
+                    : "Draft ID: GC-88219-V5"}
                 </span>
               ) : currentStep === 1 ? (
                 <span className="text-[#5e5e5e] text-[11px] font-mono">SYS-VER 4.8.2</span>
@@ -273,7 +925,9 @@ export function CreateGiftCardWizard({
                       ? "Legal Tender Emulation Mode"
                       : currentStep === 2
                       ? "Legal Tender Emulation Mode"
-                      : "GTS Alma Vault"}
+                      : activeOrg?.name
+                      ? `${activeOrg.name} Vault`
+                      : "Store Vault"}
                   </p>
                   <p className="text-[11px] text-[#5e5e5e]">
                     {currentStep === 3
@@ -429,8 +1083,14 @@ export function CreateGiftCardWizard({
           {currentStep === 4 && (
             <div className="mt-3 flex items-center justify-between flex-wrap gap-2 px-4 py-2.5 rounded-xl bg-[#f5f3ef] border border-[#e7e5e4] text-[#0c0a09]">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[18px] text-[#0c0a09]">check_circle</span>
-                <span className="text-xs font-semibold">All 8 validation checks passed</span>
+                <span className="material-symbols-outlined text-[18px] text-[#0c0a09]">
+                  {validationChecks.allPassed ? "check_circle" : "info"}
+                </span>
+                <span className="text-xs font-semibold">
+                  {validationChecks.allPassed
+                    ? `All ${validationChecks.totalCount} validation checks passed`
+                    : `${validationChecks.passedCount} of ${validationChecks.totalCount} validation checks passed`}
+                </span>
                 <span className="text-[#5e5e5e] text-xs hidden sm:inline">• Ready for immediate or scheduled issuance</span>
               </div>
               <div className="flex items-center gap-1.5 text-[11px] text-[#5e5e5e] font-mono">
@@ -512,24 +1172,62 @@ export function CreateGiftCardWizard({
                   </div>
 
                   {/* Gift Card Artwork */}
-                  <div>
-                    <label className="block text-xs sm:text-sm text-[#0c0a09] font-semibold mb-2">
-                      Gift Card Artwork
-                    </label>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs sm:text-sm text-[#0c0a09] font-semibold">
+                        Gift Card Artwork
+                      </label>
+                      {voucherImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVoucherImageUrl("");
+                            setVoucherImageAssetId(undefined);
+                            setSelectedPresetId(null);
+                            setArtworkUploadError(null);
+                          }}
+                          className="text-[11px] font-medium text-[#5e5e5e] hover:text-[#0c0a09] underline cursor-pointer"
+                        >
+                          Clear Artwork
+                        </button>
+                      )}
+                    </div>
+
+                    <input
+                      ref={artworkFileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                      onChange={handleArtworkFileChange}
+                      className="hidden"
+                      aria-label="Upload gift card artwork image"
+                    />
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {/* Dropzone Card */}
-                      <div
-                        onClick={() => showToast("Image upload dialog opened")}
-                        className="p-4 rounded-xl bg-[#faf8f5] border border-dashed border-[#e7e5e4] flex flex-col items-center justify-center text-center group cursor-pointer hover:bg-[#f5f3ef] transition-all"
+                      <button
+                        type="button"
+                        disabled={isUploadingArtwork}
+                        onClick={() => artworkFileInputRef.current?.click()}
+                        className="p-4 rounded-xl bg-[#faf8f5] border border-dashed border-[#e7e5e4] flex flex-col items-center justify-center text-center group cursor-pointer hover:bg-[#f5f3ef] transition-all disabled:opacity-60 disabled:cursor-wait"
                       >
                         <div className="w-10 h-10 rounded-full bg-white border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] mb-2 group-hover:scale-105 transition-transform shadow-xs">
-                          <span className="material-symbols-outlined text-[20px]">cloud_upload</span>
+                          <span className="material-symbols-outlined text-[20px]">
+                            {isUploadingArtwork ? "hourglass_top" : "cloud_upload"}
+                          </span>
                         </div>
-                        <p className="text-xs font-semibold text-[#0c0a09]">Upload custom image</p>
-                        <p className="text-[10px] text-[#5e5e5e] mt-0.5">
-                          PNG, JPG or WebP up to 5MB (16:9 ratio)
+                        <p className="text-xs font-semibold text-[#0c0a09]">
+                          {isUploadingArtwork ? "Uploading to Cloud Storage..." : "Upload custom image"}
                         </p>
-                      </div>
+                        <p className="text-[10px] text-[#5e5e5e] mt-0.5">
+                          PNG, JPG, WebP, GIF or SVG up to 5MB (16:9 ratio)
+                        </p>
+                        {voucherImageUrl && !selectedPresetId && (
+                          <span className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
+                            <span className="material-symbols-outlined text-[12px]">check_circle</span>
+                            Custom Artwork Active
+                          </span>
+                        )}
+                      </button>
 
                       {/* Template Selector Card */}
                       <div className="p-4 rounded-xl bg-[#f5f3ef] border border-[#e7e5e4] flex flex-col justify-between">
@@ -544,7 +1242,7 @@ export function CreateGiftCardWizard({
                               </span>
                             </div>
                             <span className="px-2 py-0.5 rounded bg-white text-[10px] text-[#0c0a09] font-bold border border-[#e7e5e4]">
-                              12 Assets
+                              {PREST_ARTWORK_PRESETS.length} Assets
                             </span>
                           </div>
                           <p className="text-[11px] text-[#5e5e5e] mt-2 leading-relaxed">
@@ -553,14 +1251,75 @@ export function CreateGiftCardWizard({
                         </div>
                         <button
                           type="button"
-                          onClick={() => showToast("Browsing PREST Preset Library...")}
+                          onClick={() => setShowPresetLibrary((prev) => !prev)}
                           className="mt-3 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-white text-[#0c0a09] text-xs font-medium hover:bg-[#faf8f5] transition-colors shadow-xs border border-[#e7e5e4] cursor-pointer"
                         >
                           <span className="material-symbols-outlined text-[16px]">photo_library</span>
-                          Browse Preset Library
+                          {showPresetLibrary ? "Hide Preset Library" : "Browse Preset Library"}
                         </button>
                       </div>
                     </div>
+
+                    {artworkUploadError && (
+                      <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                        {artworkUploadError}
+                      </p>
+                    )}
+
+                    {/* Curated PREST Presets Grid */}
+                    {showPresetLibrary && (
+                      <div
+                        data-testid="prest-preset-grid"
+                        className="p-3.5 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-[#0c0a09]">
+                            Select a Curated PREST Preset
+                          </span>
+                          <span className="text-[10px] text-[#5e5e5e]">
+                            Updates Live Preview immediately
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                          {PREST_ARTWORK_PRESETS.map((preset) => {
+                            const isSelected =
+                              selectedPresetId === preset.id ||
+                              voucherImageUrl === preset.imageUrl;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => handleSelectPreset(preset)}
+                                className={`group text-left rounded-xl p-2 border transition-all cursor-pointer ${
+                                  isSelected
+                                    ? "bg-white border-[#0c0a09] ring-2 ring-[#0c0a09]/15 shadow-xs"
+                                    : "bg-white/80 border-[#e7e5e4] hover:border-[#0c0a09]/50"
+                                }`}
+                              >
+                                <div className="aspect-[16/10] w-full rounded-lg overflow-hidden border border-[#e7e5e4] mb-1.5 relative">
+                                  <img
+                                    src={preset.imageUrl}
+                                    alt={preset.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {isSelected && (
+                                    <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[#0c0a09] text-white flex items-center justify-center">
+                                      <span className="material-symbols-outlined text-[11px]">check</span>
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-bold text-[#0c0a09] truncate">
+                                  {preset.name}
+                                </p>
+                                <p className="text-[10px] text-[#5e5e5e] truncate">
+                                  {preset.subtitle}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Gift Card Visual Themes Selection */}
@@ -589,7 +1348,7 @@ export function CreateGiftCardWizard({
                           </div>
                           <div>
                             <p className="font-garamond text-[11px] leading-tight text-[#0c0a09] font-bold">
-                              Alma Reserve
+                              {activeOrg?.name || "Store"}
                             </p>
                             <p className="text-[8px] text-[#5e5e5e] font-mono">CODE: PR-9024</p>
                           </div>
@@ -757,29 +1516,27 @@ export function CreateGiftCardWizard({
                       </div>
                     </label>
 
-                    {/* Option 2: Selected Customers */}
+                    {/* Option 2: Selected Customers (Coming Soon) */}
                     <label
-                      className={`flex items-start gap-3.5 p-3.5 sm:p-4 rounded-xl cursor-pointer transition-all border ${
-                        purchaserEligibility === "selected"
-                          ? "bg-[#faf8f5] border-[#0c0a09] shadow-xs"
-                          : "bg-white border-[#e7e5e4] hover:bg-[#faf8f5]"
-                      }`}
+                      aria-disabled="true"
+                      className="flex items-start gap-3.5 p-3.5 sm:p-4 rounded-xl border bg-[#faf8f5] border-[#e7e5e4] opacity-60 cursor-not-allowed select-none"
                     >
                       <input
                         type="radio"
                         name="purchaser-eligibility"
                         value="selected"
-                        checked={purchaserEligibility === "selected"}
-                        onChange={() => setPurchaserEligibility("selected")}
-                        className="mt-1 accent-[#0c0a09] w-4 h-4 cursor-pointer"
+                        checked={false}
+                        disabled
+                        readOnly
+                        className="mt-1 accent-[#0c0a09] w-4 h-4 cursor-not-allowed"
                       />
                       <div className="flex-1">
                         <div className="flex items-center justify-between flex-wrap gap-1">
                           <p className="text-xs sm:text-sm font-semibold text-[#0c0a09]">
                             Selected Customers Only
                           </p>
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#f1edec] text-[#5e5e5e] text-[10px] font-medium">
-                            Restricted Access
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold uppercase tracking-wider">
+                            Coming Soon
                           </span>
                         </div>
                         <p className="text-xs text-[#5e5e5e] mt-1 leading-relaxed">
@@ -835,43 +1592,49 @@ export function CreateGiftCardWizard({
                     </label>
 
                     <label
-                      className={`p-3 rounded-xl cursor-pointer transition-all border flex items-center gap-3 ${
-                        giftingMode === "someone"
-                          ? "bg-[#faf8f5] border-[#0c0a09]"
-                          : "bg-white border-[#e7e5e4] hover:bg-[#faf8f5]"
-                      }`}
+                      aria-disabled="true"
+                      className="p-3 rounded-xl border flex items-center gap-3 bg-[#f5f3ef]/70 border-[#e7e5e4] opacity-60 cursor-not-allowed select-none"
                     >
                       <input
                         type="radio"
                         name="gifting-mode"
                         value="someone"
-                        checked={giftingMode === "someone"}
-                        onChange={() => setGiftingMode("someone")}
-                        className="accent-[#0c0a09]"
+                        checked={false}
+                        disabled
+                        onChange={() => {}}
+                        className="accent-[#0c0a09] cursor-not-allowed"
                       />
-                      <div>
-                        <p className="text-xs font-semibold text-[#0c0a09]">Gift to Someone Else</p>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <p className="text-xs font-semibold text-[#0c0a09]">Gift to Someone Else</p>
+                          <span className="text-[9px] font-bold uppercase tracking-wider bg-[#eae8e4] text-[#5e5e5e] px-1.5 py-0.5 rounded shrink-0">
+                            Coming Soon
+                          </span>
+                        </div>
                         <p className="text-[10px] text-[#5e5e5e]">Recipient only</p>
                       </div>
                     </label>
 
                     <label
-                      className={`p-3 rounded-xl cursor-pointer transition-all border flex items-center gap-3 ${
-                        giftingMode === "both"
-                          ? "bg-[#faf8f5] border-[#0c0a09]"
-                          : "bg-white border-[#e7e5e4] hover:bg-[#faf8f5]"
-                      }`}
+                      aria-disabled="true"
+                      className="p-3 rounded-xl border flex items-center gap-3 bg-[#f5f3ef]/70 border-[#e7e5e4] opacity-60 cursor-not-allowed select-none"
                     >
                       <input
                         type="radio"
                         name="gifting-mode"
                         value="both"
-                        checked={giftingMode === "both"}
-                        onChange={() => setGiftingMode("both")}
-                        className="accent-[#0c0a09]"
+                        checked={false}
+                        disabled
+                        onChange={() => {}}
+                        className="accent-[#0c0a09] cursor-not-allowed"
                       />
-                      <div>
-                        <p className="text-xs font-bold text-[#0c0a09]">Allow Both</p>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <p className="text-xs font-bold text-[#0c0a09]">Allow Both</p>
+                          <span className="text-[9px] font-bold uppercase tracking-wider bg-[#eae8e4] text-[#5e5e5e] px-1.5 py-0.5 rounded shrink-0">
+                            Coming Soon
+                          </span>
+                        </div>
                         <p className="text-[10px] text-[#5e5e5e]">Buyer selects at checkout</p>
                       </div>
                     </label>
@@ -907,8 +1670,8 @@ export function CreateGiftCardWizard({
                           Recipient Mobile Number
                         </label>
                         <div className="px-3 py-2 rounded-lg bg-white text-[#5e5e5e] text-xs border border-[#e7e5e4] flex items-center gap-2">
-                          <span className="font-semibold text-[#0c0a09] font-mono">+91</span>
-                          <span>98765 43210</span>
+                          <span className="font-semibold text-[#0c0a09] font-mono">{getPhoneCodeForCountry(activeOrg?.country)}</span>
+                          <span>00000 00000</span>
                         </div>
                       </div>
                     </div>
@@ -1346,13 +2109,15 @@ export function CreateGiftCardWizard({
                     </span>
                   </div>
 
-                  <div>
-                    <h2 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
-                      How Long Will Purchased Gift Cards Remain Valid?
-                    </h2>
-                    <p className="text-xs text-[#5e5e5e] mt-0.5">
-                      Establish the redemption period calculated from the moment of customer checkout.
-                    </p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
+                        How Long Will Purchased Gift Cards Remain Valid?
+                      </h2>
+                      <p className="text-xs text-[#5e5e5e] mt-0.5">
+                        Establish the redemption period calculated from the moment of customer checkout.
+                      </p>
+                    </div>
                   </div>
 
                   {/* Radio Cards Array */}
@@ -1376,7 +2141,7 @@ export function CreateGiftCardWizard({
                       <div>
                         <span className="text-xs font-semibold text-[#0c0a09] block">Use Default Settings</span>
                         <span className="text-[11px] text-[#5e5e5e] block mt-0.5 leading-snug">
-                          Follows restaurant organization policy (Never Expires).
+                          Follows restaurant organization policy ({getValidityDisplay()}).
                         </span>
                       </div>
                     </label>
@@ -1484,9 +2249,11 @@ export function CreateGiftCardWizard({
                         <div className="flex items-center gap-2">
                           <input
                             type="number"
+                            min={1}
                             value={customValidityDays}
-                            onChange={(e) => setCustomValidityDays(Number(e.target.value) || 0)}
-                            disabled={validityOption !== "custom"}
+                            onChange={(e) =>
+                              setCustomValidityDays(Math.max(1, Number(e.target.value) || 1))
+                            }
                             className="w-20 px-3 py-1 bg-white text-[#0c0a09] text-xs font-medium rounded-lg border border-[#e7e5e4] text-center"
                           />
                           <span className="text-xs text-[#5e5e5e]">days</span>
@@ -1716,7 +2483,7 @@ export function CreateGiftCardWizard({
                       className={`p-4 rounded-xl border transition-all space-y-3 ${
                         purchaseCapType === "max"
                           ? "bg-[#faf8f5] border-[#0c0a09] shadow-xs"
-                          : "bg-white border-[#e7e5e4]"
+                          : "bg-white border-[#e7e5e4] hover:bg-[#faf8f5]"
                       }`}
                     >
                       <label className="flex items-start gap-3 cursor-pointer">
@@ -1745,9 +2512,13 @@ export function CreateGiftCardWizard({
                         <div className="relative flex items-center">
                           <input
                             type="number"
+                            min={1}
                             value={maxPerCustomer}
-                            onChange={(e) => setMaxPerCustomer(Number(e.target.value) || 0)}
-                            className="w-full pl-3.5 pr-28 py-2 bg-white text-[#0c0a09] text-xs font-medium rounded-lg border border-[#e7e5e4] focus:outline-none focus:ring-1 focus:ring-[#0c0a09]"
+                            onChange={(e) => {
+                              setPurchaseCapType("max");
+                              setMaxPerCustomer(Math.max(1, Number(e.target.value) || 1));
+                            }}
+                            className="w-full pl-3.5 pr-28 py-2 bg-white text-[#0c0a09] text-xs font-medium rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09]"
                           />
                           <span className="absolute right-3.5 text-[#5e5e5e] text-xs pointer-events-none">
                             per customer
@@ -1757,7 +2528,7 @@ export function CreateGiftCardWizard({
                           <span className="material-symbols-outlined text-[14px] text-emerald-600">
                             verified_user
                           </span>
-                          Customers are verified and tracked via registered mobile number (+91).
+                          Customers are verified and tracked via registered mobile number ({getPhoneCodeForCountry(activeOrg?.country)}).
                         </p>
                       </div>
                     </div>
@@ -1783,16 +2554,28 @@ export function CreateGiftCardWizard({
                   </div>
 
                   <div>
-                    <h2 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
-                      Automated Guest Alerts &amp; Notifications
-                    </h2>
+                    <div className="flex items-center gap-2 mb-1">
+                      <h2 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
+                        Automated Guest Alerts &amp; Notifications
+                      </h2>
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-200">
+                        Coming Soon
+                      </span>
+                    </div>
                     <p className="text-xs text-[#5e5e5e] mt-0.5">
                       Configured omnichannel triggers sent instantly through connected restaurant relays.
                     </p>
                   </div>
 
+                  <div className="p-3.5 rounded-xl bg-amber-50/90 border border-amber-200 flex items-center gap-3">
+                    <span className="material-symbols-outlined text-[18px] text-amber-800 shrink-0">lock_clock</span>
+                    <p className="text-xs text-amber-900 font-medium">
+                      Coming Soon — Automated guest alerts and notification triggers are disabled while messaging relays are finalized.
+                    </p>
+                  </div>
+
                   {/* Notification Toggles Group */}
-                  <div className="space-y-2 pt-1 opacity-70">
+                  <div className="space-y-2 pt-1 opacity-60 pointer-events-none select-none">
                     {/* Toggle 1 */}
                     <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#faf8f5] border border-[#e7e5e4]">
                       <div className="pr-4">
@@ -1807,8 +2590,8 @@ export function CreateGiftCardWizard({
                         type="button"
                         role="switch"
                         aria-checked={notifyPurchase}
-                        onClick={() => setNotifyPurchase(!notifyPurchase)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                        disabled
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                           notifyPurchase ? "bg-[#0c0a09]" : "bg-stone-300"
                         }`}
                       >
@@ -1835,8 +2618,8 @@ export function CreateGiftCardWizard({
                         type="button"
                         role="switch"
                         aria-checked={notifyRecipient}
-                        onClick={() => setNotifyRecipient(!notifyRecipient)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                        disabled
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                           notifyRecipient ? "bg-[#0c0a09]" : "bg-stone-300"
                         }`}
                       >
@@ -1863,8 +2646,8 @@ export function CreateGiftCardWizard({
                         type="button"
                         role="switch"
                         aria-checked={notifyRedemption}
-                        onClick={() => setNotifyRedemption(!notifyRedemption)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                        disabled
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                           notifyRedemption ? "bg-[#0c0a09]" : "bg-stone-300"
                         }`}
                       >
@@ -1891,8 +2674,8 @@ export function CreateGiftCardWizard({
                         type="button"
                         role="switch"
                         aria-checked={notifyBalance}
-                        onClick={() => setNotifyBalance(!notifyBalance)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                        disabled
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                           notifyBalance ? "bg-[#0c0a09]" : "bg-stone-300"
                         }`}
                       >
@@ -1919,8 +2702,8 @@ export function CreateGiftCardWizard({
                         type="button"
                         role="switch"
                         aria-checked={notifyExpiry}
-                        onClick={() => setNotifyExpiry(!notifyExpiry)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                        disabled
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
                           notifyExpiry ? "bg-[#0c0a09]" : "bg-stone-300"
                         }`}
                       >
@@ -2341,7 +3124,7 @@ export function CreateGiftCardWizard({
                       </h2>
                     </div>
                     <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#eae1da] text-[#1f1b17]">
-                      8 / 8 READY
+                      {validationChecks.passedCount} / {validationChecks.totalCount} READY
                     </span>
                   </div>
 
@@ -2454,10 +3237,16 @@ export function CreateGiftCardWizard({
                   </div>
 
                   {/* Luxury Physical/Digital Card Mockup */}
-                  <div className="relative w-full rounded-2xl bg-[#0c0a09] text-white p-5 overflow-hidden shadow-xl aspect-[1.586/1] flex flex-col justify-between border border-stone-800">
+                  <div className="relative w-full min-h-[220px] rounded-2xl bg-[#0c0a09] text-white p-5 shadow-xl flex flex-col justify-between gap-4 border border-stone-800">
+                    {voucherImageUrl && (
+                      <div
+                        className="absolute inset-0 rounded-2xl bg-cover bg-center opacity-35 pointer-events-none"
+                        style={{ backgroundImage: `url("${voucherImageUrl}")` }}
+                      />
+                    )}
                     {/* Subtle Ambient Layers */}
-                    <div className="absolute -right-16 -top-16 w-56 h-56 rounded-full bg-stone-700/20 blur-2xl pointer-events-none"></div>
-                    <div className="absolute -left-12 -bottom-12 w-48 h-48 rounded-full bg-stone-800/30 blur-xl pointer-events-none"></div>
+                    <div className="absolute -right-8 -top-8 w-40 h-40 rounded-full bg-stone-700/20 blur-2xl pointer-events-none"></div>
+                    <div className="absolute -left-8 -bottom-8 w-36 h-36 rounded-full bg-stone-800/30 blur-xl pointer-events-none"></div>
 
                     {/* Card Top Row */}
                     <div className="relative z-10 flex items-start justify-between">
@@ -2465,7 +3254,7 @@ export function CreateGiftCardWizard({
                         <div className="flex items-center gap-1.5 text-stone-400">
                           <span className="material-symbols-outlined text-[16px]">local_dining</span>
                           <span className="text-[9px] uppercase tracking-widest font-bold">
-                            GTS RESTAURANT • PREST
+                            {activeOrg?.name ? `${activeOrg.name.toUpperCase()} • PREST` : "STORE • PREST"}
                           </span>
                         </div>
                         <h3 className="font-garamond text-lg sm:text-xl font-bold tracking-tight text-white uppercase">
@@ -2503,7 +3292,11 @@ export function CreateGiftCardWizard({
                         </div>
                         <div className="flex items-center gap-1.5 text-stone-400 text-[11px]">
                           <span className="material-symbols-outlined text-[14px]">storefront</span>
-                          <span>Main, Satellite &amp; Central Branches</span>
+                          <span>
+                            {redemptionConfig.entireStoreEligible
+                              ? "All Branches"
+                              : `${redemptionConfig.applicableBranches.length} Selected ${redemptionConfig.applicableBranches.length === 1 ? "Branch" : "Branches"}`}
+                          </span>
                         </div>
                       </div>
 
@@ -2578,7 +3371,7 @@ export function CreateGiftCardWizard({
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-amber-300 text-[18px]">workspace_premium</span>
                         <p className="text-white text-xs font-medium">
-                          Customer Dining Experience Guaranteed at GTS Restaurant Group
+                          Customer Dining Experience Guaranteed at {activeOrg?.name || "Our Store"}
                         </p>
                       </div>
                     </div>
@@ -2611,7 +3404,16 @@ export function CreateGiftCardWizard({
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-medium text-[#5e5e5e]">Purchase Window</span>
                         <span className="text-[10px] font-bold uppercase text-[#0c0a09] bg-[#f5f3ef] px-2 py-0.5 rounded">
-                          {scheduleType === "immediate" ? "Immediate" : "31 Days Active"}
+                          {scheduleType === "immediate"
+                            ? "Immediate"
+                            : (() => {
+                                const s = parseDateTimeToTimestamp(startDate, startTime);
+                                const e = parseDateTimeToTimestamp(endDate, endTime);
+                                if (s && e && e > s) {
+                                  return `${Math.max(1, Math.round((e - s) / 86400000))} Days Active`;
+                                }
+                                return "Scheduled";
+                              })()}
                         </span>
                       </div>
                       <p className="text-xs font-bold text-[#0c0a09]">
@@ -2684,9 +3486,11 @@ export function CreateGiftCardWizard({
                     </div>
                     <div className="my-3">
                       <p className="font-garamond text-sm font-bold text-white italic">
-                        {giftCardName || "Royal Dining Gift Card"}
+                        {giftCardName || "Untitled Gift Card"}
                       </p>
-                      <p className="text-[10px] text-white/60">Winter Gastronomy Tasting Experience</p>
+                      <p className="text-[10px] text-white/60 line-clamp-1">
+                        {description || "Gift Card Offer"}
+                      </p>
                     </div>
                     <div className="flex items-center justify-between text-[10px] pt-1 border-t border-white/10 text-white/80">
                       <span>Pool #2026-X4</span>
@@ -2725,9 +3529,15 @@ export function CreateGiftCardWizard({
                 </div>
 
                 {/* Luxury Digital Gift Card Visualizer */}
-                <div className="relative w-full aspect-[1.58/1] rounded-2xl bg-gradient-to-br from-[#1C1917] via-[#24211E] to-[#12100E] p-5 sm:p-6 text-white shadow-xl overflow-hidden flex flex-col justify-between select-none">
-                  <div className="absolute -right-8 -top-8 w-44 h-44 rounded-full bg-white/5 blur-2xl pointer-events-none"></div>
-                  <div className="absolute left-1/3 bottom-0 w-52 h-52 rounded-full bg-amber-700/10 blur-3xl pointer-events-none"></div>
+                <div className="relative w-full min-h-[220px] rounded-2xl bg-gradient-to-br from-[#1C1917] via-[#24211E] to-[#12100E] p-5 sm:p-6 text-white shadow-xl flex flex-col justify-between gap-4 select-none">
+                  {voucherImageUrl && (
+                    <div
+                      className="absolute inset-0 rounded-2xl bg-cover bg-center opacity-35 pointer-events-none"
+                      style={{ backgroundImage: `url("${voucherImageUrl}")` }}
+                    />
+                  )}
+                  <div className="absolute -right-8 -top-8 w-40 h-40 rounded-full bg-white/5 blur-2xl pointer-events-none"></div>
+                  <div className="absolute left-1/3 bottom-0 w-44 h-44 rounded-full bg-amber-700/10 blur-3xl pointer-events-none"></div>
 
                   <div className="absolute right-4 bottom-3 opacity-10 pointer-events-none">
                     <svg fill="none" height="120" stroke="currentColor" strokeWidth="1" viewBox="0 0 24 24" width="120">
@@ -2747,7 +3557,7 @@ export function CreateGiftCardWizard({
                         </span>
                       </div>
                       <p className="text-[9px] tracking-wider uppercase text-white/50">
-                        GTS Restaurant Group
+                        {activeOrg?.name || "Store"}
                       </p>
                     </div>
                     <span className="px-2.5 py-1 rounded-full bg-white/10 backdrop-blur-md text-[10px] font-bold tracking-wider uppercase text-amber-200">
@@ -2839,22 +3649,35 @@ export function CreateGiftCardWizard({
               </div>
             ) : (
               /* Step 1/4 Luxury Card Preview */
-              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e7e5e4] shadow-md relative overflow-hidden transition-all duration-300">
-                <div className="flex items-center justify-between pb-2 border-b border-[#f1edec] mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                    <span className="text-[10px] uppercase tracking-wider text-[#0c0a09] font-bold">
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e7e5e4] shadow-md relative transition-all duration-300">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#f1edec] mb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse shrink-0"></span>
+                    <span className="text-[10px] uppercase tracking-wider text-[#0c0a09] font-bold truncate">
                       Live Gift Card Preview • Step {currentStep} of 4
                     </span>
                   </div>
-                  <span className="text-[11px] text-[#5e5e5e]">Connected</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsFullPreviewOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#faf8f5] hover:bg-[#f1edec] border border-[#e7e5e4] text-[10px] font-semibold text-[#0c0a09] shrink-0 cursor-pointer transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[13px]">open_in_full</span>
+                    Full Preview
+                  </button>
                 </div>
 
                 {/* Card Graphic Container */}
                 <div
-                  className={`aspect-[1.58/1] w-full rounded-xl p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden transition-all duration-300 ${themeStyle.container}`}
+                  className={`min-h-[220px] w-full rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative transition-all duration-300 ${themeStyle.container}`}
                 >
-                  <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/20 to-transparent pointer-events-none"></div>
+                  {voucherImageUrl && (
+                    <div
+                      className="absolute inset-0 rounded-xl bg-cover bg-center opacity-30 pointer-events-none"
+                      style={{ backgroundImage: `url("${voucherImageUrl}")` }}
+                    />
+                  )}
+                  <div className="absolute inset-0 rounded-xl bg-gradient-to-tr from-transparent via-white/20 to-transparent pointer-events-none"></div>
 
                   {/* Card Header */}
                   <div className="relative z-10 flex items-start justify-between">
@@ -2864,7 +3687,7 @@ export function CreateGiftCardWizard({
                           local_dining
                         </span>
                         <span className="font-garamond text-xs sm:text-sm tracking-tight font-bold">
-                          RISTORI DE L&apos;ALMA
+                          {activeOrg?.name ? activeOrg.name.toUpperCase() : "STORE"}
                         </span>
                       </div>
                       <p className="text-[9px] uppercase tracking-widest opacity-80 mt-0.5">
@@ -3102,6 +3925,98 @@ export function CreateGiftCardWizard({
                     </>
                   )}
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Full Preview Modal */}
+        {isFullPreviewOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Full Gift Card Preview"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          >
+            <div className="bg-white rounded-2xl border border-[#e7e5e4] shadow-2xl max-w-lg w-full p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-[#f1edec]">
+                <div>
+                  <h3 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
+                    Full Gift Card Preview
+                  </h3>
+                  <p className="text-xs text-[#5e5e5e]">
+                    Complete card layout as seen by customers
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsFullPreviewOpen(false)}
+                  className="w-8 h-8 rounded-lg bg-[#faf8f5] hover:bg-[#f1edec] border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">close</span>
+                </button>
+              </div>
+
+              <div
+                className={`min-h-[240px] w-full rounded-xl p-6 flex flex-col justify-between gap-4 relative ${themeStyle.container}`}
+              >
+                {voucherImageUrl && (
+                  <div
+                    className="absolute inset-0 rounded-xl bg-cover bg-center opacity-30 pointer-events-none"
+                    style={{ backgroundImage: `url("${voucherImageUrl}")` }}
+                  />
+                )}
+                <div className="relative z-10 flex items-start justify-between">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[20px]">local_dining</span>
+                      <span className="font-garamond text-sm tracking-tight font-bold">
+                        {activeOrg?.name ? activeOrg.name.toUpperCase() : "STORE"}
+                      </span>
+                    </div>
+                    <p className="text-[10px] uppercase tracking-widest opacity-80 mt-0.5">
+                      PREST GASTRONOMY PASS
+                    </p>
+                  </div>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase ${themeStyle.badge}`}>
+                    Stored-Value Pass
+                  </span>
+                </div>
+
+                <div className="relative z-10 my-auto py-2">
+                  <h3 className={`font-garamond text-2xl font-bold tracking-tight leading-tight ${themeStyle.title}`}>
+                    {giftCardName || "Untitled Gift Card"}
+                  </h3>
+                  <p className={`font-garamond italic text-sm mt-1 ${themeStyle.subtitle}`}>
+                    {description || "A Special Dining Experience"}
+                  </p>
+                  <p className="text-lg font-bold mt-2 font-mono">
+                    {formatINR(denomination)}{" "}
+                    <span className="text-[11px] font-normal uppercase opacity-75">Dining Value</span>
+                  </p>
+                </div>
+
+                <div className="relative z-10 pt-3 flex items-end justify-between border-t border-current/10">
+                  <div>
+                    <p className="text-[9px] uppercase tracking-widest opacity-80 font-bold">
+                      Voucher ID Format
+                    </p>
+                    <p className="font-mono text-xs font-semibold tracking-wider mt-0.5">
+                      RA-••••-8942-VAL
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <div className="text-right">
+                      <p className="text-[9px] uppercase tracking-widest opacity-80 font-bold">
+                        Tier / Status
+                      </p>
+                      <p className="text-xs font-bold">{themeStyle.tag}</p>
+                    </div>
+                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center shadow-xs ${themeStyle.qrBg}`}>
+                      <span className="material-symbols-outlined text-[18px]">qr_code_2</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

@@ -3,6 +3,57 @@ import { query, mutation, MutationCtx } from "./_generated/server";
 import { Id } from "./_generated/dataModel";
 import { resolveStoreOrganization } from "./organizationUsers";
 import { logVoucherAudit } from "./voucherAudit";
+import {
+  normalizeSalesChannel,
+  normalizeSalesChannels,
+} from "./voucherValidation";
+
+function checkOrgChannelAndTouchpointPolicy(
+  policy:
+    | {
+        applicableOrderTypes?: string[];
+        redemptionTouchpoints?: string[];
+      }
+    | undefined,
+  channel: string
+): string | null {
+  if (!policy || channel === "all") return null;
+  const orderTypes = policy.applicableOrderTypes;
+  if (orderTypes) {
+    if (
+      (channel === "Delivery" || channel === "ScheduledDelivery") &&
+      !orderTypes.includes("delivery")
+    ) {
+      return "Gift voucher redemption is disabled for Delivery orders by store settings.";
+    }
+    if (
+      (channel === "TakeAway" || channel === "ScheduledPickup") &&
+      !orderTypes.includes("takeaway")
+    ) {
+      return "Gift voucher redemption is disabled for Takeaway orders by store settings.";
+    }
+    if (
+      (channel === "DineIn" || channel === "QROrdering") &&
+      !orderTypes.includes("dine_in")
+    ) {
+      return "Gift voucher redemption is disabled for Dine-In orders by store settings.";
+    }
+  }
+  const touchpoints = policy.redemptionTouchpoints;
+  if (touchpoints) {
+    const isQrOrOnlineChannel =
+      channel === "QROrdering" ||
+      channel === "DineIn" ||
+      channel === "TakeAway" ||
+      channel === "Delivery" ||
+      channel === "ScheduledPickup" ||
+      channel === "ScheduledDelivery";
+    if (isQrOrOnlineChannel && !touchpoints.includes("Customer QR Ordering")) {
+      return "Gift voucher redemption via Customer QR Ordering is currently disabled by store settings.";
+    }
+  }
+  return null;
+}
 
 /**
  * SHA-256 OTP hashing with Web Crypto API
@@ -158,12 +209,19 @@ export const validateVoucherForQrOrder = query({
     }
 
     // Sales channel restriction check
-    const channel = args.salesChannel || "QROrdering";
+    const rawChannel = args.salesChannel || "QROrdering";
+    const channel =
+      rawChannel.trim().toLowerCase() === "all"
+        ? "all"
+        : normalizeSalesChannel(rawChannel);
+    const normalizedChannels =
+      voucher.applicableSalesChannels && voucher.applicableSalesChannels.length > 0
+        ? normalizeSalesChannels(voucher.applicableSalesChannels)
+        : [];
     if (
-      voucher.applicableSalesChannels &&
-      voucher.applicableSalesChannels.length > 0 &&
-      !voucher.applicableSalesChannels.includes(channel) &&
-      !voucher.applicableSalesChannels.includes("all")
+      normalizedChannels.length > 0 &&
+      channel !== "all" &&
+      !normalizedChannels.includes(channel)
     ) {
       return {
         isValid: false,
@@ -194,8 +252,71 @@ export const validateVoucherForQrOrder = query({
       };
     }
 
+    // Enforce organization-level voucher policy & offer redemption limits
+    const [orgSettings, offer] = await Promise.all([
+      ctx.db
+        .query("voucherModuleSettings")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .first(),
+      ctx.db.get(voucher.offerDocId),
+    ]);
+    const policy = orgSettings?.policyConfig;
+    if (orgSettings && orgSettings.status !== "active") {
+      return {
+        isValid: false,
+        error: "Vouchers & Gift Cards module is not active for this store.",
+      };
+    }
+    const channelPolicyError = checkOrgChannelAndTouchpointPolicy(policy, channel);
+    if (channelPolicyError) {
+      return {
+        isValid: false,
+        error: channelPolicyError,
+      };
+    }
+    if (policy?.usageType === "single" && (voucher.redemptionCount || 0) > 0) {
+      return {
+        isValid: false,
+        error: "Single-use voucher has already been redeemed.",
+      };
+    }
+    const allowOverrides = policy?.allowCampaignOverrides ?? true;
+
+    const minBillPaise =
+      allowOverrides && offer?.redemptionConfig.minimumOrderValue
+        ? offer.redemptionConfig.minimumOrderValue
+        : policy?.minBillRequirementPaise || 0;
+
+    if (minBillPaise > 0 && args.orderTotalMinorUnits < minBillPaise) {
+      return {
+        isValid: false,
+        error: `Minimum bill of ${(minBillPaise / 100).toFixed(2)} required to redeem this voucher.`,
+      };
+    }
+
+    const maxCapPaise =
+      allowOverrides && offer?.redemptionConfig.maximumRedemptionAmountPerOrder
+        ? offer.redemptionConfig.maximumRedemptionAmountPerOrder
+        : policy?.maxPerOrderUsagePaise || 0;
+
+    let maxApplicable = Math.min(availableBalance, args.orderTotalMinorUnits);
+    if (maxCapPaise > 0) {
+      maxApplicable = Math.min(maxApplicable, maxCapPaise);
+    }
+
+    const allowPartial =
+      orgSettings?.enabledFunctionality?.partialRedemption ??
+      policy?.allowPartialRedemption ??
+      true;
+    if (!allowPartial && availableBalance > args.orderTotalMinorUnits) {
+      return {
+        isValid: false,
+        error: "Partial redemption is disabled; order total must cover the full voucher balance.",
+      };
+    }
+
     // Calculate maximum applicable discount
-    const applicableDiscount = Math.min(availableBalance, args.orderTotalMinorUnits);
+    const applicableDiscount = maxApplicable;
     const remainingCustomerPayable = Math.max(0, args.orderTotalMinorUnits - applicableDiscount);
 
     return {
@@ -231,7 +352,11 @@ export const createQrVoucherReservation = mutation({
     const cleanCode = args.voucherCode.trim().toUpperCase();
     const cleanPhone = args.customerPhone.trim();
     const now = Date.now();
-    const channel = args.channel || "QROrdering";
+    const rawChannel = args.channel || "QROrdering";
+    const channel =
+      rawChannel.trim().toLowerCase() === "all"
+        ? "all"
+        : normalizeSalesChannel(rawChannel);
 
     const voucher = await ctx.db
       .query("issuedVouchers")
@@ -248,6 +373,18 @@ export const createQrVoucherReservation = mutation({
 
     if (voucher.status === "expired" || (voucher.expiresAt && voucher.expiresAt < now)) {
       throw new Error("Voucher has expired.");
+    }
+
+    const normalizedChannels =
+      voucher.applicableSalesChannels && voucher.applicableSalesChannels.length > 0
+        ? normalizeSalesChannels(voucher.applicableSalesChannels)
+        : [];
+    if (
+      normalizedChannels.length > 0 &&
+      channel !== "all" &&
+      !normalizedChannels.includes(channel)
+    ) {
+      throw new Error(`This voucher is not valid for ${channel}.`);
     }
 
     // Release any stale expired reservations on this voucher first
@@ -272,7 +409,57 @@ export const createQrVoucherReservation = mutation({
       throw new Error("Insufficient unreserved voucher balance. A checkout is already holding these funds.");
     }
 
-    const targetRedeem = Math.min(availableBalance, args.orderTotalMinorUnits);
+    // Enforce organization-level voucher policy & offer redemption limits
+    const [orgSettings, offer] = await Promise.all([
+      ctx.db
+        .query("voucherModuleSettings")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .first(),
+      ctx.db.get(voucher.offerDocId),
+    ]);
+    if (orgSettings && orgSettings.status !== "active") {
+      throw new Error("Vouchers & Gift Cards module is not active for this store.");
+    }
+    const policy = orgSettings?.policyConfig;
+    const channelPolicyError = checkOrgChannelAndTouchpointPolicy(policy, channel);
+    if (channelPolicyError) {
+      throw new Error(channelPolicyError);
+    }
+    if (policy?.usageType === "single" && (voucher.redemptionCount || 0) > 0) {
+      throw new Error("Single-use voucher has already been redeemed.");
+    }
+    const allowOverrides = policy?.allowCampaignOverrides ?? true;
+
+    const minBillPaise =
+      allowOverrides && offer?.redemptionConfig.minimumOrderValue
+        ? offer.redemptionConfig.minimumOrderValue
+        : policy?.minBillRequirementPaise || 0;
+
+    if (minBillPaise > 0 && args.orderTotalMinorUnits < minBillPaise) {
+      throw new Error(
+        `Minimum bill of ${(minBillPaise / 100).toFixed(2)} required to redeem this voucher.`
+      );
+    }
+
+    const maxCapPaise =
+      allowOverrides && offer?.redemptionConfig.maximumRedemptionAmountPerOrder
+        ? offer.redemptionConfig.maximumRedemptionAmountPerOrder
+        : policy?.maxPerOrderUsagePaise || 0;
+
+    let maxRedeem = Math.min(availableBalance, args.orderTotalMinorUnits);
+    if (maxCapPaise > 0) {
+      maxRedeem = Math.min(maxRedeem, maxCapPaise);
+    }
+
+    const allowPartial =
+      orgSettings?.enabledFunctionality?.partialRedemption ??
+      policy?.allowPartialRedemption ??
+      true;
+    if (!allowPartial && availableBalance > args.orderTotalMinorUnits) {
+      throw new Error("Partial redemption is disabled; order total must cover the full voucher balance.");
+    }
+
+    const targetRedeem = maxRedeem;
     if (targetRedeem <= 0) {
       throw new Error("Redemption amount must be greater than zero.");
     }
