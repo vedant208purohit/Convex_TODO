@@ -2,6 +2,8 @@ import { mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireMember, requireAuth, resolveStoreOrganization } from "./organizationUsers";
+import { requirePermission } from "./rbac";
+import type { CrudAction } from "../lib/rbac";
 
 // ----------------------------------------------------
 // AUTHORIZATION HELPERS
@@ -12,41 +14,17 @@ import { requireMember, requireAuth, resolveStoreOrganization } from "./organiza
  */
 export async function requireSurveyAdmin(
   ctx: QueryCtx | MutationCtx,
-  explicitOrgId?: Id<"organizations">
+  explicitOrgId?: Id<"organizations">,
+  action: CrudAction = "read"
 ) {
-  const { identity, org, callerMember } = await requireMember(ctx, explicitOrgId);
-
-  const isOwnerOrUnowned = !org.ownerClerkId || org.ownerClerkId === identity.subject;
-  if (isOwnerOrUnowned) {
-    return { identity, org, callerMember };
-  }
-
-  const roles = Array.isArray(callerMember?.userType)
-    ? callerMember!.userType
-    : typeof (callerMember as any)?.userType === "string"
-      ? [(callerMember as any)!.userType]
-      : [];
-
-  const isAdmin = roles.some((role) =>
-    ["admin", "store_admin", "org_admin", "super_admin", "owner"].includes(
-      (role || "").trim().toLowerCase()
-    )
+  const { identity, org, member } = await requirePermission(
+    ctx,
+    "survey",
+    action,
+    explicitOrgId
   );
 
-  const hasSurveyPermission =
-    roles.some((r) => r.toLowerCase() === "survey") ||
-    Boolean(
-      (callerMember?.userPermission as any)?.survey?.read ||
-      (callerMember?.userPermission as any)?.survey?.create ||
-      (callerMember?.userPermission as any)?.survey?.update ||
-      (callerMember?.userPermission as any)?.survey?.delete
-    );
-
-  if (!isAdmin && !hasSurveyPermission) {
-    throw new Error("Forbidden. Survey administration permission required.");
-  }
-
-  return { identity, org, callerMember };
+  return { identity, org, callerMember: member };
 }
 
 // ----------------------------------------------------
@@ -145,7 +123,7 @@ export const get = query({
     id: v.id("surveys"),
   },
   handler: async (ctx, args) => {
-    await requireSurveyAdmin(ctx);
+    await requireSurveyAdmin(ctx, undefined, "update");
 
     const survey = await ctx.db.get(args.id);
     if (!survey) {
@@ -221,7 +199,7 @@ export const create = mutation({
     legacyId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireSurveyAdmin(ctx);
+    await requireSurveyAdmin(ctx, undefined, "create");
 
     const name = args.name.trim();
     if (!name) {
@@ -302,7 +280,7 @@ export const update = mutation({
     active: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    await requireSurveyAdmin(ctx);
+    await requireSurveyAdmin(ctx, undefined, "update");
 
     const survey = await ctx.db.get(args.id);
     if (!survey) {
@@ -373,7 +351,7 @@ export const activate = mutation({
     id: v.id("surveys"),
   },
   handler: async (ctx, args) => {
-    await requireSurveyAdmin(ctx);
+    await requireSurveyAdmin(ctx, undefined, "update");
 
     const survey = await ctx.db.get(args.id);
     if (!survey) {
@@ -407,7 +385,7 @@ export const remove = mutation({
     id: v.id("surveys"),
   },
   handler: async (ctx, args) => {
-    await requireSurveyAdmin(ctx);
+    await requireSurveyAdmin(ctx, undefined, "delete");
 
     const survey = await ctx.db.get(args.id);
     if (!survey) {

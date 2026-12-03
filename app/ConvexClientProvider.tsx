@@ -13,8 +13,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { api } from "../convex/_generated/api";
+import {
+  DESIGNATION_META,
+  buildEmployeePermissionProfile,
+  canAccessRoute,
+  getEmployeeLandingPage,
+} from "../lib/rbac";
 
 export interface AvailableStore {
   id: string;
@@ -83,6 +89,11 @@ function StoreSessionGuard({ children }: { children: ReactNode }) {
 
 function AuthenticatedStoreSessionGuard({ children }: { children: ReactNode }) {
   const { signOut } = useClerk();
+  const router = useRouter();
+  const pathname = usePathname();
+  const currentPath =
+    pathname ||
+    (typeof window !== "undefined" ? window.location.pathname : "/");
 
   const organizations = useQuery(api.organizations.list);
   const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
@@ -109,6 +120,31 @@ function AuthenticatedStoreSessionGuard({ children }: { children: ReactNode }) {
     currentMembership?.userId &&
     currentMembership.userId === activeOrg.ownerClerkId
   );
+
+  const permissionProfile = useMemo(() => {
+    if (!currentMembership) return null;
+    return buildEmployeePermissionProfile({
+      userType: currentMembership.userType,
+      primaryDesignation: (currentMembership as any).primaryDesignation,
+      enabledModules: (currentMembership as any).enabledModules,
+      userPermission: currentMembership.userPermission,
+      isUnrestrictedAdmin: (currentMembership as any).isUnrestrictedAdmin,
+      permissionVersion: (currentMembership as any).permissionVersion,
+      isOwner,
+    });
+  }, [currentMembership, isOwner]);
+
+  const landingRoute = useMemo(
+    () => getEmployeeLandingPage(permissionProfile),
+    [permissionProfile]
+  );
+
+  useEffect(() => {
+    if (currentPath === "/" && permissionProfile && landingRoute) {
+      router.replace(landingRoute);
+    }
+  }, [currentPath, permissionProfile, landingRoute, router]);
+
   const isPendingInvitation = !isOwner && Boolean(
     currentMembership && (
       (currentMembership as any).status === "invited" ||
@@ -332,6 +368,81 @@ function AuthenticatedStoreSessionGuard({ children }: { children: ReactNode }) {
     );
   }
 
+  if (currentPath === "/" && permissionProfile) {
+    if (landingRoute) {
+      return (
+        <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
+          <div className="flex flex-col items-center gap-3">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
+            <p className="text-sm font-medium text-stone-600">Opening your workspace...</p>
+          </div>
+        </div>
+      );
+    }
+  }
+
+  if (permissionProfile && (!canAccessRoute(permissionProfile, currentPath) || (currentPath === "/" && !landingRoute))) {
+    const roleLabel = permissionProfile.designation
+      ? DESIGNATION_META[permissionProfile.designation]?.label ||
+        permissionProfile.designation
+      : "Staff";
+
+    return (
+      <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
+        <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-neutral-100 text-neutral-900 border border-neutral-200">
+            <svg
+              className="h-6 w-6"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" strokeWidth={2} />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-neutral-100 text-neutral-700 border border-neutral-200 mb-3 uppercase tracking-wider">
+            {roleLabel} • Access Restricted
+          </span>
+          <h2 className="text-xl font-bold text-neutral-900">
+            {landingRoute ? "Access Denied" : "No Workspace Assigned"}
+          </h2>
+          <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+            {landingRoute ? (
+              <>
+                You do not have permission to access{" "}
+                <span className="font-mono text-xs bg-neutral-100 px-1.5 py-0.5 rounded">
+                  {currentPath}
+                </span>
+                . Contact your store administrator if you need access.
+              </>
+            ) : (
+              "No POS workspace or module has been assigned to your account. Please contact your store administrator."
+            )}
+          </p>
+          <div className="mt-6 flex flex-col gap-2">
+            {landingRoute && (
+              <button
+                type="button"
+                onClick={() => router.replace(landingRoute)}
+                className="w-full rounded-xl bg-black py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 transition cursor-pointer inline-flex items-center justify-center"
+              >
+                Go to Permitted Workspace
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => signOut({ redirectUrl: "/sign-in" })}
+              className="w-full rounded-xl border border-neutral-200 py-2.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 transition cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return <>{children}</>;
 }
 
@@ -489,8 +600,8 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             },
           });
           setStoreSelectionPrompt(false);
-          if (typeof window !== "undefined" && window.location.pathname !== "/dashboard") {
-            window.location.href = "/dashboard";
+          if (typeof window !== "undefined" && window.location.pathname === "/onboarding") {
+            window.location.href = "/";
           }
         } else {
           setResolutionState((prev) => ({
@@ -839,8 +950,8 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             }
             setStoreSelectionPrompt(false);
             if (resolutionState.data?.organization?.id === orgId) {
-              if (typeof window !== "undefined" && window.location.pathname !== "/dashboard") {
-                window.location.href = "/dashboard";
+              if (typeof window !== "undefined" && window.location.pathname === "/onboarding") {
+                window.location.href = "/";
               }
             } else {
               await switchStore(orgId);
@@ -884,8 +995,8 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             }
             setStoreSelectionPrompt(false);
             if (resolutionState.data?.organization?.id === orgId) {
-              if (typeof window !== "undefined" && window.location.pathname !== "/dashboard") {
-                window.location.href = "/dashboard";
+              if (typeof window !== "undefined" && window.location.pathname === "/onboarding") {
+                window.location.href = "/";
               }
             } else {
               await switchStore(orgId);

@@ -1,21 +1,12 @@
-import { redirect } from "next/navigation";
+"use client";
 
-export default async function HomePage({
-  searchParams,
-}: {
-  searchParams?: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const resolvedParams = (await searchParams) ?? {};
-  const params = new URLSearchParams();
-
-  for (const [key, value] of Object.entries(resolvedParams)) {
-    if (typeof value === "string" && value) {
-      params.set(key, value);
-    } else if (Array.isArray(value) && value.length > 0 && value[0]) {
-      params.set(key, value[0]);
-    }
-  }
-
-  const query = params.toString();
-  redirect(query ? `/dashboard?${query}` : "/dashboard");
+export default function HomePage() {
+  return (
+    <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
+        <p className="text-sm font-medium text-stone-600">Loading workspace...</p>
+      </div>
+    </div>
+  );
 }

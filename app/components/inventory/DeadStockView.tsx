@@ -6,6 +6,7 @@ import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { formatStoreDate } from "@/lib/constants/countries";
 import { ComingSoonOverlay } from "../ComingSoonOverlay";
+import { TooltipWrapper } from "../GlobalTooltip";
 
 interface LocalDeadStockRecord {
   _id: string;
@@ -867,31 +868,32 @@ export function DeadStockView({
               />
             </div>
             <div className="relative">
-              <label className="block font-medium mb-1.5 text-stone-600 text-[13px] flex items-center space-x-1.5 group/tooltip cursor-pointer w-fit">
-                <div className="relative flex items-center">
-                  <svg
-                    className="w-4 h-4 text-stone-400 group-hover/tooltip:text-stone-700 transition shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
+              <label className="block font-medium mb-1.5 text-stone-600 text-[13px] flex items-center space-x-1.5 cursor-pointer w-fit">
+                <TooltipWrapper
+                  preferredSide="top"
+                  content="Enter the amount of this item being marked as dead stock."
+                >
+                  <button
+                    type="button"
+                    aria-label="Measured unit info"
+                    className="inline-flex items-center text-stone-400 hover:text-stone-700 transition focus:outline-none"
                   >
-                    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.75" />
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="1.75"
-                      d="M12 11.5v4.5m0-7h.01"
-                    />
-                  </svg>
-                  {/* Tooltip Popup on Hover */}
-                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:flex flex-col items-center pointer-events-none z-50 whitespace-nowrap">
-                    <div className="bg-[#1c1917] text-white text-[11px] font-semibold px-3 py-1.5 rounded-md shadow-lg border border-stone-800">
-                      Enter the amount of this item being marked as dead stock.
-                    </div>
-                    {/* Tooltip Arrow */}
-                    <div className="w-0 h-0 border-x-4 border-x-transparent border-t-4 border-t-[#1c1917] -mt-px" />
-                  </div>
-                </div>
+                    <svg
+                      className="w-4 h-4 shrink-0"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.75" />
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.75"
+                        d="M12 11.5v4.5m0-7h.01"
+                      />
+                    </svg>
+                  </button>
+                </TooltipWrapper>
                 <span>Measured unit</span>
               </label>
               <input

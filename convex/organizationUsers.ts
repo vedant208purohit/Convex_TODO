@@ -3,6 +3,17 @@ import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireProvisioningAuth } from "./organizations";
 import { resolveOrganizationCurrency } from "../lib/constants/countries";
+import {
+  ROLE_MODULE_MAPPING as SHARED_ROLE_MODULE_MAPPING,
+  buildEmployeePermissionProfile,
+  extractEnabledModules,
+  extractPrimaryDesignation,
+  getDefaultCrudForResource,
+  isAdminRoleTag,
+  isModuleAssignableToDesignation,
+  isPosModule,
+  isStaffDesignation,
+} from "../lib/rbac";
 
 // ----------------------------------------------------
 // VALID USER TYPES & DEFAULT PERMISSIONS
@@ -26,6 +37,7 @@ export const VALID_USER_TYPES = [
   "inventory",
   "report",
   "survey",
+  "workstation",
 ] as const;
 
 export type ValidUserType = (typeof VALID_USER_TYPES)[number];
@@ -50,27 +62,11 @@ export const DEFAULT_PERMISSIONS: Record<
   inventory: { create: true, read: true, update: true, delete: true },
   report: { create: true, read: true, update: true, delete: true },
   survey: { create: true, read: true, update: true, delete: true },
+  workstation: { create: false, read: true, update: true, delete: false },
   bot: { create: true, read: true, update: true, delete: true },
 };
 
-export const ROLE_MODULE_MAPPING: Record<string, string[]> = {
-  admin: [
-    "customer_data",
-    "dashboard",
-    "orders",
-    "menu",
-    "kds",
-    "queue",
-    "inventory",
-    "report",
-    "survey",
-  ],
-  cashier: ["orders", "customer_data", "dashboard", "report"],
-  captain: ["orders", "queue", "dashboard", "menu"],
-  waiter: ["orders", "queue"],
-  chef: ["kds", "inventory"],
-  worker: ["orders", "kds"],
-};
+export const ROLE_MODULE_MAPPING: Record<string, string[]> = SHARED_ROLE_MODULE_MAPPING;
 
 // ----------------------------------------------------
 // HELPER FUNCTIONS
@@ -98,7 +94,17 @@ export function validateAndNormalizeUserTypes(types: string[]): string[] {
     normalizedSet.add(trimmed);
   }
 
-  return Array.from(normalizedSet);
+  const result = Array.from(normalizedSet);
+  const designation = extractPrimaryDesignation(result);
+  if (
+    result.includes("workstation") &&
+    !isModuleAssignableToDesignation("workstation", designation)
+  ) {
+    throw new Error(
+      "Forbidden: Workstation module can only be assigned to Admin, Captain, or Worker."
+    );
+  }
+  return result;
 }
 
 /**
@@ -131,10 +137,14 @@ export function syncPermissions(
   userType: string[],
   existingPermissions?: Record<string, any> | null
 ): Record<string, { create: boolean; read: boolean; update: boolean; delete: boolean }> {
+  const designation = extractPrimaryDesignation(userType);
+  const isAdmin = designation === "admin" || userType.some((t) => isAdminRoleTag(t));
   const currentPermissions: Record<string, any> = { ...(existingPermissions || {}) };
 
   for (const type of userType) {
-    if (!currentPermissions[type] && DEFAULT_PERMISSIONS[type]) {
+    if (isAdmin) {
+      currentPermissions[type] = { create: true, read: true, update: true, delete: true };
+    } else if (!currentPermissions[type] && DEFAULT_PERMISSIONS[type]) {
       currentPermissions[type] = { ...DEFAULT_PERMISSIONS[type] };
     }
   }
@@ -148,6 +158,27 @@ export function syncPermissions(
   }
 
   return currentPermissions;
+}
+
+function buildRbacMetadata(
+  userType: string[],
+  previousVersion?: number
+) {
+  const designation = extractPrimaryDesignation(userType);
+  const isUnrestrictedAdmin =
+    designation === "admin" || userType.some((t) => isAdminRoleTag(t));
+  const enabledModules = extractEnabledModules(
+    userType,
+    undefined,
+    designation
+  );
+  return {
+    primaryDesignation: designation ?? undefined,
+    enabledModules,
+    isUnrestrictedAdmin,
+    permissionVersion: (previousVersion ?? 0) + 1,
+    permissionsUpdatedAt: Date.now(),
+  };
 }
 
 /**
@@ -622,6 +653,61 @@ export const getByUserId = query({
 });
 
 /**
+ * Returns the live reactive RBAC permission profile for the currently authenticated caller.
+ */
+export const getMyPermissions = query({
+  args: {
+    organizationId: v.optional(v.id("organizations")),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+
+    let org: Doc<"organizations"> | null = null;
+    try {
+      org = await resolveStoreOrganization(ctx, args.organizationId);
+    } catch {
+      return null;
+    }
+
+    const member = await getCallerMembership(ctx, identity.subject, org._id, identity.email);
+    if (member && (member.status === "inactive" || member.status === "suspended")) {
+      return null;
+    }
+
+    const allMembers = await ctx.db
+      .query("organizationUsers")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .collect();
+    const activeAdmins = allMembers.filter(
+      (m) =>
+        m.deletedAt === undefined &&
+        m.status !== "inactive" &&
+        m.status !== "suspended" &&
+        m.userType.some((r) => isAdminRole(r))
+    );
+    const isOwner = Boolean(
+      org.ownerClerkId === identity.subject ||
+        (!org.ownerClerkId && activeAdmins.length === 0)
+    );
+
+    if (!member && !isOwner) {
+      return null;
+    }
+
+    return buildEmployeePermissionProfile({
+      userType: member?.userType,
+      primaryDesignation: member?.primaryDesignation,
+      enabledModules: member?.enabledModules,
+      userPermission: member?.userPermission,
+      isUnrestrictedAdmin: member?.isUnrestrictedAdmin,
+      permissionVersion: member?.permissionVersion,
+      isOwner,
+    });
+  },
+});
+
+/**
  * Lists all active members of the store organization.
  * By default, excludes customer-only records (matching staff list PRD semantics).
  */
@@ -632,11 +718,7 @@ export const list = query({
   },
   handler: async (ctx, args) => {
     const org = await resolveStoreOrganization(ctx, args.organizationId);
-    try {
-      await requireMember(ctx, org._id);
-    } catch {
-      // Allow POS cashier reading
-    }
+    await requireMember(ctx, org._id);
 
     const members = await ctx.db
       .query("organizationUsers")
@@ -754,6 +836,7 @@ export const create = mutation({
       normalizedTypes,
       args.userPermission
     );
+    const rbacMeta = buildRbacMetadata(normalizedTypes);
 
     // Check for duplicate membership in store (by userId or email)
     const existing = await getCallerMembership(ctx, args.userId.trim(), org._id, args.email);
@@ -770,6 +853,7 @@ export const create = mutation({
           status: args.status || "invited",
           userType: normalizedTypes,
           userPermission: finalPermissions,
+          ...buildRbacMetadata(normalizedTypes, existing.permissionVersion),
           deletedAt: undefined,
           updatedAt: now,
         });
@@ -791,6 +875,7 @@ export const create = mutation({
       status: args.status || "invited",
       userType: normalizedTypes,
       userPermission: finalPermissions,
+      ...rbacMeta,
       createdAt: now,
       updatedAt: now,
     });
@@ -847,6 +932,7 @@ export const update = mutation({
     const patchData: Record<string, any> = {
       userType: updatedTypes,
       userPermission: updatedPermissions,
+      ...buildRbacMetadata(updatedTypes, member.permissionVersion),
       updatedAt: now,
     };
 
@@ -887,6 +973,7 @@ export const addType = mutation({
     await ctx.db.patch(args.id, {
       userType: combinedTypes,
       userPermission: updatedPermissions,
+      ...buildRbacMetadata(combinedTypes, member.permissionVersion),
       updatedAt: now,
     });
 
@@ -941,6 +1028,7 @@ export const removeType = mutation({
     await ctx.db.patch(args.id, {
       userType: remainingTypes,
       userPermission: updatedPermissions,
+      ...buildRbacMetadata(remainingTypes, member.permissionVersion),
       updatedAt: now,
     });
 
@@ -1079,6 +1167,7 @@ export const syncStaffFromMaster = mutation({
         userId: defaultClerkId,
         userType: normalizedTypes,
         userPermission: finalPermissions,
+        ...buildRbacMetadata(normalizedTypes, existingMember.permissionVersion),
         status: args.status || "invited",
         deletedAt: undefined,
         updatedAt: now,
@@ -1112,6 +1201,7 @@ export const syncStaffFromMaster = mutation({
       status: args.status || "invited",
       userType: normalizedTypes,
       userPermission: finalPermissions,
+      ...buildRbacMetadata(normalizedTypes),
       createdAt: now,
       updatedAt: now,
     });

@@ -1,6 +1,33 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
+import { Id } from "./_generated/dataModel";
 import { resolveAssetOrStorageUrl } from "./assetResolver";
+import { requireAnyModulePermission, requirePermission } from "./rbac";
+import type { CrudAction } from "../lib/rbac";
+
+async function enforceMenuPermission(
+  ctx: QueryCtx | MutationCtx,
+  action: CrudAction,
+  organizationId?: Id<"organizations">
+) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return;
+  await requirePermission(ctx, "menu", action, organizationId);
+}
+
+async function enforceMenuOrOrdersRead(
+  ctx: QueryCtx | MutationCtx,
+  organizationId?: Id<"organizations">
+) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return;
+  await requireAnyModulePermission(
+    ctx,
+    ["menu", "orders", "cashier", "captain", "waiter"],
+    "read",
+    organizationId
+  );
+}
 
 // ==========================================
 // MENU MANAGEMENT MUTATIONS & QUERIES
@@ -9,6 +36,7 @@ import { resolveAssetOrStorageUrl } from "./assetResolver";
 export const listMenus = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "read", args.organizationId);
     const menus = await ctx.db
       .query("menus")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -24,6 +52,7 @@ export const getMenu = query({
   handler: async (ctx, args) => {
     const menu = await ctx.db.get(args.id);
     if (!menu || menu.deletedAt !== undefined) return null;
+    await enforceMenuPermission(ctx, "read", menu.organizationId);
     return menu;
   },
 });
@@ -38,6 +67,7 @@ export const createMenu = mutation({
     position: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const existingMenus = await ctx.db
       .query("menus")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -80,6 +110,7 @@ export const setDefaultMenu = mutation({
     if (!targetMenu || targetMenu.deletedAt !== undefined) {
       throw new Error("Menu not found");
     }
+    await enforceMenuPermission(ctx, "update", targetMenu.organizationId);
 
     const existingMenus = await ctx.db
       .query("menus")
@@ -114,6 +145,7 @@ export const updateMenu = mutation({
     if (!existing || existing.deletedAt !== undefined) {
       throw new Error("Menu not found");
     }
+    await enforceMenuPermission(ctx, "update", existing.organizationId);
 
     const cleanUpdates: Record<string, any> = { updatedAt: Date.now() };
     if (updates.name !== undefined) cleanUpdates.name = updates.name;
@@ -131,6 +163,7 @@ export const deleteMenu = mutation({
   handler: async (ctx, args) => {
     const menu = await ctx.db.get(args.id);
     if (!menu) throw new Error("Menu not found");
+    await enforceMenuPermission(ctx, "delete", menu.organizationId);
 
     const now = Date.now();
     await ctx.db.patch(args.id, { deletedAt: now, updatedAt: now });
@@ -171,6 +204,7 @@ export const createItemType = mutation({
     icon: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     return await ctx.db.insert("itemTypes", {
       organizationId: args.organizationId,
       name: args.name,
@@ -185,6 +219,7 @@ export const listItemTypes = query({
     organizationId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
+    await enforceMenuOrOrdersRead(ctx, args.organizationId);
     return await ctx.db
       .query("itemTypes")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -198,6 +233,7 @@ export const ensureDefaultItemTypes = mutation({
     organizationId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const existing = await ctx.db
       .query("itemTypes")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -240,6 +276,7 @@ export const createCategory = mutation({
     name_gu: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const now = Date.now();
     return await ctx.db.insert("categories", {
       organizationId: args.organizationId,
@@ -321,6 +358,7 @@ export const createItem = mutation({
     videoAssetId: v.optional(v.id("organization_assets")),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const now = Date.now();
     return await ctx.db.insert("items", {
       organizationId: args.organizationId,
@@ -381,6 +419,7 @@ export const addCategoryItem = mutation({
     published: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     return await ctx.db.insert("categoryItems", {
       organizationId: args.organizationId,
       categoryId: args.categoryId,
@@ -404,6 +443,7 @@ export const createCustomization = mutation({
     published: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     return await ctx.db.insert("customizations", {
       organizationId: args.organizationId,
       itemId: args.itemId,
@@ -444,6 +484,7 @@ export const createCustomizationItem = mutation({
     imageAssetId: v.optional(v.id("organization_assets")),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     return await ctx.db.insert("customizationItems", {
       organizationId: args.organizationId,
       customizationId: args.customizationId,
@@ -478,6 +519,7 @@ export const listAllCustomizations = query({
     currentItemId: v.optional(v.id("items")),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "read", args.organizationId);
     const customizations = await ctx.db
       .query("customizations")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -548,6 +590,7 @@ export const copyCustomizationToItem = mutation({
     customizationIds: v.array(v.id("customizations")),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const currentCusts = await ctx.db
       .query("customizations")
       .filter((q) =>
@@ -628,6 +671,7 @@ export const getOrganizationMenu = query({
     isSpicy: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    await enforceMenuOrOrdersRead(ctx, args.organizationId);
     // 1. Resolve Target Menu / Menus
     let targetMenuId = args.menuId;
     const menuMap = new Map<string, any>();
@@ -1215,6 +1259,10 @@ export const getOrganizationMenu = query({
 export const listCategories = query({
   args: { menuId: v.id("menus") },
   handler: async (ctx, args) => {
+    const menu = await ctx.db.get(args.menuId);
+    if (menu) {
+      await enforceMenuOrOrdersRead(ctx, menu.organizationId);
+    }
     const categories = await ctx.db
       .query("categories")
       .withIndex("by_menu", (q) => q.eq("menuId", args.menuId))
@@ -1230,6 +1278,10 @@ export const reorderCategories = mutation({
     categoryIds: v.array(v.id("categories")),
   },
   handler: async (ctx, args) => {
+    if (args.categoryIds.length > 0) {
+      const firstCat = await ctx.db.get(args.categoryIds[0]);
+      if (firstCat) await enforceMenuPermission(ctx, "update", firstCat.organizationId);
+    }
     for (let i = 0; i < args.categoryIds.length; i++) {
       await ctx.db.patch(args.categoryIds[i], {
         position: i,
@@ -1245,6 +1297,10 @@ export const reorderCategoryItems = mutation({
     categoryItemIds: v.array(v.id("categoryItems")),
   },
   handler: async (ctx, args) => {
+    if (args.categoryItemIds.length > 0) {
+      const firstCi = await ctx.db.get(args.categoryItemIds[0]);
+      if (firstCi) await enforceMenuPermission(ctx, "update", firstCi.organizationId);
+    }
     for (let i = 0; i < args.categoryItemIds.length; i++) {
       await ctx.db.patch(args.categoryItemIds[i], {
         position: i,
@@ -1267,6 +1323,7 @@ export const updateCategory = mutation({
     const { id, ...updates } = args;
     const cat = await ctx.db.get(id);
     if (!cat || cat.deletedAt !== undefined) throw new Error("Category not found");
+    await enforceMenuPermission(ctx, "update", cat.organizationId);
 
     await ctx.db.patch(id, {
       ...updates,
@@ -1284,6 +1341,7 @@ export const toggleCategoryPublished = mutation({
   handler: async (ctx, args) => {
     const cat = await ctx.db.get(args.id);
     if (!cat || cat.deletedAt !== undefined) throw new Error("Category not found");
+    await enforceMenuPermission(ctx, "update", cat.organizationId);
 
     await ctx.db.patch(args.id, {
       published: args.published,
@@ -1298,6 +1356,7 @@ export const deleteCategory = mutation({
   handler: async (ctx, args) => {
     const cat = await ctx.db.get(args.id);
     if (!cat) throw new Error("Category not found");
+    await enforceMenuPermission(ctx, "delete", cat.organizationId);
 
     const now = Date.now();
     await ctx.db.patch(args.id, { deletedAt: now, updatedAt: now });
@@ -1320,6 +1379,10 @@ export const deleteCategory = mutation({
 export const listCategoryItems = query({
   args: { categoryId: v.id("categories") },
   handler: async (ctx, args) => {
+    const cat = await ctx.db.get(args.categoryId);
+    if (cat) {
+      await enforceMenuOrOrdersRead(ctx, cat.organizationId);
+    }
     const catItems = await ctx.db
       .query("categoryItems")
       .withIndex("by_category", (q) => q.eq("categoryId", args.categoryId))
@@ -1395,6 +1458,7 @@ export const listAllItems = query({
     categoryId: v.optional(v.id("categories")),
   },
   handler: async (ctx, args) => {
+    await enforceMenuOrOrdersRead(ctx, args.organizationId);
     let excludedItemIds = new Set<string>();
     if (args.categoryId) {
       const catItems = await ctx.db
@@ -1493,6 +1557,7 @@ export const addExistingItemToCategory = mutation({
     itemId: v.id("items"),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const existing = await ctx.db
       .query("categoryItems")
       .withIndex("by_category", (q) => q.eq("categoryId", args.categoryId))
@@ -1533,6 +1598,7 @@ export const toggleItemAvailability = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item || item.deletedAt !== undefined) throw new Error("Item not found");
+    await enforceMenuPermission(ctx, "update", item.organizationId);
 
     await ctx.db.patch(args.id, {
       isAvailable: args.isAvailable,
@@ -1551,6 +1617,7 @@ export const toggleItemPublished = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item || item.deletedAt !== undefined) throw new Error("Item not found");
+    await enforceMenuPermission(ctx, "update", item.organizationId);
 
     await ctx.db.patch(args.id, {
       published: args.published,
@@ -1569,6 +1636,7 @@ export const setItemUnavailability = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item || item.deletedAt !== undefined) throw new Error("Item not found");
+    await enforceMenuPermission(ctx, "update", item.organizationId);
 
     await ctx.db.patch(args.id, {
       isAvailable: args.isAvailable,
@@ -1644,6 +1712,7 @@ export const updateItem = mutation({
     const { id, ...updates } = args;
     const item = await ctx.db.get(id);
     if (!item || item.deletedAt !== undefined) throw new Error("Item not found");
+    await enforceMenuPermission(ctx, "update", item.organizationId);
 
     const patch: any = {
       updatedAt: Date.now(),
@@ -1688,6 +1757,7 @@ export const deleteItem = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item) return { success: true };
+    await enforceMenuPermission(ctx, "delete", item.organizationId);
 
     const now = Date.now();
 
@@ -1952,6 +2022,10 @@ export const seedSampleMenu = mutation({
 export const listCustomizations = query({
   args: { itemId: v.id("items") },
   handler: async (ctx, args) => {
+    const parentItem = await ctx.db.get(args.itemId);
+    if (parentItem) {
+      await enforceMenuOrOrdersRead(ctx, parentItem.organizationId);
+    }
     const customizations = await ctx.db
       .query("customizations")
       .withIndex("by_item", (q) => q.eq("itemId", args.itemId))
@@ -1990,6 +2064,7 @@ export const updateCustomization = mutation({
     const { id, ...updates } = args;
     const existing = await ctx.db.get(id);
     if (!existing || existing.deletedAt !== undefined) throw new Error("Customization not found");
+    await enforceMenuPermission(ctx, "update", existing.organizationId);
 
     await ctx.db.patch(id, updates);
     return await ctx.db.get(id);
@@ -2001,6 +2076,7 @@ export const deleteCustomization = mutation({
   handler: async (ctx, args) => {
     const cust = await ctx.db.get(args.id);
     if (!cust) return { success: true };
+    await enforceMenuPermission(ctx, "delete", cust.organizationId);
 
     const now = Date.now();
     await ctx.db.patch(args.id, { deletedAt: now });
@@ -2046,6 +2122,7 @@ export const updateCustomizationItem = mutation({
     const { id, ...updates } = args;
     const existing = await ctx.db.get(id);
     if (!existing || existing.deletedAt !== undefined) throw new Error("Customization item not found");
+    await enforceMenuPermission(ctx, "update", existing.organizationId);
 
     const patch: any = { updatedAt: Date.now() };
     for (const [key, val] of Object.entries(updates)) {
@@ -2071,6 +2148,7 @@ export const deleteCustomizationItem = mutation({
   handler: async (ctx, args) => {
     const choice = await ctx.db.get(args.id);
     if (!choice) return { success: true };
+    await enforceMenuPermission(ctx, "delete", choice.organizationId);
 
     await ctx.db.patch(args.id, { deletedAt: Date.now() });
     return { success: true };
@@ -2085,6 +2163,7 @@ export const duplicateItem = mutation({
     newName: v.string(),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const originalItem = await ctx.db.get(args.itemId);
     if (!originalItem || originalItem.deletedAt !== undefined) {
       throw new Error("Item not found");
@@ -2153,6 +2232,7 @@ export const duplicateCustomizationItem = mutation({
     newName: v.string(),
   },
   handler: async (ctx, args) => {
+    await enforceMenuPermission(ctx, "create", args.organizationId);
     const original = await ctx.db.get(args.customizationItemId);
     if (!original || original.deletedAt !== undefined) {
       throw new Error("Customization item not found");
@@ -2180,6 +2260,7 @@ export const setCustomizationItemUnavailability = mutation({
   handler: async (ctx, args) => {
     const existing = await ctx.db.get(args.id);
     if (!existing || existing.deletedAt !== undefined) throw new Error("Customization item not found");
+    await enforceMenuPermission(ctx, "update", existing.organizationId);
 
     await ctx.db.patch(args.id, {
       isAvailable: args.isAvailable,
@@ -2194,6 +2275,10 @@ export const reorderCustomizationItems = mutation({
     itemIds: v.array(v.id("customizationItems")),
   },
   handler: async (ctx, args) => {
+    if (args.itemIds.length > 0) {
+      const first = await ctx.db.get(args.itemIds[0]);
+      if (first) await enforceMenuPermission(ctx, "update", first.organizationId);
+    }
     for (let i = 0; i < args.itemIds.length; i++) {
       await ctx.db.patch(args.itemIds[i], {
         position: i,
@@ -2208,6 +2293,10 @@ export const reorderCustomizations = mutation({
     customizationIds: v.array(v.id("customizations")),
   },
   handler: async (ctx, args) => {
+    if (args.customizationIds.length > 0) {
+      const first = await ctx.db.get(args.customizationIds[0]);
+      if (first) await enforceMenuPermission(ctx, "update", first.organizationId);
+    }
     for (let i = 0; i < args.customizationIds.length; i++) {
       await ctx.db.patch(args.customizationIds[i], {
         position: i,

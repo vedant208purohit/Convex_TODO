@@ -11,6 +11,7 @@ import { DashboardWidgetCard, DashboardPlacementItem } from "../components/dashb
 import { DashboardAddSlot } from "../components/dashboard/DashboardAddSlot";
 import { AddWidgetDrawer } from "../components/dashboard/AddWidgetDrawer";
 import { DashboardBatchDataProvider } from "../components/dashboard/DashboardBatchDataContext";
+import { usePermissions } from "../lib/usePermissions";
 
 const DEFAULT_STAGING_PLACEMENTS: DashboardPlacementItem[] = [
   {
@@ -246,6 +247,9 @@ export default function DashboardPage() {
     activeOrg ? { organizationId: activeOrg._id } : "skip"
   );
 
+  const { canUpdate: canUpdateDashboard } = usePermissions();
+  const canEditDashboard = canUpdateDashboard("dashboard");
+
   // Mutations
   const initializeDefaultTemplatesMutation = useMutation(api.dashboards.initializeDefaultTemplates);
   const createOrUpdateDraftMutation = useMutation(api.dashboards.createOrUpdateDraft);
@@ -471,7 +475,7 @@ export default function DashboardPage() {
   };
 
   const handleApplyCanvas = async () => {
-    if (!activeOrg) return;
+    if (!activeOrg || !canEditDashboard) return;
     setIsSaving(true);
     try {
       if (!dashboardData?.dashboard) {
@@ -517,7 +521,7 @@ export default function DashboardPage() {
   };
 
   const handleResetDefaults = async () => {
-    if (!activeOrg) return;
+    if (!activeOrg || !canEditDashboard) return;
     setIsSaving(true);
     try {
       if (dashboardData?.dashboard) {
@@ -707,9 +711,10 @@ export default function DashboardPage() {
         {/* Sticky Control Bar: Unified Compact Bar with Calendar, Guides, Edit Toggle, Add Widget, Reset & Apply */}
         <DashboardControlBar
           modificationCount={modificationCount}
-          isEditMode={isEditMode}
-          onToggleEditMode={() => setIsEditMode((prev) => !prev)}
-          onOpenAddDrawer={() => setIsAddDrawerOpen(true)}
+          isEditMode={canEditDashboard && isEditMode}
+          canEdit={canEditDashboard}
+          onToggleEditMode={() => canEditDashboard && setIsEditMode((prev) => !prev)}
+          onOpenAddDrawer={() => canEditDashboard && setIsAddDrawerOpen(true)}
           onResetDefaults={handleResetDefaults}
           onDiscard={handleDiscard}
           onApply={handleApplyCanvas}
@@ -777,13 +782,13 @@ export default function DashboardPage() {
                     fromTimestamp={startDate.getTime()}
                     toTimestamp={endDate.getTime()}
                     dateLabel={selectedPreset}
-                    isEditMode={isEditMode}
+                    isEditMode={canEditDashboard && isEditMode}
                   />
                 );
               })}
 
               {/* Empty Custom Slot at Canvas Bottom (Visible in Edit Mode or while dragging) */}
-              {(isEditMode || draggedIndex !== null) && (
+              {canEditDashboard && (isEditMode || draggedIndex !== null) && (
                 <DashboardAddSlot
                   onOpenDrawer={() => setIsAddDrawerOpen(true)}
                   onQuickAdd={handleAddWidget}
@@ -796,7 +801,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Slide-Over Add Widget Drawer */}
-        {isAddDrawerOpen && activeOrg && (
+        {canEditDashboard && isAddDrawerOpen && activeOrg && (
           <AddWidgetDrawer
             isOpen={isAddDrawerOpen}
             onClose={() => setIsAddDrawerOpen(false)}

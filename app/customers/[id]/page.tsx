@@ -4,6 +4,8 @@ import { useState, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
 import { PosShell } from "../../components/PosShell";
+import { usePermissions } from "../../lib/usePermissions";
+import { PermissionAction } from "../../components/PermissionAction";
 import { api } from "../../../convex/_generated/api";
 import { Id, Doc } from "../../../convex/_generated/dataModel";
 
@@ -54,6 +56,7 @@ function StarRatingDisplay({ score, max = 5 }: { score: number; max?: number }) 
 }
 
 export default function CustomerProfilePage() {
+  const { canUpdate, canDelete } = usePermissions();
   const params = useParams();
   const router = useRouter();
   const idParam = (params.id as string) || "";
@@ -816,20 +819,26 @@ export default function CustomerProfilePage() {
               </h2>
               {customerDoc && (
                 <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsEditModalOpen(true)}
-                    className="text-xs font-semibold text-stone-700 hover:text-stone-900 underline underline-offset-4 cursor-pointer"
-                  >
-                    Edit Customer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsDeleteModalOpen(true)}
-                    className="text-xs font-semibold text-red-600 hover:text-red-800 underline underline-offset-4 cursor-pointer"
-                  >
-                    Delete Customer
-                  </button>
+                  <PermissionAction allowed={canUpdate("customer_data")} action="update">
+                    <button
+                      type="button"
+                      disabled={!canUpdate("customer_data")}
+                      onClick={() => canUpdate("customer_data") && setIsEditModalOpen(true)}
+                      className="text-xs font-semibold text-stone-700 hover:text-stone-900 underline underline-offset-4 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Edit Customer
+                    </button>
+                  </PermissionAction>
+                  <PermissionAction allowed={canDelete("customer_data")} action="delete">
+                    <button
+                      type="button"
+                      disabled={!canDelete("customer_data")}
+                      onClick={() => canDelete("customer_data") && setIsDeleteModalOpen(true)}
+                      className="text-xs font-semibold text-red-600 hover:text-red-800 underline underline-offset-4 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Delete Customer
+                    </button>
+                  </PermissionAction>
                 </div>
               )}
             </div>
