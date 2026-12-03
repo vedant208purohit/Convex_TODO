@@ -3,10 +3,14 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { UserButton, useClerk } from "@clerk/nextjs";
-import { ReactNode, useState, useEffect, useRef } from "react";
+import { ReactNode, useState, useEffect, useRef, useMemo } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useStoreResolution } from "../ConvexClientProvider";
+import {
+  buildEmployeePermissionProfile,
+  canAccessRoute,
+} from "../../lib/rbac";
 
 // ==========================================
 // PIXEL-PERFECT SIDEBAR SVG ICONS
@@ -736,6 +740,24 @@ export function PosShell({
     isOwner || currentMembership?.userType?.includes("admin")
   );
 
+  const permissionProfile = useMemo(() => {
+    if (!currentMembership) return null;
+    return buildEmployeePermissionProfile({
+      userType: currentMembership.userType,
+      primaryDesignation: (currentMembership as any).primaryDesignation,
+      enabledModules: (currentMembership as any).enabledModules,
+      userPermission: currentMembership.userPermission,
+      isUnrestrictedAdmin: (currentMembership as any).isUnrestrictedAdmin,
+      permissionVersion: (currentMembership as any).permissionVersion,
+      isOwner,
+    });
+  }, [currentMembership, isOwner]);
+
+  const visibleNavItems = useMemo(() => {
+    if (!permissionProfile) return [];
+    return navItems.filter((item) => canAccessRoute(permissionProfile, item.href));
+  }, [permissionProfile]);
+
   const areAllChecklistStepsCompleted = Boolean(
     activeOrg?.onboardingCompleted === true ||
     (Array.isArray(activeOrg?.onboardingChecklist) &&
@@ -1029,7 +1051,7 @@ export function PosShell({
 
         {/* Navigation */}
         <nav ref={navRef} className="flex-1 py-4 flex flex-col gap-1.5 overflow-y-auto min-h-0">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const updatedItem = item;
             if (item.href === "/menu") {
               if (isCollapsed) {

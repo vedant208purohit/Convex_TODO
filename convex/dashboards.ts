@@ -7,6 +7,7 @@ import {
   requireMember,
   requireAdmin,
 } from "./organizationUsers";
+import { requirePermission } from "./rbac";
 import {
   WIDGET_CATALOG,
   DEFAULT_DASHBOARD_TEMPLATES,
@@ -377,7 +378,7 @@ export const getDashboard = query({
     dashboardId: v.optional(v.id("dashboards")),
   },
   handler: async (ctx, args) => {
-    const { org, identity } = await requireMember(ctx, args.organizationId);
+    const { org, identity } = await requirePermission(ctx, "dashboard", "read", args.organizationId);
 
     let dashboard: Doc<"dashboards"> | null;
     if (args.dashboardId) {
@@ -548,6 +549,8 @@ export const updateDashboard = mutation({
     const identity = await requireAuth(ctx);
     const dashboard = await ctx.db.get(args.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     if (dashboard.scope === "user" && dashboard.userId !== identity.subject) {
       throw new Error("Forbidden. You cannot modify another user's dashboard.");
@@ -576,6 +579,8 @@ export const deleteDashboard = mutation({
     const identity = await requireAuth(ctx);
     const dashboard = await ctx.db.get(args.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     if (dashboard.scope === "user" && dashboard.userId !== identity.subject) {
       throw new Error("Forbidden. You cannot delete another user's dashboard.");
@@ -606,7 +611,7 @@ export const addWidgetPlacement = mutation({
     configuration: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
-    const { org, identity } = await requireMember(ctx, args.organizationId);
+    const { org, identity } = await requirePermission(ctx, "dashboard", "update", args.organizationId);
 
     const dashboard = await ctx.db.get(args.dashboardId);
     if (!dashboard || dashboard.organizationId !== org._id || dashboard.deletedAt !== undefined) {
@@ -695,6 +700,7 @@ export const removeWidgetPlacement = mutation({
 
     const dashboard = await ctx.db.get(placement.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     if (dashboard.scope === "user" && dashboard.userId !== identity.subject) {
       throw new Error("Forbidden. You cannot modify another user's dashboard.");
@@ -727,6 +733,7 @@ export const updatePlacementConfig = mutation({
 
     const dashboard = await ctx.db.get(placement.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     if (dashboard.scope === "user" && dashboard.userId !== identity.subject) {
       throw new Error("Forbidden. You cannot modify another user's dashboard.");
@@ -771,6 +778,8 @@ export const batchUpdatePlacements = mutation({
     const identity = await requireAuth(ctx);
     const dashboard = await ctx.db.get(args.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     if (dashboard.scope === "user" && dashboard.userId !== identity.subject) {
       throw new Error("Forbidden. You cannot modify another user's dashboard.");
@@ -817,6 +826,7 @@ export const createOrUpdateDraft = mutation({
     const identity = await requireAuth(ctx);
     const dashboard = await ctx.db.get(args.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     // Optimistic Concurrency / Revision Check
     if (args.baseRevision !== dashboard.revision) {
@@ -950,6 +960,8 @@ export const applyDraft = mutation({
     const identity = await requireAuth(ctx);
     const dashboard = await ctx.db.get(args.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     if (dashboard.scope === "user" && dashboard.userId !== identity.subject) {
       throw new Error("Forbidden. You cannot apply drafts to another user's dashboard.");
@@ -1029,6 +1041,8 @@ export const discardDraft = mutation({
     const identity = await requireAuth(ctx);
     const dashboard = await ctx.db.get(args.dashboardId);
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     const draft = await ctx.db
       .query("dashboardDrafts")
@@ -1059,7 +1073,7 @@ export const applyTemplate = mutation({
     dashboardId: v.optional(v.id("dashboards")),
   },
   handler: async (ctx, args) => {
-    const { org, identity } = await requireMember(ctx, args.organizationId);
+    const { org, identity } = await requirePermission(ctx, "dashboard", "update", args.organizationId);
 
     const template = getTemplateByKey(args.templateKey);
     if (!template) {
@@ -1151,6 +1165,7 @@ export const resetToDefaults = mutation({
       dashboard = await resolveActiveUserDashboard(ctx, org._id, identity.subject);
     }
     if (!dashboard) throw new Error("Dashboard not found");
+    await requirePermission(ctx, "dashboard", "update", dashboard.organizationId);
 
     if (dashboard.scope === "user" && dashboard.userId !== identity.subject) {
       throw new Error("Forbidden. You cannot reset another user's dashboard.");
@@ -1341,7 +1356,7 @@ export const getWidgetData = query({
     configuration: v.optional(v.any()),
   },
   handler: async (ctx, args): Promise<WidgetDataResponse> => {
-    const { org, identity } = await requireMember(ctx, args.organizationId);
+    const { org, identity } = await requirePermission(ctx, "dashboard", "read", args.organizationId);
 
     const widgetDef = getWidgetDefinition(args.widgetId);
     if (!widgetDef) {
@@ -1391,7 +1406,7 @@ export const getBatchWidgetData = query({
     orderType: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<Record<string, WidgetDataResponse>> => {
-    const { org, identity } = await requireMember(ctx, args.organizationId);
+    const { org, identity } = await requirePermission(ctx, "dashboard", "read", args.organizationId);
 
     const userRoles = await resolveUserRoles(ctx, org._id, identity.subject, identity.email);
 

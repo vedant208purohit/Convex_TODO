@@ -4,6 +4,8 @@ import { useState, useMemo, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { PosShell } from "../components/PosShell";
+import { usePermissions } from "../lib/usePermissions";
+import { PermissionAction } from "../components/PermissionAction";
 import { Toast, ToastMessage } from "../components/Toast";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
@@ -32,6 +34,7 @@ export default function SurveysDashboardPage() {
   const totalReviewsData = useQuery(api.surveys.getTotalReviews);
 
   // Mutations
+  const { canCreate, canUpdate, canDelete } = usePermissions();
   const updateSurveyMutation = useMutation(api.surveys.update);
   const createSurveyMutation = useMutation(api.surveys.create);
   const deleteSurveyMutation = useMutation(api.surveys.remove);
@@ -226,14 +229,17 @@ export default function SurveysDashboardPage() {
               <span>{isPreviewEmpty ? "Exit Empty Preview" : "Preview Empty State"}</span>
             </button>
 
-            <button
-              onClick={handleCreateSurveyClick}
-              className="h-10 px-4 bg-black hover:bg-stone-800 text-white font-semibold text-[13px] rounded-lg shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
-              type="button"
-            >
-              <span className="material-symbols-outlined text-[18px]">add</span>
-              <span>Create Survey</span>
-            </button>
+            <PermissionAction allowed={canCreate("survey")} action="create">
+              <button
+                disabled={!canCreate("survey")}
+                onClick={() => canCreate("survey") && handleCreateSurveyClick()}
+                className="h-10 px-4 bg-black hover:bg-stone-800 text-white font-semibold text-[13px] rounded-lg shadow-xs transition-colors flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                type="button"
+              >
+                <span className="material-symbols-outlined text-[18px]">add</span>
+                <span>Create Survey</span>
+              </button>
+            </PermissionAction>
           </div>
         </div>
 
@@ -543,27 +549,32 @@ export default function SurveysDashboardPage() {
                                       <span>{survey.active ? "Currently Active" : "Set as Active"}</span>
                                     </button>
 
-                                    <button
-                                      onClick={() => handleCloneSurvey(survey)}
-                                      disabled={isCloning}
-                                      className="w-full px-3 py-2 text-left text-[#1b1c1c] hover:bg-[#f5f3f3] flex items-center gap-2 cursor-pointer"
-                                    >
-                                      <span className="material-symbols-outlined text-[16px]">content_copy</span>
-                                      <span>Clone Survey</span>
-                                    </button>
+                                    {canCreate("survey") && (
+                                      <button
+                                        onClick={() => handleCloneSurvey(survey)}
+                                        disabled={isCloning}
+                                        className="w-full px-3 py-2 text-left text-[#1b1c1c] hover:bg-[#f5f3f3] flex items-center gap-2 cursor-pointer"
+                                      >
+                                        <span className="material-symbols-outlined text-[16px]">content_copy</span>
+                                        <span>Clone Survey</span>
+                                      </button>
+                                    )}
 
-                                    <div className="my-1 border-t border-[#efeded]" />
-
-                                    <button
-                                      onClick={() => {
-                                        setSurveyToDelete(survey);
-                                        setActiveMenuSurveyId(null);
-                                      }}
-                                      className="w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 flex items-center gap-2 cursor-pointer"
-                                    >
-                                      <span className="material-symbols-outlined text-[16px]">delete</span>
-                                      <span>Delete Survey</span>
-                                    </button>
+                                    {canDelete("survey") && (
+                                      <>
+                                        <div className="my-1 border-t border-[#efeded]" />
+                                        <button
+                                          onClick={() => {
+                                            setSurveyToDelete(survey);
+                                            setActiveMenuSurveyId(null);
+                                          }}
+                                          className="w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 flex items-center gap-2 cursor-pointer"
+                                        >
+                                          <span className="material-symbols-outlined text-[16px]">delete</span>
+                                          <span>Delete Survey</span>
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
                                 </>
                               )}

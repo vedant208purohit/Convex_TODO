@@ -7,87 +7,44 @@ import {
   requireMember,
   requireAdmin,
 } from "./organizationUsers";
+import { requireAnyModulePermission } from "./rbac";
+import type { CrudAction } from "../lib/rbac";
 
 // ==========================================
 // AUTHORIZATION HELPERS
 // ==========================================
 
 /**
- * Requires caller to be an active Store Admin, Cashier, or Chef in the target organization.
- * Store owner or super admin also permitted.
+ * Requires caller to be an active Store Admin, Chef, or KDS-authorized staff in the target organization.
  */
 export async function requireStationAdmin(
   ctx: QueryCtx | MutationCtx,
-  explicitOrgId?: Id<"organizations">
+  explicitOrgId?: Id<"organizations">,
+  action: CrudAction = "update"
 ) {
-  const { identity, org, callerMember } = await requireMember(ctx, explicitOrgId);
-
-  const isOwnerOrUnowned = !org.ownerClerkId || org.ownerClerkId === identity.subject;
-  if (isOwnerOrUnowned) {
-    return { identity, org, callerMember };
-  }
-
-  const roles = Array.isArray(callerMember?.userType)
-    ? callerMember!.userType
-    : typeof callerMember?.userType === "string"
-      ? [callerMember!.userType]
-      : [];
-
-  const hasAuthorizedRole = roles.some((role) =>
-    ["admin", "store_admin", "org_admin", "super_admin", "cashier", "chef"].includes(
-      (role || "").trim().toLowerCase()
-    )
+  const { identity, org, member } = await requireAnyModulePermission(
+    ctx,
+    ["kds", "chef"],
+    action,
+    explicitOrgId
   );
-
-  if (!hasAuthorizedRole) {
-    throw new Error("Forbidden. Admin, Cashier, or Chef access required.");
-  }
-
-  return { identity, org, callerMember };
+  return { identity, org, callerMember: member };
 }
 
 /**
- * Requires caller to be an active Store Staff member (Admin, Cashier, Captain, Waiter, Chef, KDS, Worker).
+ * Requires caller to be an active Store Staff member with KDS or Orders access.
  */
 export async function requireStaffMember(
   ctx: QueryCtx | MutationCtx,
   explicitOrgId?: Id<"organizations">
 ) {
-  const { identity, org, callerMember } = await requireMember(ctx, explicitOrgId);
-
-  const isOwnerOrUnowned = !org.ownerClerkId || org.ownerClerkId === identity.subject;
-  if (isOwnerOrUnowned) {
-    return { identity, org, callerMember };
-  }
-
-  const roles = Array.isArray(callerMember?.userType)
-    ? callerMember!.userType
-    : typeof callerMember?.userType === "string"
-      ? [callerMember!.userType]
-      : [];
-
-  const hasAuthorizedRole = roles.some((role) =>
-    [
-      "admin",
-      "store_admin",
-      "org_admin",
-      "super_admin",
-      "cashier",
-      "captain",
-      "waiter",
-      "chef",
-      "worker",
-      "kds",
-      "orders",
-      "dashboard",
-    ].includes((role || "").trim().toLowerCase())
+  const { identity, org, member } = await requireAnyModulePermission(
+    ctx,
+    ["kds", "orders", "chef", "worker"],
+    "read",
+    explicitOrgId
   );
-
-  if (!hasAuthorizedRole) {
-    throw new Error("Forbidden. Staff access required.");
-  }
-
-  return { identity, org, callerMember };
+  return { identity, org, callerMember: member };
 }
 
 // ==========================================
@@ -150,7 +107,7 @@ export const create = mutation({
     legacyId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { org } = await requireStationAdmin(ctx, args.organizationId);
+    const { org } = await requireStationAdmin(ctx, args.organizationId, "create");
 
     const trimmedName = args.name.trim();
     if (!trimmedName) {
@@ -257,7 +214,7 @@ export const remove = mutation({
       throw new Error("Station not found");
     }
 
-    await requireStationAdmin(ctx, station.organizationId);
+    await requireStationAdmin(ctx, station.organizationId, "delete");
 
     const now = Date.now();
 

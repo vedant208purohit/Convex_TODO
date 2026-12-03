@@ -240,6 +240,11 @@ export default defineSchema({
     avatarUrl: v.optional(v.string()),
     userType: v.array(v.string()),
     userPermission: v.optional(v.any()),
+    primaryDesignation: v.optional(v.string()),
+    enabledModules: v.optional(v.array(v.string())),
+    isUnrestrictedAdmin: v.optional(v.boolean()),
+    permissionVersion: v.optional(v.number()),
+    permissionsUpdatedAt: v.optional(v.number()),
     status: v.optional(v.string()), // "invited" | "active" | "inactive" | "suspended"
     createdAt: v.optional(v.number()),
     updatedAt: v.number(),
