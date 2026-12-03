@@ -19,6 +19,19 @@ import {
   reconcileOrderLoyaltyOnCancelOrItemChangeInternal,
   reconcileOrderLoyaltyOnRefundInternal,
 } from "./loyalty";
+import { findCallerMembership, requireAnyModulePermission } from "./rbac";
+import type { CrudAction } from "../lib/rbac";
+
+async function enforceOrdersPermission(
+  ctx: any,
+  action: CrudAction,
+  organizationId?: Id<"organizations">,
+  allowedModules: string[] = ["orders", "cashier", "captain", "waiter"]
+) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return;
+  await requireAnyModulePermission(ctx, allowedModules, action, organizationId);
+}
 
 // ==========================================
 // ORDER ACTIVITY DURATION & LIFECYCLE HELPER
@@ -464,6 +477,28 @@ export const createOrder = mutation({
       throw new Error("Organization not found or inactive.");
     }
     const orgTimeZone = org?.organizationTimeZone || "Asia/Kolkata";
+
+    const isCustomerDigitalSource =
+      args.orderSource === "PREST-QR" ||
+      args.orderSource === "PREST-DIGITAL-STORE" ||
+      args.orderSource === "PREST-ONLINE";
+
+    if (identity && !isCustomerDigitalSource) {
+      const callerMember = await findCallerMembership(
+        ctx,
+        identity.subject,
+        args.organizationId,
+        identity.email
+      );
+      if (callerMember) {
+        const isCustomerOnly = callerMember.userType.every(
+          (t) => t === "customer" || t === "bot"
+        );
+        if (!isCustomerOnly) {
+          await enforceOrdersPermission(ctx, "create", args.organizationId);
+        }
+      }
+    }
 
     // 0.1 Online Store Master Availability Guard
     if (
@@ -1336,6 +1371,15 @@ export const listLiveOrders = query({
       orgId = firstOrg._id;
     }
 
+    await enforceOrdersPermission(ctx, "read", orgId, [
+      "orders",
+      "report",
+      "customer_data",
+      "cashier",
+      "captain",
+      "waiter",
+    ]);
+
     const activeOrders = await ctx.db
       .query("orders")
       .withIndex("by_org", (q) => q.eq("organizationId", orgId))
@@ -1792,6 +1836,15 @@ export const getCustomerStats = query({
       orgId = firstOrg._id;
     }
 
+    await enforceOrdersPermission(ctx, "read", orgId, [
+      "orders",
+      "report",
+      "customer_data",
+      "cashier",
+      "captain",
+      "waiter",
+    ]);
+
     const cleanP = args.phone.trim().replace(/\D/g, "");
     const allOrders = await ctx.db
       .query("orders")
@@ -1896,6 +1949,7 @@ export const updateOrderStatus = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const process = await ctx.db.get(args.processId);
     if (!process) throw new Error("Order process step not found");
@@ -2003,6 +2057,7 @@ export const completeOrder = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const now = Date.now();
 
@@ -2169,6 +2224,15 @@ export const listOrders = query({
       orgId = firstOrg._id;
     }
 
+    await enforceOrdersPermission(ctx, "read", orgId, [
+      "orders",
+      "report",
+      "customer_data",
+      "cashier",
+      "captain",
+      "waiter",
+    ]);
+
     let ordersQuery = ctx.db
       .query("orders")
       .withIndex("by_org", (q) => q.eq("organizationId", orgId));
@@ -2293,6 +2357,7 @@ export const addOrderPayment = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const now = Date.now();
     const paymentModeId = args.paymentModeId ? ctx.db.normalizeId("paymentModes", args.paymentModeId) : undefined;
@@ -2429,6 +2494,7 @@ export const confirmOrderPayment = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const now = Date.now();
     const payModeName = args.paymentMode || order.paymentMode || "PhonePe";
@@ -2612,6 +2678,7 @@ export const reopenOrderForKitchen = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
     await ctx.db.patch(order._id, {
       isCompleted: false,
       updatedAt: Date.now(),
@@ -2646,6 +2713,7 @@ export const updateOrderCustomer = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const patch: any = { updatedAt: Date.now() };
     if (args.customerName !== undefined) patch.customerName = args.customerName;
@@ -2671,6 +2739,7 @@ export const deleteMultipleOrderItems = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "delete", order.organizationId);
 
     const now = Date.now();
 
@@ -2745,6 +2814,11 @@ export const cancelOrder = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "delete", order.organizationId, [
+      "orders",
+      "cashier",
+      "captain",
+    ]);
 
     const now = Date.now();
 
@@ -2851,6 +2925,7 @@ export const addItemsToExistingOrder = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
     if (order.isCompleted || order.isRejected) {
       throw new Error("Cannot add items to a completed or cancelled order");
     }
@@ -3072,6 +3147,7 @@ export const moveOrderTable = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const newTable = await ctx.db.get(args.newTableId);
     if (!newTable || newTable.deletedAt !== undefined) {

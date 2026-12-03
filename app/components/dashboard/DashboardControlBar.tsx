@@ -2,6 +2,7 @@
 
 import React from "react";
 import { OrderDateRangePicker } from "../OrderDateRangePicker";
+import { PermissionAction } from "../PermissionAction";
 
 interface Props {
   modificationCount: number;
@@ -22,6 +23,7 @@ interface Props {
   timezone?: string;
   isEditMode?: boolean;
   onToggleEditMode?: () => void;
+  canEdit?: boolean;
 }
 
 export function DashboardControlBar({
@@ -38,6 +40,7 @@ export function DashboardControlBar({
   timezone,
   isEditMode = false,
   onToggleEditMode,
+  canEdit = true,
 }: Props) {
   const hasModifications = modificationCount > 0;
 
@@ -66,36 +69,46 @@ export function DashboardControlBar({
         <div className="flex items-center gap-2 flex-wrap">
           {/* Edit Mode Toggle Button */}
           {onToggleEditMode && (
-            <button
-              type="button"
-              onClick={onToggleEditMode}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-label-sm text-label-sm transition-all shadow-xs active:scale-95 cursor-pointer font-medium ${
-                isEditMode
-                  ? "bg-stone-900 text-white hover:bg-stone-800 shadow-sm"
-                  : "bg-surface-container-lowest text-on-surface hover:bg-surface-container-high border border-outline-variant/40"
-              }`}
-              title={isEditMode ? "Exit Edit Mode" : "Enter Edit Mode to customize widgets"}
-            >
-              <span className="material-symbols-outlined text-[16px]">
-                {isEditMode ? "check" : "edit"}
-              </span>
-              <span>{isEditMode ? "Done" : "Edit"}</span>
-            </button>
+            <PermissionAction allowed={canEdit} action="update">
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => canEdit && onToggleEditMode()}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-label-sm text-label-sm transition-all shadow-xs active:scale-95 font-medium ${
+                  !canEdit
+                    ? "bg-surface-container-lowest text-on-surface border border-outline-variant/40 cursor-not-allowed"
+                    : isEditMode
+                      ? "bg-stone-900 text-white hover:bg-stone-800 shadow-sm cursor-pointer"
+                      : "bg-surface-container-lowest text-on-surface hover:bg-surface-container-high border border-outline-variant/40 cursor-pointer"
+                }`}
+                title={canEdit ? (isEditMode ? "Exit Edit Mode" : "Enter Edit Mode to customize widgets") : undefined}
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  {isEditMode ? "check" : "edit"}
+                </span>
+                <span>{isEditMode ? "Done" : "Edit"}</span>
+              </button>
+            </PermissionAction>
           )}
 
           {/* Add Widget - Always visible */}
-          <button
-            type="button"
-            onClick={onOpenAddDrawer}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-container-lowest text-on-surface hover:bg-surface-container-high transition-colors shadow-xs font-label-sm text-label-sm active:scale-95 cursor-pointer font-medium border border-outline-variant/40"
-            id="add-widget-btn"
-          >
-            <span className="material-symbols-outlined text-[16px]">add</span>
-            <span>Add Widget</span>
-          </button>
+          <PermissionAction allowed={canEdit} action="update">
+            <button
+              type="button"
+              disabled={!canEdit}
+              onClick={() => canEdit && onOpenAddDrawer()}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-container-lowest text-on-surface transition-colors shadow-xs font-label-sm text-label-sm font-medium border border-outline-variant/40 ${
+                canEdit ? "hover:bg-surface-container-high active:scale-95 cursor-pointer" : "cursor-not-allowed"
+              }`}
+              id="add-widget-btn"
+            >
+              <span className="material-symbols-outlined text-[16px]">add</span>
+              <span>Add Widget</span>
+            </button>
+          </PermissionAction>
 
           {/* Discard (Visible when there are unsaved changes) */}
-          {hasModifications && (
+          {hasModifications && canEdit && (
             <button
               type="button"
               onClick={onDiscard}
@@ -107,32 +120,34 @@ export function DashboardControlBar({
           )}
 
           {/* Save Layout */}
-          <button
-            type="button"
-            onClick={onApply}
-            disabled={!hasModifications || isSaving}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-label-sm text-label-sm shadow-xs transition-all font-medium ${
-              hasModifications
-                ? "bg-primary text-on-primary hover:bg-inverse-surface active:scale-95 cursor-pointer shadow-sm"
-                : "bg-primary/30 text-on-primary/60 cursor-not-allowed shadow-none"
-            }`}
-          >
-            {isSaving ? (
-              <>
-                <span className="w-3.5 h-3.5 border-2 border-on-primary border-t-transparent rounded-full animate-spin" />
-                <span>Saving...</span>
-              </>
-            ) : (
-              <>
-                <span className="material-symbols-outlined text-[16px]">
-                  check_circle
-                </span>
-                <span>
-                  Save Layout{hasModifications ? ` (${modificationCount})` : ""}
-                </span>
-              </>
-            )}
-          </button>
+          <PermissionAction allowed={canEdit} action="update">
+            <button
+              type="button"
+              onClick={() => canEdit && onApply()}
+              disabled={!canEdit || !hasModifications || isSaving}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-label-sm text-label-sm shadow-xs transition-all font-medium ${
+                canEdit && hasModifications
+                  ? "bg-primary text-on-primary hover:bg-inverse-surface active:scale-95 cursor-pointer shadow-sm"
+                  : "bg-primary/30 text-on-primary/60 cursor-not-allowed shadow-none"
+              }`}
+            >
+              {isSaving ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-on-primary border-t-transparent rounded-full animate-spin" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-[16px]">
+                    check_circle
+                  </span>
+                  <span>
+                    Save Layout{hasModifications ? ` (${modificationCount})` : ""}
+                  </span>
+                </>
+              )}
+            </button>
+          </PermissionAction>
         </div>
       </div>
     </section>

@@ -5,6 +5,15 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import { Toast, ToastMessage } from "./Toast";
+import {
+  ROLE_MODULE_MAPPING,
+  StaffDesignation,
+  buildDefaultPermissionsForRole,
+  extractPrimaryDesignation,
+  getDefaultCrudForResource,
+  isModuleAssignableToDesignation,
+  isStaffDesignation,
+} from "../../lib/rbac";
 
 // ====================================================
 // SVG ICONS & VISUAL ASSETS (Pixel-Perfect Match)
@@ -546,6 +555,12 @@ const MODULE_ACCESS_CARDS = [
     desc: "Guest feedback",
     icon: RateReviewIcon,
   },
+  {
+    key: "workstation",
+    label: "Workstation",
+    desc: "Prep & runner station",
+    icon: ComputerWorkstationIcon,
+  },
 ];
 
 export function isValidEmail(email: string): boolean {
@@ -582,26 +597,10 @@ export function OrganizationEmployees() {
     });
   }, [currentMembership]);
 
-  const roleModuleMapping = useMemo<Record<string, string[]>>(() => {
-    return {
-      admin: [
-        "customer_data",
-        "dashboard",
-        "orders",
-        "menu",
-        "kds",
-        "queue",
-        "inventory",
-        "report",
-        "survey",
-      ],
-      cashier: ["orders", "customer_data", "dashboard", "report"],
-      captain: ["orders", "queue", "dashboard", "menu"],
-      waiter: ["orders", "queue"],
-      chef: ["kds", "inventory"],
-      worker: ["dashboard"],
-    };
-  }, []);
+  const roleModuleMapping = useMemo<Record<string, string[]>>(
+    () => ROLE_MODULE_MAPPING,
+    [],
+  );
 
   // Convex Mutations
   const createEmployeeMutation = useMutation(api.organizationUsers.create);
@@ -778,19 +777,46 @@ export function OrganizationEmployees() {
     return filteredEmployees.slice(start, start + itemsPerPage);
   }, [filteredEmployees, currentPage]);
 
+  const activePrimaryDesignation = useMemo<StaffDesignation | null>(() => {
+    return extractPrimaryDesignation(formRoles);
+  }, [formRoles]);
+
   // Select staff role -> automatically assign backend-defined module access & clear previous role permissions
   const handleSelectRole = (roleKey: string) => {
     const modulesForRole = roleModuleMapping[roleKey] || [];
     setFormRoles([roleKey, ...modulesForRole]);
+    if (isStaffDesignation(roleKey)) {
+      setCustomPermissions(
+        buildDefaultPermissionsForRole(roleKey, modulesForRole),
+      );
+    }
   };
 
   // Toggle individual module access manually
   const handleToggleModule = (modKey: string) => {
-    setFormRoles((prev) =>
-      prev.includes(modKey)
-        ? prev.filter((m) => m !== modKey)
-        : [...prev, modKey],
-    );
+    if (activePrimaryDesignation === "admin") {
+      return; // Admin always retains unrestricted access to all modules
+    }
+    if (!isModuleAssignableToDesignation(modKey, activePrimaryDesignation)) {
+      return; // Enforce designation-level module eligibility
+    }
+    setFormRoles((prev) => {
+      const exists = prev.includes(modKey);
+      const next = exists ? prev.filter((m) => m !== modKey) : [...prev, modKey];
+      setCustomPermissions((prevPerms) => {
+        const nextPerms = { ...prevPerms };
+        if (exists) {
+          delete nextPerms[modKey];
+        } else if (!nextPerms[modKey]) {
+          nextPerms[modKey] = getDefaultCrudForResource(
+            activePrimaryDesignation,
+            modKey,
+          );
+        }
+        return nextPerms;
+      });
+      return next;
+    });
   };
 
   // Drawer Handlers
@@ -816,7 +842,9 @@ export function OrganizationEmployees() {
       "report",
     ];
     setFormRoles([defaultRole, ...defaultModules]);
-    setCustomPermissions({});
+    setCustomPermissions(
+      buildDefaultPermissionsForRole(defaultRole, defaultModules),
+    );
     setIsAdvancedOpen(false);
     setErrorMessage(null);
     setDrawerPendingErrors([]);
@@ -848,15 +876,30 @@ export function OrganizationEmployees() {
     }
 
     setFormUserIdentifier(emp.email || emp.userId);
+    let initialRoles: string[];
     if (emp.userType && emp.userType.length > 0) {
-      setFormRoles(emp.userType);
+      initialRoles = emp.userType;
     } else {
       const defaultRole = "cashier";
       const defaultModules = roleModuleMapping[defaultRole] || [];
-      setFormRoles([defaultRole, ...defaultModules]);
+      initialRoles = [defaultRole, ...defaultModules];
     }
+    setFormRoles(initialRoles);
 
-    setCustomPermissions(emp.userPermission || {});
+    const empDesignation = extractPrimaryDesignation(
+      initialRoles,
+      (emp as any).primaryDesignation,
+    );
+    const defaultMatrix = empDesignation
+      ? buildDefaultPermissionsForRole(
+          empDesignation,
+          initialRoles.filter((r) => !isStaffDesignation(r)),
+        )
+      : {};
+    setCustomPermissions({
+      ...defaultMatrix,
+      ...(emp.userPermission || {}),
+    });
     setIsAdvancedOpen(false);
     setErrorMessage(null);
     setDrawerPendingErrors([]);
@@ -874,13 +917,12 @@ export function OrganizationEmployees() {
     key: string,
     action: "create" | "read" | "update" | "delete",
   ) => {
+    if (activePrimaryDesignation === "admin") {
+      return; // Admin permissions remain unrestricted
+    }
     setCustomPermissions((prev) => {
-      const currentObj = prev[key] || {
-        create: true,
-        read: true,
-        update: true,
-        delete: true,
-      };
+      const currentObj =
+        prev[key] || getDefaultCrudForResource(activePrimaryDesignation, key);
       return {
         ...prev,
         [key]: {
@@ -1006,10 +1048,19 @@ export function OrganizationEmployees() {
 
     try {
       const effectiveUserId = emailVal;
+      const finalPermissions: Record<
+        string,
+        { create: boolean; read: boolean; update: boolean; delete: boolean }
+      > = {};
+      for (const rk of formRoles) {
+        finalPermissions[rk] =
+          activePrimaryDesignation === "admin"
+            ? { create: true, read: true, update: true, delete: true }
+            : customPermissions[rk] ||
+              getDefaultCrudForResource(activePrimaryDesignation, rk);
+      }
       const permissionPayload =
-        Object.keys(customPermissions).length > 0
-          ? customPermissions
-          : undefined;
+        Object.keys(finalPermissions).length > 0 ? finalPermissions : undefined;
 
       if (drawerMode === "add") {
         if (!isAdmin) {
@@ -2276,14 +2327,21 @@ export function OrganizationEmployees() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  {MODULE_ACCESS_CARDS.map((mod) => {
-                    const isChecked = formRoles.includes(mod.key);
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {MODULE_ACCESS_CARDS.filter((mod) =>
+                    isModuleAssignableToDesignation(
+                      mod.key,
+                      activePrimaryDesignation,
+                    ),
+                  ).map((mod) => {
+                    const isAdminSelected = activePrimaryDesignation === "admin";
+                    const isChecked = isAdminSelected || formRoles.includes(mod.key);
 
                     return (
                       <label
                         key={mod.key}
                         onClick={() => {
+                          if (isAdminSelected) return;
                           handleToggleModule(mod.key);
                           if (pendingFields.moduleAccess) {
                             setPendingFields((prev) => ({
@@ -2292,19 +2350,22 @@ export function OrganizationEmployees() {
                             }));
                           }
                         }}
-                        className={`flex items-center gap-2 p-2.5 rounded-lg cursor-pointer select-none transition ${
-                          isChecked
-                            ? "border-2 border-black bg-neutral-50 shadow-sm"
-                            : pendingFields.moduleAccess
-                              ? "border border-rose-300 bg-white hover:border-rose-400"
-                              : "border border-neutral-200 hover:border-neutral-300 bg-white"
+                        className={`flex items-center gap-2 p-2.5 rounded-lg select-none transition ${
+                          isAdminSelected
+                            ? "border-2 border-black bg-neutral-50 shadow-sm cursor-default opacity-90"
+                            : isChecked
+                              ? "border-2 border-black bg-neutral-50 shadow-sm cursor-pointer"
+                              : pendingFields.moduleAccess
+                                ? "border border-rose-300 bg-white hover:border-rose-400 cursor-pointer"
+                                : "border border-neutral-200 hover:border-neutral-300 bg-white cursor-pointer"
                         }`}
                       >
                         <input
                           type="checkbox"
                           checked={isChecked}
+                          disabled={isAdminSelected}
                           onChange={() => {}}
-                          className="h-4 w-4 rounded border-neutral-300 text-black focus:ring-black cursor-pointer accent-[#0c0a09]"
+                          className="h-4 w-4 rounded border-neutral-300 text-black focus:ring-black cursor-pointer accent-[#0c0a09] disabled:cursor-default"
                         />
                         <span
                           className={`text-xs font-medium truncate ${isChecked ? "text-neutral-900 font-bold" : "text-neutral-700"}`}
@@ -2342,23 +2403,26 @@ export function OrganizationEmployees() {
                       const mObj = MODULE_ACCESS_CARDS.find(
                         (c) => c.key === mk,
                       );
+                      const isAdminSelected = activePrimaryDesignation === "admin";
                       return (
                         <span
                           key={mk}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-neutral-800 text-white text-xs font-medium shadow-sm"
                         >
                           <span>{mObj?.label || mk}</span>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${mObj?.label || mk} module`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleModule(mk);
-                            }}
-                            className="text-neutral-300 hover:text-white ml-0.5 focus:outline-none cursor-pointer"
-                          >
-                            ✕
-                          </button>
+                          {!isAdminSelected && (
+                            <button
+                              type="button"
+                              aria-label={`Remove ${mObj?.label || mk} module`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleModule(mk);
+                              }}
+                              className="text-neutral-300 hover:text-white ml-0.5 focus:outline-none cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          )}
                         </span>
                       );
                     })}
@@ -2367,27 +2431,37 @@ export function OrganizationEmployees() {
                   <div className="text-xs text-neutral-700 bg-white p-2.5 rounded border border-neutral-200/90 flex items-center gap-2">
                     <InfoIcon className="w-4 h-4 text-neutral-600 shrink-0" />
                     <div className="leading-relaxed">
-                      Assigned as{" "}
-                      <strong>
-                        {selectedRoles
-                          .map(
-                            (r) =>
-                              STAFF_ROLE_CARDS.find((c) => c.key === r)
-                                ?.label || r,
-                          )
-                          .join(", ") || "Staff"}
-                      </strong>{" "}
-                      with active{" "}
-                      <strong>
-                        {selectedModules
-                          .map(
-                            (m) =>
-                              MODULE_ACCESS_CARDS.find((c) => c.key === m)
-                                ?.label || m,
-                          )
-                          .join(", ") || "standard"}
-                      </strong>{" "}
-                      management access.
+                      {activePrimaryDesignation === "admin" ? (
+                        <>
+                          Assigned as <strong>Admin</strong> with{" "}
+                          <strong>unrestricted access</strong> across all POS
+                          modules and settings.
+                        </>
+                      ) : (
+                        <>
+                          Assigned as{" "}
+                          <strong>
+                            {selectedRoles
+                              .map(
+                                (r) =>
+                                  STAFF_ROLE_CARDS.find((c) => c.key === r)
+                                    ?.label || r,
+                              )
+                              .join(", ") || "Staff"}
+                          </strong>{" "}
+                          with active{" "}
+                          <strong>
+                            {selectedModules
+                              .map(
+                                (m) =>
+                                  MODULE_ACCESS_CARDS.find((c) => c.key === m)
+                                    ?.label || m,
+                              )
+                              .join(", ") || "standard"}
+                          </strong>{" "}
+                          management access.
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2413,7 +2487,7 @@ export function OrganizationEmployees() {
                     className="px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded border border-neutral-200 flex items-center gap-1.5 transition focus:outline-none shrink-0 ml-3 cursor-pointer"
                   >
                     <span>
-                      {isAdvancedOpen ? "Hide matrix" : "Customize permissions"}
+                      {isAdvancedOpen ? "Hide Matrix" : "Show Matrix"}
                     </span>
                     <span className="text-[10px] text-neutral-500">
                       {isAdvancedOpen ? "▲" : "▾"}
@@ -2422,14 +2496,15 @@ export function OrganizationEmployees() {
                 </div>
 
                 {isAdvancedOpen && (
-                  <div className="border border-neutral-200 rounded-lg p-3 bg-neutral-50/40 text-[11px] text-neutral-500">
+                  <div className="border border-neutral-200 rounded-lg p-3 bg-neutral-50/40 text-[11px] text-neutral-500 overflow-x-auto">
+                    <div className="min-w-[420px]">
                     <div className="flex items-center justify-between font-semibold text-neutral-600 mb-2 uppercase text-[10px]">
-                      <span>Detailed Access Permissions</span>
+                      <span>DETAILED ACCESS PERMISSIONS</span>
                       <div className="flex gap-4 pr-1">
-                        <span className="w-8 text-center">Create</span>
-                        <span className="w-8 text-center">View</span>
-                        <span className="w-8 text-center">Update</span>
-                        <span className="w-8 text-center">Delete</span>
+                        <span className="w-10 text-center">Create</span>
+                        <span className="w-10 text-center">View</span>
+                        <span className="w-10 text-center">Update</span>
+                        <span className="w-10 text-center">Delete</span>
                       </div>
                     </div>
 
@@ -2442,12 +2517,14 @@ export function OrganizationEmployees() {
                           (c) => c.key === itemKey,
                         );
                         const label = rObj?.label || mObj?.label || itemKey;
-                        const perms = customPermissions[itemKey] || {
-                          create: true,
-                          read: true,
-                          update: true,
-                          delete: itemKey === "admin",
-                        };
+                        const isAdminSelected = activePrimaryDesignation === "admin";
+                        const perms = isAdminSelected
+                          ? { create: true, read: true, update: true, delete: true }
+                          : customPermissions[itemKey] ||
+                            getDefaultCrudForResource(
+                              activePrimaryDesignation,
+                              itemKey,
+                            );
 
                         return (
                           <div
@@ -2464,13 +2541,18 @@ export function OrganizationEmployees() {
                                 <button
                                   key={act}
                                   type="button"
+                                  disabled={isAdminSelected}
                                   onClick={() =>
                                     handleTogglePermission(itemKey, act)
                                   }
-                                  className={`w-8 text-center font-bold text-xs cursor-pointer select-none rounded py-0.5 transition ${
+                                  className={`w-10 text-center font-bold text-xs select-none rounded py-0.5 transition ${
+                                    isAdminSelected
+                                      ? "cursor-default opacity-80"
+                                      : "cursor-pointer"
+                                  } ${
                                     perms[act]
                                       ? "text-emerald-600 bg-emerald-50 hover:bg-emerald-100"
-                                      : "text-neutral-300 bg-neutral-100 hover:bg-neutral-200"
+                                      : "text-neutral-400 bg-neutral-100 hover:bg-neutral-200"
                                   }`}
                                 >
                                   {perms[act] ? "✓" : "—"}
@@ -2480,6 +2562,7 @@ export function OrganizationEmployees() {
                           </div>
                         );
                       })}
+                    </div>
                     </div>
                   </div>
                 )}

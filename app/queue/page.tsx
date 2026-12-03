@@ -6,6 +6,8 @@ import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import { PosShell } from "../components/PosShell";
 import { Toast, type ToastMessage } from "../components/Toast";
+import { usePermissions } from "../lib/usePermissions";
+import { PermissionAction } from "../components/PermissionAction";
 import {
   COUNTRY_DIAL_OPTIONS,
   getPhoneCodeForCountry,
@@ -683,6 +685,7 @@ export default function QueueDashboardPage() {
     activeQueueItem?._id ? { id: activeQueueItem._id } : "skip"
   );
 
+  const { canCreate: canCreateQueue, canUpdate: canUpdateQueue, canDelete: canDeleteQueue } = usePermissions();
   const createQueue = useMutation(api.organizationQueues.create);
   const updateQueue = useMutation(api.organizationQueues.update);
   const assignTableQueue = useMutation(api.organizationQueues.assignTable);
@@ -1149,18 +1152,21 @@ export default function QueueDashboardPage() {
                   : "hidden sm:flex sm:invisible pointer-events-none"
               }`}
             >
-              <button
-                type="button"
-                onClick={handleMainPrimaryCTA}
-                tabIndex={activeTab === "waitlist" || activeTab === "reservations" ? 0 : -1}
-                aria-hidden={activeTab !== "waitlist" && activeTab !== "reservations"}
-                className="w-full h-full flex items-center justify-center gap-2 px-4 py-2 sm:py-2.5 rounded-full bg-[#000000] text-white text-sm font-medium shadow-md hover:bg-neutral-800 active:scale-[0.98] transition-all shrink-0"
-              >
-                <span className="material-symbols-outlined text-[18px]">add</span>
-                <span className="whitespace-nowrap">
-                  {activeTab === "reservations" ? "Add a reservation" : "Add to waitlist"}
-                </span>
-              </button>
+              <PermissionAction allowed={canCreateQueue("queue")} action="create" className="w-full h-full">
+                <button
+                  type="button"
+                  disabled={!canCreateQueue("queue")}
+                  onClick={() => canCreateQueue("queue") && handleMainPrimaryCTA()}
+                  tabIndex={activeTab === "waitlist" || activeTab === "reservations" ? 0 : -1}
+                  aria-hidden={activeTab !== "waitlist" && activeTab !== "reservations"}
+                  className="w-full h-full flex items-center justify-center gap-2 px-4 py-2 sm:py-2.5 rounded-full bg-[#000000] text-white text-sm font-medium shadow-md hover:bg-neutral-800 active:scale-[0.98] transition-all shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <span className="material-symbols-outlined text-[18px]">add</span>
+                  <span className="whitespace-nowrap">
+                    {activeTab === "reservations" ? "Add a reservation" : "Add to waitlist"}
+                  </span>
+                </button>
+              </PermissionAction>
             </div>
           </div>
 
@@ -1351,17 +1357,22 @@ export default function QueueDashboardPage() {
               {/* Availability Intake Toggle */}
               <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2.5 bg-white px-2.5 sm:px-3.5 py-2 rounded-full shadow-xs border border-[#e9e1dd] min-w-0">
                 <span className="text-[11px] sm:text-xs text-[#645d58] whitespace-nowrap font-medium truncate">Waitlist Intake</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isIntakeOn}
-                  disabled={isTogglingIntake || queueList === undefined}
-                  onClick={handleToggleIntake}
-                  className={`w-9 h-5 rounded-full transition-colors duration-200 ease-in-out ${isIntakeOn ? "bg-[#141010]" : "bg-[#ece7e6]"
-                    } relative shrink-0 cursor-pointer focus:outline-none after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-xs after:transition-transform after:duration-200 ${isIntakeOn ? "after:translate-x-4" : ""
-                    } ${(isTogglingIntake || queueList === undefined) ? "opacity-60 cursor-not-allowed" : ""}`}
-                  aria-label="Toggle waitlist intake"
-                />
+                <PermissionAction allowed={canUpdateQueue("queue")} action="update">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isIntakeOn}
+                    disabled={isTogglingIntake || queueList === undefined || !canUpdateQueue("queue")}
+                    onClick={() => {
+                      if (!canUpdateQueue("queue")) return;
+                      handleToggleIntake();
+                    }}
+                    className={`w-9 h-5 rounded-full transition-colors duration-200 ease-in-out ${isIntakeOn ? "bg-[#141010]" : "bg-[#ece7e6]"
+                      } relative shrink-0 cursor-pointer focus:outline-none after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-xs after:transition-transform after:duration-200 ${isIntakeOn ? "after:translate-x-4" : ""
+                      } ${(isTogglingIntake || queueList === undefined) ? "opacity-60 cursor-not-allowed" : ""}`}
+                    aria-label="Toggle waitlist intake"
+                  />
+                </PermissionAction>
                 <span
                   className={`text-[10px] sm:text-[11px] font-bold w-5 sm:w-6 inline-flex items-center justify-center font-mono shrink-0 ${isIntakeOn ? "text-[#141010]" : "text-[#645d58]"
                     }`}

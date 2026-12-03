@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useQuery, useMutation } from "convex/react";
 import { PosShell } from "../components/PosShell";
+import { usePermissions } from "../lib/usePermissions";
+import { PermissionAction } from "../components/PermissionAction";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import EditOrderDrawer from "../components/orders/EditOrderDrawer";
@@ -548,6 +550,7 @@ const DATE_RANGE_OPTIONS = [
 
 export default function OrdersPage() {
   const router = useRouter();
+  const { canUpdate: canUpdateOrders, canDelete: canDeleteOrders } = usePermissions();
 
   // Query Organization
   const organizations = useQuery(api.organizations.list);
@@ -2314,17 +2317,20 @@ export default function OrdersPage() {
                     {/* Responsive Balanced Action Grid */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-5">
                       {/* Edit Order */}
-                      <button
-                        type="button"
-                        onClick={() => setIsEditOrderOpen(true)}
-                        style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
-                        className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center"
-                      >
-                        <EditIcon className="w-4 h-4 shrink-0 !text-white text-white" />
-                        <span className="!text-white text-white font-semibold text-xs truncate">
-                          Edit Order
-                        </span>
-                      </button>
+                      <PermissionAction allowed={canUpdateOrders("orders")} action="update" className="w-full">
+                        <button
+                          type="button"
+                          disabled={!canUpdateOrders("orders")}
+                          onClick={() => canUpdateOrders("orders") && setIsEditOrderOpen(true)}
+                          style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
+                          className="w-full flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center disabled:cursor-not-allowed"
+                        >
+                          <EditIcon className="w-4 h-4 shrink-0 !text-white text-white" />
+                          <span className="!text-white text-white font-semibold text-xs truncate">
+                            Edit Order
+                          </span>
+                        </button>
+                      </PermissionAction>
 
                       {(() => {
                         const hasPayment = Boolean(
@@ -2333,17 +2339,19 @@ export default function OrdersPage() {
                           (order?.totalCredit && order.totalCredit > 0) ||
                           (order?.payments && order.payments.length > 0)
                         );
+                        const canCancel = canDeleteOrders("orders") && !hasPayment;
                         return (
+                          <PermissionAction allowed={canDeleteOrders("orders")} action="delete" className="w-full">
                           <button
                             type="button"
-                            onClick={() => !hasPayment && setIsDeleteDialogOpen(true)}
-                            disabled={hasPayment}
+                            onClick={() => canCancel && setIsDeleteDialogOpen(true)}
+                            disabled={!canCancel}
                             title={hasPayment ? "Cannot cancel an order with completed payments. Issue a refund first." : undefined}
                             style={{
                               backgroundColor: hasPayment ? "#292524" : "#1c1917",
                               color: "#ffffff"
                             }}
-                            className={`flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] !text-white text-white text-xs font-semibold rounded-lg transition-colors shadow-xs text-center ${hasPayment
+                            className={`w-full flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] !text-white text-white text-xs font-semibold rounded-lg transition-colors shadow-xs text-center ${!canCancel
                                 ? "opacity-40 cursor-not-allowed select-none bg-[#292524]"
                                 : "bg-[#1c1917] hover:bg-black cursor-pointer hover:opacity-95"
                               }`}
@@ -2353,6 +2361,7 @@ export default function OrdersPage() {
                               Cancel Order
                             </span>
                           </button>
+                          </PermissionAction>
                         );
                       })()}
 
