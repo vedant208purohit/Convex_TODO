@@ -173,14 +173,22 @@ export function MarketplaceView() {
     const isLoyalty = app.slug === "prest-loyalty-rewards";
 
     if (isLoyalty) {
-      const isLiveOrInstalled =
-        Boolean(app.isInstalled) ||
+      const loyaltyConfig = (app as any).configuration || {};
+      const isLive = Boolean(
         app.statusType === "live" ||
-        app.actionType === "open" ||
-        app.actionText === "Manage";
+          (app as any).status === "live" ||
+          app.actionType === "open" ||
+          app.actionText === "Open Dashboard" ||
+          loyaltyConfig.loyaltyRedemptionSettings ||
+          loyaltyConfig.activeRule ||
+          loyaltyConfig.setupMode === "configured" ||
+          loyaltyConfig.setupMode === "deferred"
+      );
 
-      if (isLiveOrInstalled) {
+      if (isLive) {
         router.push("/marketplace/loyalty");
+      } else if (app.isInstalled) {
+        router.push("/marketplace/loyalty/settings");
       } else {
         router.push("/marketplace/loyalty/activation");
       }

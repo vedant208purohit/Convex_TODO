@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { MarketplaceApp } from "./types";
 
 interface MarketplaceCardProps {
@@ -105,127 +104,144 @@ export function MarketplaceCard({
   onCardClick,
   isPurchased = false,
 }: MarketplaceCardProps) {
-  const router = useRouter();
-
-  // Dedicated featured card design for Loyalty & Rewards (matching Image 2)
+  // Dedicated featured card design for Loyalty & Rewards aligned with Marketplace card parity
   if (app.slug === "prest-loyalty-rewards") {
     const isInstalled = Boolean(isPurchased || app.isInstalled);
+    const loyaltyConfig = (app as any).configuration || {};
+    const isLive = Boolean(
+      app.statusType === "live" ||
+        (app as any).status === "live" ||
+        app.actionType === "open" ||
+        app.actionText === "Open Dashboard" ||
+        loyaltyConfig.loyaltyRedemptionSettings ||
+        loyaltyConfig.activeRule ||
+        loyaltyConfig.setupMode === "configured" ||
+        loyaltyConfig.setupMode === "deferred"
+    );
     return (
       <article
-        onClick={() => onCardClick?.(app)}
-        className="bg-white rounded-2xl p-5 sm:p-6 border border-[#e7e5e4] shadow-xs hover:shadow-md transition-all duration-200 flex flex-col justify-between cursor-pointer group"
+        data-category={app.category}
+        className="flex flex-col justify-between bg-white rounded-xl sm:rounded-2xl p-4 sm:p-5 lg:p-6 shadow-xs border border-[#e7e5e4] transition-all duration-300 hover:shadow-md group relative overflow-hidden"
       >
-        <div className="flex flex-col">
+        {/* Clickable Card Body (Opens Details Drawer) */}
+        <div
+          className="flex flex-col gap-3 sm:gap-4 cursor-pointer"
+          onClick={() => onCardClick?.(app)}
+          role="button"
+          tabIndex={0}
+        >
           {/* Header Row */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-black flex items-center justify-center text-white shadow-xs flex-shrink-0">
+          <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <div className="w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl bg-[#0c0a09] flex items-center justify-center text-white shrink-0 shadow-xs">
                 <span
-                  className="material-symbols-outlined text-[26px]"
+                  className="material-symbols-outlined text-[20px] sm:text-[23px] lg:text-[26px]"
                   style={{ fontVariationSettings: "'FILL' 1" }}
                 >
                   loyalty
                 </span>
               </div>
-              <div className="flex flex-col">
-                <span className="text-[10px] font-bold text-[#7a716b] uppercase tracking-wider">
-                  RECOMMENDED FOR RESTAURANTS
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold block truncate">
+                  {app.vendor || "PREST ECOSYSTEM"}
                 </span>
-                <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#0c0a09] leading-tight">
+                <h3 className="font-garamond text-[17px] sm:text-[19px] lg:text-[20px] font-semibold text-[#0c0a09] leading-tight mt-0.5 break-words">
                   Loyalty &amp; Rewards
                 </h3>
               </div>
             </div>
 
-            {/* Status badge */}
             {isInstalled ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 text-[10px] sm:text-[11px] font-medium border border-emerald-200 shrink-0">
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] sm:text-[11px] uppercase font-semibold shrink-0 self-start mt-0.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Installed
+                <span className="whitespace-nowrap">Installed</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#eff4ff]/80 text-[#5e5e5e] text-[10px] sm:text-[11px] font-medium border border-[#e7e5e4] shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#78716c]" />
-                Not Installed
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-0.5 rounded-full bg-[#fdf8f7] text-[#5e5e5e] border border-[#e7e5e4] text-[10px] sm:text-[11px] uppercase font-semibold shrink-0 self-start mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#a8a29e]" />
+                <span className="whitespace-nowrap">Available</span>
               </span>
             )}
           </div>
 
           {/* Description */}
-          <p className="text-xs sm:text-sm text-[#5e5e5e] mt-3 leading-relaxed">
-            Reward your customers with points whenever they order. Let them collect points, enjoy
-            birthday bonuses, unlock VIP dining tiers, and redeem their accrued points directly on
-            future table bills.
+          <p className="text-xs sm:text-sm text-[#5e5e5e] leading-relaxed line-clamp-3 min-h-[2.75rem] sm:min-h-[3.5rem]">
+            Reward your customers with simple points whenever they order. Let diners earn points on
+            orders, enjoy bonus points, and redeem their balance at checkout.
           </p>
 
-          {/* Feature Pills */}
-          <div className="flex flex-wrap gap-1.5 mt-3.5">
-            {[
-              { icon: "check", label: "Customer Points" },
-              { icon: "cake", label: "Birthday Bonus" },
-              { icon: "receipt_long", label: "Points on Orders" },
-              { icon: "payments", label: "Use Points on Bills" },
-              { icon: "notifications_active", label: "Customer SMS/Alerts" },
-              { icon: "history", label: "Points History Ledger" },
-              { icon: "qr_code_2", label: "QR Ordering Sync" },
-              { icon: "point_of_sale", label: "Cashier POS Native" },
-            ].map((pill, idx) => (
+          {/* Compact Feature Tags */}
+          <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
+            {["Points on Orders", "Redeem on Bills", "QR & Online Sync", "Cashier POS"].map((tag) => (
               <span
-                key={idx}
-                className="px-2 py-0.5 rounded-md bg-[#eff4ff]/80 text-[#0c0a09] text-[11px] font-medium flex items-center gap-1 border border-blue-100/60"
+                key={tag}
+                className="bg-[#fdf8f7] text-[#5e5e5e] font-medium text-[10px] sm:text-[11px] px-2 py-0.5 rounded border border-[#e7e5e4]"
               >
-                <span className="material-symbols-outlined text-[12px] text-[#5e5e5e]">
-                  {pill.icon}
-                </span>
-                <span>{pill.label}</span>
+                {tag}
               </span>
             ))}
           </div>
+
+          {/* Structured Spec Box (Matching sibling Marketplace cards) */}
+          <div className="flex flex-col gap-1.5 bg-[#fdf8f7] p-3 sm:p-3.5 rounded-xl border border-[#e7e5e4]">
+            <div className="flex items-center justify-between text-[11px] sm:text-xs">
+              <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                Category
+              </span>
+              <span className="font-medium text-[#0c0a09] truncate max-w-[55%] text-right">
+                {app.category || "Loyalty & Rewards"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] sm:text-xs">
+              <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                Pricing
+              </span>
+              <span className="font-semibold text-[#0c0a09] truncate max-w-[65%] text-right">
+                {app.priceText || "Included with POS"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] sm:text-xs">
+              <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                Status
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0c0a09] truncate max-w-[65%] justify-end">
+                <span
+                  className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
+                    isInstalled ? "bg-emerald-500" : "bg-[#a8a29e]"
+                  }`}
+                />
+                <span className="truncate">
+                  {isInstalled
+                    ? isLive
+                      ? "Installed — Live"
+                      : "Installed — Setup Required"
+                    : "Not Installed"}
+                </span>
+              </span>
+            </div>
+          </div>
         </div>
 
-        {/* Action Button Shelf */}
-        <div className="pt-5 mt-auto flex items-center gap-2">
+        {/* Single Clean Primary Footer CTA (Card body click opens View Details drawer; Settings lives inside Dashboard) */}
+        <div className="pt-3.5 sm:pt-4 lg:pt-5 mt-auto">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onActionClick(app);
             }}
-            className="flex-1 h-10 px-4 rounded-lg bg-black hover:bg-stone-800 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
+            className="w-full py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-[#0c0a09] hover:bg-[#262626] active:scale-[0.98] text-white font-medium text-xs sm:text-sm tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer border border-[#0c0a09] shadow-xs whitespace-nowrap"
           >
             <span>
               {isInstalled
-                ? app.statusType === "live" || (app as any).status === "live"
+                ? isLive
                   ? "Open Dashboard"
                   : "Start Setup"
                 : "Purchase & Install"}
             </span>
-            <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-          </button>
-
-          {isInstalled && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                router.push("/marketplace/loyalty/settings");
-              }}
-              title="Program Settings"
-              className="h-10 w-10 rounded-lg bg-[#eff4ff] hover:bg-blue-100 text-[#0b1c30] flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined text-[18px]">settings</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onCardClick?.(app);
-            }}
-            className="h-10 px-4 rounded-lg bg-[#eff4ff] hover:bg-blue-100 text-[#0b1c30] text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center cursor-pointer shrink-0"
-          >
-            View Details
+            <span className="material-symbols-outlined text-[16px]">
+              {isInstalled && isLive ? "open_in_new" : "arrow_forward"}
+            </span>
           </button>
         </div>
       </article>

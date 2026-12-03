@@ -249,6 +249,9 @@ function CashierPosContent() {
 
   // 5. Mutations
   const createOrderMutation = useMutation(api.orders.createOrder);
+  const recordLoyaltyCheckoutTransactionMutation = useMutation(
+    api.loyalty.recordLoyaltyCheckoutTransaction,
+  );
 
   // ==========================================
   // STATE MANAGEMENT WITH URL & LOCALSTORAGE PERSISTENCE
@@ -380,6 +383,7 @@ function CashierPosContent() {
   const [splitPart2Mode, setSplitPart2Mode] = useState<string>("UPI QR");
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
   const [completedOrderData, setCompletedOrderData] = useState<any>(null);
+  const [redeemedLoyaltyPoints, setRedeemedLoyaltyPoints] = useState<number>(0);
   const [isPrintingThermal, setIsPrintingThermal] = useState(false);
   const [notificationToast, setNotificationToast] = useState<string | null>(
     null,
@@ -1149,7 +1153,113 @@ function CashierPosContent() {
   const cartSubtotalPaise = taxCalculation.subtotalPaise;
   const taxGstPaise = taxCalculation.totalTaxPaise;
   const deliveryFeePaise = taxCalculation.deliveryFeePaise;
-  const totalPayablePaise = taxCalculation.totalPayablePaise;
+
+  // Query Member Loyalty Status & Checkout Details
+  const preQueryDiscountPaise = useMemo(() => {
+    if (
+      !hasCustomerPhone ||
+      cartSubtotalPaise <= 0 ||
+      !redeemedLoyaltyPoints ||
+      !cachedLoyaltyDetails?.isLoyaltyActive ||
+      !cachedLoyaltyDetails?.redemption?.isEligible
+    ) {
+      return 0;
+    }
+    const val = cachedLoyaltyDetails?.redemption?.pointValuation || 0.1;
+    const maxPts = cachedLoyaltyDetails?.redemption?.maxRedeemablePoints ?? redeemedLoyaltyPoints;
+    const clampedPts = Math.min(redeemedLoyaltyPoints, maxPts);
+    return Math.round(clampedPts * val * 100);
+  }, [hasCustomerPhone, cartSubtotalPaise, redeemedLoyaltyPoints, cachedLoyaltyDetails]);
+
+  const rawLoyaltyCheckoutDetails = useQuery(
+    api.loyalty.getMemberLoyaltyCheckoutDetails,
+    activeOrg && hasCustomerPhone && cartSubtotalPaise > 0
+      ? {
+          explicitOrgId: activeOrg._id,
+          phone: activeCart?.customerPhone?.trim() || "",
+          subtotalPaise: cartSubtotalPaise,
+          orderType: activeCart?.orderType,
+          channel: "cashier",
+          billTotalPaise: Math.max(0, taxCalculation.totalPayablePaise - preQueryDiscountPaise),
+          discountAmountPaise: preQueryDiscountPaise > 0 ? preQueryDiscountPaise : undefined,
+          taxPaise: taxCalculation.taxExclusivePaise,
+          hasDiscountApplied: redeemedLoyaltyPoints > 0,
+          cartItems: (activeCart?.items || []).map((ci) => {
+            const addOnTotal = (ci.customizations || []).reduce(
+              (acc: number, c: any) => acc + (c.price || 0),
+              0,
+            );
+            return {
+              itemId: String(ci.itemId),
+              lineTotalPaise: ((ci.price || 0) + addOnTotal) * (ci.quantity || 1),
+            };
+          }),
+        }
+      : "skip",
+  );
+
+  // Preserve last resolved loyalty details across Convex query re-fetches
+  // (e.g. when hasDiscountApplied flips true -> false on applying points)
+  const [cachedLoyaltyDetails, setCachedLoyaltyDetails] = useState<any>(null);
+  const lastLoyaltyPhoneRef = useRef<string>("");
+
+  useEffect(() => {
+    const phoneKey = activeCart?.customerPhone?.trim() || "";
+    if (lastLoyaltyPhoneRef.current !== phoneKey) {
+      lastLoyaltyPhoneRef.current = phoneKey;
+      setCachedLoyaltyDetails(null);
+      setRedeemedLoyaltyPoints(0);
+    }
+  }, [activeCart?.customerPhone]);
+
+  useEffect(() => {
+    if (!hasCustomerPhone || cartSubtotalPaise <= 0) {
+      setCachedLoyaltyDetails(null);
+      setRedeemedLoyaltyPoints(0);
+      return;
+    }
+    if (rawLoyaltyCheckoutDetails !== undefined) {
+      setCachedLoyaltyDetails(rawLoyaltyCheckoutDetails);
+      if (!rawLoyaltyCheckoutDetails?.isLoyaltyActive) {
+        setRedeemedLoyaltyPoints(0);
+      } else {
+        const maxAllowed =
+          rawLoyaltyCheckoutDetails?.redemption?.maxRedeemablePoints ?? 0;
+        if (redeemedLoyaltyPoints > maxAllowed) {
+          setRedeemedLoyaltyPoints(maxAllowed);
+        }
+      }
+    }
+  }, [
+    hasCustomerPhone,
+    cartSubtotalPaise,
+    rawLoyaltyCheckoutDetails,
+    redeemedLoyaltyPoints,
+  ]);
+
+  const loyaltyCheckoutDetails =
+    rawLoyaltyCheckoutDetails !== undefined
+      ? rawLoyaltyCheckoutDetails
+      : hasCustomerPhone && cartSubtotalPaise > 0
+        ? cachedLoyaltyDetails
+        : null;
+
+  const pointValuation = loyaltyCheckoutDetails?.redemption?.pointValuation || 0.1;
+
+  const loyaltyDiscountPaise = useMemo(() => {
+    if (
+      !loyaltyCheckoutDetails?.isLoyaltyActive ||
+      !redeemedLoyaltyPoints ||
+      !loyaltyCheckoutDetails?.redemption?.isEligible
+    ) {
+      return 0;
+    }
+    const maxPts = loyaltyCheckoutDetails.redemption.maxRedeemablePoints;
+    const clampedPts = Math.min(redeemedLoyaltyPoints, maxPts);
+    return Math.round(clampedPts * pointValuation * 100);
+  }, [redeemedLoyaltyPoints, loyaltyCheckoutDetails, pointValuation]);
+
+  const totalPayablePaise = Math.max(0, taxCalculation.totalPayablePaise - loyaltyDiscountPaise);
 
   // Synchronize Live State with Customer Front Display (CFD) via zero-latency BroadcastChannel
   useEffect(() => {
@@ -1205,7 +1315,7 @@ function CashierPosContent() {
           })),
           totals: {
             subTotal: cartSubtotalPaise,
-            discountAmount: 0,
+            discountAmount: loyaltyDiscountPaise,
             taxTotal: taxGstPaise,
             deliveryCharge: deliveryFeePaise,
             totalAmount: totalPayablePaise,
@@ -1868,6 +1978,7 @@ function CashierPosContent() {
   const handleResetToNewOrder = useCallback(() => {
     handleClearCart();
     setCompletedOrderData(null);
+    setRedeemedLoyaltyPoints(0);
     goToStep(1);
   }, [handleClearCart, goToStep]);
 
@@ -2319,6 +2430,7 @@ function CashierPosContent() {
         orderSource: "Prest-Cashier",
         paymentMode: isPostpaidOrder ? "Pending" : selectedPaymentMode,
         paymentStatus: isPostpaidOrder ? ("Pending" as const) : ("Paid" as const),
+        discountAmount: loyaltyDiscountPaise > 0 ? loyaltyDiscountPaise : undefined,
         items: itemsPayload,
       });
 
@@ -2326,6 +2438,29 @@ function CashierPosContent() {
         showToast((res as any).error);
         setIsProcessingOrder(false);
         return;
+      }
+
+      // Record Loyalty Earn & Burn in Customer Ledger
+      let loyaltyTxRes: any = null;
+      if (loyaltyCheckoutDetails?.isLoyaltyActive && hasCustomerPhone) {
+        try {
+          loyaltyTxRes = await recordLoyaltyCheckoutTransactionMutation({
+            explicitOrgId: activeOrg._id,
+            orderId: res.orderId,
+            orderNumber: res.orderNumber,
+            phone: resolvedCustomerPhone,
+            customerName: resolvedCustomerName,
+            pointsRedeemed: redeemedLoyaltyPoints,
+            discountAmountPaise: loyaltyDiscountPaise,
+            pointsEarned: loyaltyCheckoutDetails.earning?.estimatedPointsEarned || 0,
+            orderTotalPaise: totalPayablePaise,
+            ruleId: loyaltyCheckoutDetails.earning?.ruleId as any,
+            ruleName: loyaltyCheckoutDetails.earning?.offerName,
+            earnedBreakdown: loyaltyCheckoutDetails.earning?.earnedBreakdown,
+          });
+        } catch (err) {
+          console.error("Failed to record loyalty transaction:", err);
+        }
       }
 
       const itemsSnapshot = activeCart.items.map((ci) => {
@@ -2370,8 +2505,25 @@ function CashierPosContent() {
         totalAmount: totalPayablePaise,
         display_sub_total: (cartSubtotalPaise / 100).toFixed(2),
         display_tax_total: (taxCalculation.taxExclusivePaise / 100).toFixed(2),
-        display_discount_amount: "0.00",
+        display_discount_amount: (loyaltyDiscountPaise / 100).toFixed(2),
         display_total_amount: (totalPayablePaise / 100).toFixed(2),
+        loyaltyPointsRedeemed: loyaltyTxRes?.pointsRedeemed ?? redeemedLoyaltyPoints,
+        loyaltyPointsEarned:
+          loyaltyTxRes?.pointsEarned ??
+          (isPostpaidOrder
+            ? 0
+            : loyaltyCheckoutDetails?.earning?.estimatedPointsEarned || 0),
+        loyaltyPendingPointsEarned: loyaltyTxRes?.pendingPointsEarned ?? 0,
+        loyaltyNewBalance:
+          loyaltyTxRes?.newBalance ??
+          Math.max(
+            0,
+            (loyaltyCheckoutDetails?.member?.currentBalance ?? 0) -
+              redeemedLoyaltyPoints +
+              (isPostpaidOrder
+                ? 0
+                : loyaltyCheckoutDetails?.earning?.estimatedPointsEarned || 0),
+          ),
         taxInfoSnapshot: {
           tax_mode:
             taxCalculation.taxExclusivePaise > 0 ? "exclusive" : "inclusive",
@@ -3953,6 +4105,22 @@ function CashierPosContent() {
                         </span>
                       </div>
                     )}
+
+                    {loyaltyDiscountPaise > 0 && (
+                      <div className="flex justify-between items-center text-emerald-800 font-semibold bg-emerald-50/80 px-2 py-1 rounded-md border border-emerald-200/60">
+                        <span className="flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[14px]">stars</span>
+                          {(loyaltyCheckoutDetails?.currencyName || "Royal Points")} Discount ({redeemedLoyaltyPoints} Pts)
+                        </span>
+                        <span>
+                          -{taxCalculation.currencySymbol}
+                          {formatCurrencyAmount(
+                            loyaltyDiscountPaise / 100,
+                            activeOrg?.country,
+                          )}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Total Due Section */}
@@ -5239,6 +5407,28 @@ function CashierPosContent() {
                           </div>
                         </div>
 
+                        {/* Customer Loyalty Profile Card */}
+                        {loyaltyCheckoutDetails?.isLoyaltyActive && (
+                          <div className="p-3.5 bg-[#faf2ee] border border-stone-200 rounded-lg flex items-center justify-between">
+                            <div className="flex items-center gap-2.5">
+                              <span className="material-symbols-outlined text-[20px] text-stone-900">
+                                stars
+                              </span>
+                              <div>
+                                <span className="text-xs font-bold text-stone-900 block leading-tight">
+                                  Royal Points &amp; Rewards Member
+                                </span>
+                                <span className="text-[11px] text-[#7a716b]">
+                                  Redeemable during checkout step
+                                </span>
+                              </div>
+                            </div>
+                            <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                              {loyaltyCheckoutDetails.member.currentBalance.toLocaleString()} Pts
+                            </span>
+                          </div>
+                        )}
+
                         {/* Customer Recent Orders List */}
                         {customerStats?.recentOrders &&
                         customerStats.recentOrders.length > 0 ? (
@@ -5298,6 +5488,216 @@ function CashierPosContent() {
                     />
                   </div>
                 </div>
+
+                {/* Card 3: Loyalty & Rewards Benefit (Auto-Calculated + Yes/No Design) */}
+                {hasCustomerPhone && loyaltyCheckoutDetails?.isLoyaltyActive && (() => {
+                  const maxPts = loyaltyCheckoutDetails.redemption.maxRedeemablePoints || 0;
+                  const maxDiscountRupees =
+                    loyaltyCheckoutDetails.redemption.maxRedeemableDiscountRupees || 0;
+                  const currentBal = loyaltyCheckoutDetails.member.currentBalance || 0;
+                  const currentBalanceValue = currentBal * pointValuation;
+                  const clampedRedeemed = Math.min(Math.max(0, redeemedLoyaltyPoints), maxPts);
+                  const isApplied = clampedRedeemed > 0;
+                  const remainingAfterMax = Math.max(0, currentBal - maxPts);
+                  const displayMemberName =
+                    activeCart?.customerName?.trim() ||
+                    loyaltyCheckoutDetails.member.customerName ||
+                    "Valued Diner";
+                  const programTitle =
+                    loyaltyCheckoutDetails.programName || "Royal Rewards";
+                  const ptsCurrencyName =
+                    loyaltyCheckoutDetails.currencyName || "Royal Points";
+                  const nextTierInfo = loyaltyCheckoutDetails.earning?.nextTier;
+
+                  return (
+                    <div className="p-5 sm:p-6 bg-[#fffdf7] border border-amber-200/80 rounded-2xl space-y-3.5 shadow-sm">
+                      {/* Header Row: Brand Emblem + Member Name + Points Balance Pill */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-lg bg-amber-500 flex items-center justify-center text-white shrink-0 shadow-xs">
+                            <span className="material-symbols-outlined text-[20px]">
+                              workspace_premium
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-serif text-base font-bold text-[#0c0a09] leading-tight truncate">
+                                {programTitle}
+                              </span>
+                              {loyaltyCheckoutDetails.member.tier && (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold uppercase tracking-wider">
+                                  ★ {loyaltyCheckoutDetails.member.tier}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs text-[#5e5e5e] block truncate">
+                              Member:{" "}
+                              <strong className="text-[#0c0a09] font-semibold">
+                                {displayMemberName}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="px-3 py-1.5 rounded-lg bg-white border border-amber-200 text-right shrink-0 shadow-2xs">
+                          <span className="text-[11px] text-[#7a716b] mr-1">
+                            Points Balance:
+                          </span>
+                          <span className="text-xs font-bold text-[#0c0a09] tabular-nums">
+                            {currentBal.toLocaleString()}
+                          </span>
+                          <span className="text-[11px] text-[#7a716b] ml-1 tabular-nums">
+                            pts ({taxCalculation.currencySymbol}
+                            {currentBalanceValue.toFixed(2)})
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Inner White Card: Redeem Points on Bill */}
+                      <div className="bg-white rounded-xl border border-stone-200/80 p-4 space-y-3.5">
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-[#0c0a09] block">
+                            Redeem Points on Bill
+                          </span>
+                          <span className="text-[11.5px] text-[#5e5e5e] block mt-0.5">
+                            Max {loyaltyCheckoutDetails.redemption.maxDiscountPercent}% coverage cap ={" "}
+                            <strong className="text-[#0c0a09]">
+                              {taxCalculation.currencySymbol}
+                              {maxDiscountRupees.toFixed(2)}
+                            </strong>{" "}
+                            max discount allowed
+                          </span>
+                        </div>
+
+                        {loyaltyCheckoutDetails.redemption.isEligible && maxPts > 0 ? (
+                          <div className="space-y-3.5">
+                            {/* Non-editable Auto-Calculated Order Benefit Card */}
+                            <div className="p-3.5 rounded-xl bg-stone-50/90 border border-stone-200/80 flex items-center justify-between gap-4">
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-bold text-[#0c0a09]">
+                                    Auto-Calculated Order Benefit
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9.5px] font-bold uppercase tracking-wider">
+                                    FIXED BY CART RULES
+                                  </span>
+                                </div>
+                                <p className="text-[11.5px] text-[#5e5e5e] leading-snug">
+                                  Eligible Redemption:{" "}
+                                  <strong className="text-[#0c0a09]">
+                                    {maxPts.toLocaleString()} {ptsCurrencyName}
+                                  </strong>{" "}
+                                  (Max {loyaltyCheckoutDetails.redemption.maxDiscountPercent}% order limit applied) • Discount Value:{" "}
+                                  <strong className="text-emerald-700">
+                                    -{taxCalculation.currencySymbol}
+                                    {maxDiscountRupees.toFixed(2)}
+                                  </strong>
+                                </p>
+                                <p className="text-[11.5px] text-[#5e5e5e] leading-snug">
+                                  Customer Balance: {currentBal.toLocaleString()} pts → Remaining after deduction:{" "}
+                                  <strong className="text-[#0c0a09]">
+                                    {remainingAfterMax.toLocaleString()} pts
+                                  </strong>
+                                </p>
+                              </div>
+
+                              <div className="text-right shrink-0">
+                                <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#7a716b] block">
+                                  INSTANT BILL OFFSET
+                                </span>
+                                <span className="text-base font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                                  {taxCalculation.currencySymbol}
+                                  {maxDiscountRupees.toFixed(2)} OFF
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Yes / No Segmented Action Row */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                              <div className="min-w-0">
+                                <span className="text-xs font-bold text-[#0c0a09] block">
+                                  Apply points discount to this order?
+                                </span>
+                                <span className="text-[11px] text-[#7a716b] block">
+                                  Points auto-calculated per cart total. Custom point entry disabled.
+                                </span>
+                              </div>
+
+                              <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200 shrink-0 self-start sm:self-center">
+                                <button
+                                  type="button"
+                                  onClick={() => setRedeemedLoyaltyPoints(maxPts)}
+                                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
+                                    isApplied
+                                      ? "bg-[#0c0a09] text-white shadow-xs"
+                                      : "text-[#5e5e5e] hover:text-[#0c0a09]"
+                                  }`}
+                                >
+                                  <span className={`material-symbols-outlined text-[14px] ${isApplied ? "text-emerald-400" : "text-stone-400"}`}>
+                                    check
+                                  </span>
+                                  <span>
+                                    Yes, Apply {maxPts} Pts (-{taxCalculation.currencySymbol}
+                                    {maxDiscountRupees.toFixed(2)})
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRedeemedLoyaltyPoints(0)}
+                                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                                    !isApplied
+                                      ? "bg-white text-[#0c0a09] shadow-2xs border border-stone-200/80"
+                                      : "text-[#5e5e5e] hover:text-[#0c0a09]"
+                                  }`}
+                                >
+                                  No, Keep Points
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-stone-500 bg-stone-50 p-3 rounded-lg border border-stone-200/70 flex items-center gap-2">
+                            <span className="material-symbols-outlined text-[16px] text-stone-400 shrink-0">
+                              info
+                            </span>
+                            <span>
+                              {loyaltyCheckoutDetails.redemption.reasonIfNotEligible ||
+                                "Redemption threshold not reached for this bill."}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Bottom Strip: Live Earning Preview + Next Tier Unlock Nudge */}
+                      <div className="bg-white rounded-xl border border-amber-200/70 px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap">
+                        <div className="flex items-center gap-2 text-xs min-w-0">
+                          <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-800 font-bold flex items-center justify-center text-[11px] shrink-0">
+                            +
+                          </span>
+                          <span className="text-[#5e5e5e]">
+                            Current Eligible Order:{" "}
+                            <strong className="text-[#0c0a09]">
+                              {taxCalculation.currencySymbol}
+                              {(cartSubtotalPaise / 100).toFixed(2)}
+                            </strong>{" "}
+                            →{" "}
+                            <span className="text-amber-800 font-bold">
+                              Earning: {loyaltyCheckoutDetails.earning?.estimatedPointsEarned || 0} {ptsCurrencyName}
+                            </span>
+                          </span>
+                        </div>
+
+                        {nextTierInfo && (
+                          <span className="px-2.5 py-1 rounded-lg bg-[#fffdf7] border border-amber-200 text-[11px] font-semibold text-amber-900 whitespace-nowrap">
+                            Add {taxCalculation.currencySymbol}
+                            {nextTierInfo.amountNeededRupees.toFixed(2)} more to unlock{" "}
+                            {nextTierInfo.tierLabel} ({nextTierInfo.pointsReward} {ptsCurrencyName})!
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </section>
               {/* END: RightDetailsColumn */}
             </div>
@@ -5588,6 +5988,22 @@ function CashierPosContent() {
                       )}
                     </span>
                   </div>
+
+                  {loyaltyDiscountPaise > 0 && (
+                    <div className="flex justify-between items-center text-emerald-800 font-semibold bg-emerald-50/80 px-2 py-1 rounded-md border border-emerald-200/60">
+                      <span className="flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[14px]">stars</span>
+                        Royal Points Discount ({redeemedLoyaltyPoints} Pts)
+                      </span>
+                      <span>
+                        -{taxCalculation.currencySymbol}
+                        {formatCurrencyAmount(
+                          loyaltyDiscountPaise / 100,
+                          activeOrg?.country,
+                        )}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Dynamic Multi-Component Split Tax Lines */}
                   {taxCalculation.componentBreakdown.map((comp, cIdx) => (

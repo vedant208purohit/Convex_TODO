@@ -255,16 +255,16 @@ describe("MarketplaceCard — Reference Parity Verification", () => {
     expect(html).toContain("PhonePe PG");
   });
 
-  it("renders dedicated Loyalty & Rewards card with 8 feature pills and dual action buttons", () => {
+  it("renders streamlined Loyalty & Rewards card matching Marketplace parity with single primary CTA", () => {
     const mockLoyaltyApp: MarketplaceApp = {
       id: "app-loyalty",
       slug: "prest-loyalty-rewards",
       title: "PREST Loyalty & Rewards",
-      subtitle: "Tiered points program and automated guest return incentives.",
+      subtitle: "Points rewards program and automated guest return incentives.",
       vendor: "PREST ECOSYSTEM",
       category: "Loyalty & Rewards",
       description:
-        "Automated tier accrual, guest lifetime points, and WhatsApp promotional vouchers directly integrated with table tickets.",
+        "Simple customer points accrual and redemption integrated across POS and online ordering.",
       badge: "Available",
       iconName: "loyalty",
       rating: "4.8/5",
@@ -287,18 +287,35 @@ describe("MarketplaceCard — Reference Parity Verification", () => {
       />
     );
 
-    expect(html).toContain("RECOMMENDED FOR RESTAURANTS");
+    expect(html).toContain("PREST ECOSYSTEM");
     expect(html).toContain("Loyalty &amp; Rewards");
     expect(html).toContain("Not Installed");
-    expect(html).toContain("Customer Points");
-    expect(html).toContain("Birthday Bonus");
     expect(html).toContain("Points on Orders");
-    expect(html).toContain("Use Points on Bills");
-    expect(html).toContain("Customer SMS/Alerts");
-    expect(html).toContain("Points History Ledger");
-    expect(html).toContain("QR Ordering Sync");
-    expect(html).toContain("Cashier POS Native");
+    expect(html).toContain("Redeem on Bills");
+    expect(html).toContain("QR &amp; Online Sync");
+    expect(html).toContain("Cashier POS");
     expect(html).toContain("Purchase &amp; Install");
-    expect(html).toContain("View Details");
+    expect(html).not.toContain("VIP dining tiers");
+    expect(html).not.toContain("View Details");
+
+    const liveHtml = renderToStaticMarkup(
+      <MarketplaceCard
+        app={{
+          ...mockLoyaltyApp,
+          isInstalled: true,
+          statusType: "live",
+          statusText: "Installed — Live",
+          actionText: "Open Dashboard",
+          actionType: "open",
+        }}
+        onActionClick={vi.fn()}
+        onCardClick={vi.fn()}
+        isPurchased={true}
+      />
+    );
+
+    expect(liveHtml).toContain("Installed — Live");
+    expect(liveHtml).toContain("Open Dashboard");
+    expect(liveHtml).not.toContain("Start Setup");
   });
 });

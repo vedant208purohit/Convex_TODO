@@ -7,7 +7,11 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { resolveOrganizationCurrency } from "@/lib/constants/countries";
 import { useStoreResolution } from "@/app/context/StoreResolutionContext";
-import { useLoyaltyWizard } from "./LoyaltyWizardContext";
+import {
+  useLoyaltyWizard,
+  clearLoyaltyWizardDraftStorage,
+} from "./LoyaltyWizardContext";
+import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 
 export type OrderType = "dine_in" | "takeaway" | "delivery";
 export type OrderingChannel = "qr" | "cashier" | "online";
@@ -143,6 +147,7 @@ export function LoyaltyRuleStep3View() {
     state: wizardState,
     updateState: updateWizardState,
     saveDraftToBackend,
+    getStepUrl,
   } = useLoyaltyWizard();
 
   // State: Section 1 (Order Types)
@@ -272,8 +277,8 @@ export function LoyaltyRuleStep3View() {
 
     // 2. If organization has multiple branch entries in Convex
     if (organizations && organizations.length > 1) {
-      const validOrgs = organizations.filter(
-        (o): o is NonNullable<typeof o> => Boolean(o),
+      const validOrgs = organizations.filter((o): o is NonNullable<typeof o> =>
+        Boolean(o),
       );
       if (validOrgs.length > 1) {
         return validOrgs.map((o) => ({
@@ -311,7 +316,12 @@ export function LoyaltyRuleStep3View() {
         setSelectedBranches(activeSelectedBranches);
       }
     }
-  }, [branchesList, availableBranchNameSet, selectedBranches, activeSelectedBranches]);
+  }, [
+    branchesList,
+    availableBranchNameSet,
+    selectedBranches,
+    activeSelectedBranches,
+  ]);
 
   const handleToggleBranch = (branchName: string) => {
     if (activeSelectedBranches.includes(branchName)) {
@@ -343,6 +353,7 @@ export function LoyaltyRuleStep3View() {
     [activeOrg],
   );
   const currencySymbol = currencyInfo.symbol || "₹";
+  const master = useLoyaltyMasterSettings(activeOrg?._id);
 
   const isRealMenuData = useMemo(() => {
     return (
@@ -353,58 +364,58 @@ export function LoyaltyRuleStep3View() {
   }, [menuData]);
 
   // Memoized catalog items & categories from Convex or Fallback
-  const { catalogItems, categoryCounts, categoryFilterOptions } = useMemo(() => {
-    if (isRealMenuData) {
-      const itemsMap = new Map<string, MenuItemOption>();
-      const cats: Array<{ name: string; count: number }> = [];
+  const { catalogItems, categoryCounts, categoryFilterOptions } =
+    useMemo(() => {
+      if (isRealMenuData) {
+        const itemsMap = new Map<string, MenuItemOption>();
+        const cats: Array<{ name: string; count: number }> = [];
 
-      for (const group of menuData as any[]) {
-        if (!group?.category) continue;
-        const catName = group.category.name || "General";
-        const catItems = Array.isArray(group.category.items)
-          ? group.category.items
-          : [];
-        cats.push({
-          name: catName,
-          count: catItems.length,
-        });
+        for (const group of menuData as any[]) {
+          if (!group?.category) continue;
+          const catName = group.category.name || "General";
+          const catItems = Array.isArray(group.category.items)
+            ? group.category.items
+            : [];
+          cats.push({
+            name: catName,
+            count: catItems.length,
+          });
 
-        for (const ci of catItems) {
-          const itm = ci?.item;
-          if (!itm) continue;
-          const itemId = String(itm._id || itm.id);
-          if (!itemsMap.has(itemId)) {
-            const rawPrice =
-              parseFloat(itm.display_price) ||
-              (typeof itm.price === "number" ? itm.price / 100 : 0);
-            itemsMap.set(itemId, {
-              id: itemId,
-              name: itm.name || "Menu Item",
-              category: catName,
-              price: rawPrice,
-              icon: getCategoryIcon(catName),
-            });
+          for (const ci of catItems) {
+            const itm = ci?.item;
+            if (!itm) continue;
+            const itemId = String(itm._id || itm.id);
+            if (!itemsMap.has(itemId)) {
+              const rawPrice =
+                parseFloat(itm.display_price) ||
+                (typeof itm.price === "number" ? itm.price / 100 : 0);
+              itemsMap.set(itemId, {
+                id: itemId,
+                name: itm.name || "Menu Item",
+                category: catName,
+                price: rawPrice,
+                icon: getCategoryIcon(catName),
+              });
+            }
           }
         }
+
+        const itemsList = Array.from(itemsMap.values());
+        const filterOpts = ["All", ...cats.map((c) => c.name)];
+
+        return {
+          catalogItems: itemsList.length > 0 ? itemsList : INITIAL_MENU_ITEMS,
+          categoryCounts: cats.length > 0 ? cats : getFallbackCategoryCounts(),
+          categoryFilterOptions: cats.length > 0 ? filterOpts : MENU_CATEGORIES,
+        };
       }
 
-      const itemsList = Array.from(itemsMap.values());
-      const filterOpts = ["All", ...cats.map((c) => c.name)];
-
       return {
-        catalogItems: itemsList.length > 0 ? itemsList : INITIAL_MENU_ITEMS,
-        categoryCounts: cats.length > 0 ? cats : getFallbackCategoryCounts(),
-        categoryFilterOptions:
-          cats.length > 0 ? filterOpts : MENU_CATEGORIES,
+        catalogItems: INITIAL_MENU_ITEMS,
+        categoryCounts: getFallbackCategoryCounts(),
+        categoryFilterOptions: MENU_CATEGORIES,
       };
-    }
-
-    return {
-      catalogItems: INITIAL_MENU_ITEMS,
-      categoryCounts: getFallbackCategoryCounts(),
-      categoryFilterOptions: MENU_CATEGORIES,
-    };
-  }, [menuData, isRealMenuData]);
+    }, [menuData, isRealMenuData]);
 
   const totalCatalogCount = catalogItems.length;
 
@@ -504,7 +515,6 @@ export function LoyaltyRuleStep3View() {
       await saveDraftToBackend(3);
       await updateInstallationConfigMutation({
         appIdOrSlug: "prest-loyalty-rewards",
-        status: "installed",
         statusText: "Draft Rule Saved (Step 3)",
         configuration: {
           draftRule: {
@@ -525,18 +535,19 @@ export function LoyaltyRuleStep3View() {
           },
         },
       });
-      router.push("/marketplace");
+      clearLoyaltyWizardDraftStorage();
+      router.push("/marketplace/loyalty");
     } catch (err) {
       console.warn("Draft save notice:", err);
-      router.push("/marketplace");
+      router.push("/marketplace/loyalty");
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleContinue = async () => {
-    await saveDraftToBackend(3);
-    router.push("/marketplace/loyalty/create?step=4");
+    const savedRuleId = await saveDraftToBackend(3);
+    router.push(getStepUrl(4, savedRuleId));
   };
 
   // Summary labels
@@ -563,7 +574,8 @@ export function LoyaltyRuleStep3View() {
     const count = activeSelectedBranches.length;
     if (count === 0) return "No Branches Selected";
     if (count === 1) return `1 Branch (${activeSelectedBranches[0]})`;
-    if (count === branchesList.length) return `All ${branchesList.length} Branches`;
+    if (count === branchesList.length)
+      return `All ${branchesList.length} Branches`;
     return `${count} Branches (${activeSelectedBranches.slice(0, 2).join(", ")}${count > 2 ? "..." : ""})`;
   }, [branchScope, activeSelectedBranches, branchesList]);
 
@@ -610,27 +622,33 @@ export function LoyaltyRuleStep3View() {
   ]);
 
   return (
-    <div className="flex flex-col w-full pb-16 font-sans px-4 sm:px-6 md:px-8 lg:px-10 max-w-7xl mx-auto">
+    <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8">
       {/* Top Breadcrumb & Editorial Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6 pt-2">
         <div className="flex flex-col">
-          <div className="flex items-center gap-1.5 text-[#7a716b] text-[10px] font-bold uppercase tracking-wider mb-1 font-sans">
+          <div className="flex items-center gap-1.5 text-[#7a716b] text-[11px] font-semibold tracking-wide mb-1 font-sans">
             <Link
               href="/marketplace"
               className="hover:text-[#0c0a09] transition-colors"
             >
               Marketplace
             </Link>
-            <span>/</span>
-            <span className="hover:text-[#0c0a09] transition-colors">
+            <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+              chevron_right
+            </span>
+            <Link
+              href="/marketplace/loyalty"
+              className="hover:text-[#0c0a09] transition-colors"
+            >
               Loyalty &amp; Rewards
+            </Link>
+            <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+              chevron_right
             </span>
-            <span>/</span>
             <span className="text-[#0c0a09] font-bold">
-              Create New Points Rule
+              Create New Points Offer
             </span>
-            <span>/</span>
-            <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200/60 font-medium">
+            <span className="ml-1 px-2 py-0.5 rounded-full bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-semibold">
               Step 3 of 6
             </span>
           </div>
@@ -655,7 +673,7 @@ export function LoyaltyRuleStep3View() {
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3 items-center">
           {/* Step 1 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=1"
+            href={getStepUrl(1)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -675,7 +693,7 @@ export function LoyaltyRuleStep3View() {
 
           {/* Step 2 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=2"
+            href={getStepUrl(2)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -950,6 +968,11 @@ export function LoyaltyRuleStep3View() {
                   <div>
                     <span className="text-xs sm:text-sm font-bold text-[#0c0a09] block leading-tight">
                       Scan Table QR
+                      {!master.channels.tableQr && (
+                        <span className="ml-2 text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-stone-200 text-stone-600">
+                          Disabled in Settings
+                        </span>
+                      )}
                     </span>
                     <span className="text-[11px] text-[#5e5e5e]">
                       Customers scan QR on their table to order
@@ -978,6 +1001,11 @@ export function LoyaltyRuleStep3View() {
                   <div>
                     <span className="text-xs sm:text-sm font-bold text-[#0c0a09] block leading-tight">
                       Order at Cashier
+                      {!master.channels.pos && (
+                        <span className="ml-2 text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-stone-200 text-stone-600">
+                          Disabled in Settings
+                        </span>
+                      )}
                     </span>
                     <span className="text-[11px] text-[#5e5e5e]">
                       Orders entered at the cashier or POS counter
@@ -1006,6 +1034,12 @@ export function LoyaltyRuleStep3View() {
                   <div>
                     <span className="text-xs sm:text-sm font-bold text-[#0c0a09] block leading-tight">
                       Order Online
+                      {!master.channels.takeaway &&
+                        !master.channels.delivery && (
+                          <span className="ml-2 text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-stone-200 text-stone-600">
+                            Disabled in Settings
+                          </span>
+                        )}
                     </span>
                     <span className="text-[11px] text-[#5e5e5e]">
                       Direct orders placed on your restaurant website or app
@@ -1022,9 +1056,12 @@ export function LoyaltyRuleStep3View() {
             </div>
           </div>
 
-          {/* Section 3: Which Restaurant Branches? */}
-          <div className="bg-white rounded-xl p-5 sm:p-6 shadow-xs border border-[#e7e5e4] flex flex-col gap-4">
-            <div className="flex items-start justify-between">
+          {/* Section 3: Which Restaurant Branches? (Entire section Coming Soon & Disabled) */}
+          <div
+            aria-disabled="true"
+            className="bg-stone-50/80 rounded-xl p-5 sm:p-6 shadow-2xs border border-[#e7e5e4] flex flex-col gap-4 opacity-65 cursor-not-allowed select-none"
+          >
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-1.5 mb-1">
                   <span className="text-[10px] uppercase font-bold tracking-wider text-[#7a716b]">
@@ -1035,100 +1072,79 @@ export function LoyaltyRuleStep3View() {
                     Branches
                   </span>
                 </div>
-                <h2 className="font-serif text-xl sm:text-2xl font-semibold text-[#0c0a09]">
+                <h2 className="font-serif text-xl sm:text-2xl font-semibold text-stone-600">
                   3. Which Restaurant Branches?
                 </h2>
-                <p className="text-xs sm:text-sm text-[#5e5e5e] mt-0.5">
-                  Choose if this offer runs at all locations or only selected
-                  branches.
+                <p className="text-xs sm:text-sm text-stone-500 mt-0.5">
+                  Multi-branch targeting is coming soon. Offers currently apply to
+                  your active store automatically.
                 </p>
               </div>
-              <span className="material-symbols-outlined text-[#7a716b] text-[22px]">
-                storefront
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="px-2 py-0.5 rounded bg-stone-200 text-stone-700 text-[9.5px] uppercase font-bold tracking-wider">
+                  Coming Soon
+                </span>
+                <span className="material-symbols-outlined text-stone-400 text-[22px]">
+                  storefront
+                </span>
+              </div>
             </div>
 
-            <div className="flex flex-col gap-3">
-              <label
-                onClick={() => setBranchScope("all")}
-                className={`flex items-start gap-3 p-4 rounded-xl cursor-pointer transition-colors select-none ${
-                  branchScope === "all"
-                    ? "bg-[#faf2ee]/70 border-2 border-[#0c0a09] shadow-sm"
-                    : "bg-[#fdf8f7] hover:bg-[#faf2ee] border border-[#e7e5e4]"
-                }`}
-              >
+            <div className="flex flex-col gap-3 pointer-events-none">
+              <div className="flex items-start gap-3 p-4 rounded-xl bg-white/70 border border-[#e7e5e4]">
                 <input
                   type="radio"
                   name="branch_scope"
-                  checked={branchScope === "all"}
-                  onChange={() => setBranchScope("all")}
-                  className="mt-1 text-[#0c0a09] focus:ring-0"
+                  disabled
+                  checked={true}
+                  onChange={() => {}}
+                  className="mt-1 text-stone-400 cursor-not-allowed focus:ring-0"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
+                    <span className="text-xs sm:text-sm font-bold text-stone-600">
                       All Branches
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-white text-[#0c0a09] text-[9.5px] uppercase font-bold tracking-wider border border-[#e7e5e4]">
+                    <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-600 text-[9.5px] uppercase font-bold tracking-wider border border-[#e7e5e4]">
                       {branchesList.length}{" "}
                       {branchesList.length === 1
                         ? "Active Location"
                         : "Active Locations"}
                     </span>
                   </div>
-                  <p className="text-xs text-[#5e5e5e] mt-1">
+                  <p className="text-xs text-stone-500 mt-1">
                     {branchesList.length === 1
                       ? `Active at ${branchesList[0].name}.`
                       : `Active across all locations (${branchesList.map((b) => b.name).join(", ")}).`}
                   </p>
                 </div>
-              </label>
+              </div>
 
-              <label
-                onClick={() => setBranchScope("selected")}
-                className={`flex items-start gap-3 p-4 rounded-xl cursor-pointer transition-colors select-none ${
-                  branchScope === "selected"
-                    ? "bg-[#faf2ee]/70 border-2 border-[#0c0a09] shadow-sm"
-                    : "bg-[#fdf8f7] hover:bg-[#faf2ee] border border-[#e7e5e4]"
-                }`}
-              >
+              <div className="flex items-start gap-3 p-4 rounded-xl bg-stone-100/60 border border-[#e7e5e4]">
                 <input
                   type="radio"
                   name="branch_scope"
-                  checked={branchScope === "selected"}
-                  onChange={() => setBranchScope("selected")}
-                  className="mt-1 text-[#0c0a09] focus:ring-0"
+                  disabled
+                  checked={false}
+                  onChange={() => {}}
+                  className="mt-1 text-stone-400 cursor-not-allowed focus:ring-0"
                 />
                 <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-bold text-stone-500">
                       Selected Branches
                     </span>
-                    {branchScope === "selected" && (
-                      <span className="px-1.5 py-0.5 rounded bg-[#0c0a09] text-white text-[9px] uppercase font-bold tracking-wider">
-                        Active Selection
-                      </span>
-                    )}
                   </div>
-                  <p className="text-xs text-[#5e5e5e] mt-1">
-                    Run this points offer only at specific branches.
+                  <p className="text-xs text-stone-400 mt-1">
+                    Run this points offer only at specific branches
+                    (multi-branch support coming soon).
                   </p>
-                  {activeSelectedBranches.length > 0 && (
-                    <div className="mt-2 flex items-center gap-1 text-emerald-800">
-                      <span className="material-symbols-outlined text-[14px]">
-                        check_circle
-                      </span>
-                      <span className="text-[10px] uppercase font-bold tracking-wider">
-                        {activeSelectedBranches.length} of {branchesList.length} Branches Selected
-                      </span>
-                    </div>
-                  )}
                 </div>
-              </label>
+              </div>
             </div>
 
-            {/* Branch Selector Sub-Panel (when branchScope === "selected") */}
-            {branchScope === "selected" && (
+            {/* Branch Selector Sub-Panel hidden while Selected Branches is Coming Soon */}
+            {false && branchScope === "selected" && (
               <div className="p-4 rounded-xl bg-[#faf2ee]/50 border border-[#e7e5e4] flex flex-col gap-3.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -1136,7 +1152,8 @@ export function LoyaltyRuleStep3View() {
                       Choose Eligible Branches
                     </h4>
                     <p className="text-xs text-[#5e5e5e]">
-                      Points will be awarded only on orders placed at the selected locations.
+                      Points will be awarded only on orders placed at the
+                      selected locations.
                     </p>
                   </div>
                   {branchesList.length > 1 && (
@@ -1162,7 +1179,9 @@ export function LoyaltyRuleStep3View() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                   {branchesList.map((branch) => {
-                    const isSelected = activeSelectedBranches.includes(branch.name);
+                    const isSelected = activeSelectedBranches.includes(
+                      branch.name,
+                    );
                     return (
                       <button
                         key={branch.id}
@@ -1191,7 +1210,9 @@ export function LoyaltyRuleStep3View() {
                         </div>
                         <div
                           className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                            isSelected ? "bg-[#0c0a09] text-white" : "border border-[#e7e5e4]"
+                            isSelected
+                              ? "bg-[#0c0a09] text-white"
+                              : "border border-[#e7e5e4]"
                           }`}
                         >
                           {isSelected && (
@@ -1247,7 +1268,6 @@ export function LoyaltyRuleStep3View() {
                 restaurant_menu
               </span>
             </div>
-
             {/* 4 Scope Mode Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
               {/* Option A: All Menu Items */}
@@ -1259,12 +1279,12 @@ export function LoyaltyRuleStep3View() {
                     : "bg-[#fdf8f7] hover:bg-[#faf2ee] border border-[#e7e5e4]"
                 }`}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center flex-wrap gap-1.5 min-w-0 flex-1">
                     <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
                       All Menu Items
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-white text-[#7a716b] text-[9px] uppercase font-bold tracking-wider border border-[#e7e5e4]">
+                    <span className="px-2 py-0.5 rounded bg-white text-[#7a716b] text-[9px] uppercase font-bold tracking-wider border border-[#e7e5e4] whitespace-nowrap shrink-0">
                       Full Catalog ({totalCatalogCount} Items)
                     </span>
                   </div>
@@ -1273,7 +1293,7 @@ export function LoyaltyRuleStep3View() {
                     name="menu_scope"
                     checked={menuScopeMode === "all"}
                     onChange={() => setMenuScopeMode("all")}
-                    className="text-[#0c0a09] focus:ring-0"
+                    className="mt-0.5 shrink-0 text-[#0c0a09] focus:ring-0"
                   />
                 </div>
                 <p className="text-xs text-[#5e5e5e] mt-2 leading-relaxed">
@@ -1290,13 +1310,13 @@ export function LoyaltyRuleStep3View() {
                     : "bg-[#fdf8f7] hover:bg-[#faf2ee] border border-[#e7e5e4]"
                 }`}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center flex-wrap gap-1.5 min-w-0 flex-1">
                     <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
                       Selected Categories
                     </span>
                     {menuScopeMode === "categories" && (
-                      <span className="px-1.5 py-0.5 rounded bg-[#0c0a09] text-white text-[9px] uppercase font-bold tracking-wider">
+                      <span className="px-2 py-0.5 rounded bg-[#0c0a09] text-white text-[9px] uppercase font-bold tracking-wider whitespace-nowrap shrink-0">
                         Active Selection
                       </span>
                     )}
@@ -1306,7 +1326,7 @@ export function LoyaltyRuleStep3View() {
                     name="menu_scope"
                     checked={menuScopeMode === "categories"}
                     onChange={() => setMenuScopeMode("categories")}
-                    className="text-[#0c0a09] focus:ring-0"
+                    className="mt-0.5 shrink-0 text-[#0c0a09] focus:ring-0"
                   />
                 </div>
                 <p className="text-xs text-[#5e5e5e] mt-1 mb-2 leading-relaxed">
@@ -1315,7 +1335,9 @@ export function LoyaltyRuleStep3View() {
                 </p>
                 <div className="flex flex-wrap gap-1">
                   {categoryCounts.map((cat) => {
-                    const isSelected = activeSelectedCategories.includes(cat.name);
+                    const isSelected = activeSelectedCategories.includes(
+                      cat.name,
+                    );
                     return (
                       <span
                         key={cat.name}
@@ -1346,7 +1368,8 @@ export function LoyaltyRuleStep3View() {
                       check_circle
                     </span>
                     <span className="text-[10px] uppercase font-bold tracking-wider">
-                      {activeSelectedCategories.length} of {categoryCounts.length} Categories Selected
+                      {activeSelectedCategories.length} of{" "}
+                      {categoryCounts.length} Categories Selected
                     </span>
                   </div>
                 )}
@@ -1361,13 +1384,13 @@ export function LoyaltyRuleStep3View() {
                     : "bg-[#fdf8f7] hover:bg-[#faf2ee] border border-[#e7e5e4]"
                 }`}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center flex-wrap gap-1.5 min-w-0 flex-1">
                     <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
                       Selected Food Items
                     </span>
                     {menuScopeMode === "items" && (
-                      <span className="px-1.5 py-0.5 rounded bg-[#0c0a09] text-white text-[9px] uppercase font-bold tracking-wider">
+                      <span className="px-2 py-0.5 rounded bg-[#0c0a09] text-white text-[9px] uppercase font-bold tracking-wider whitespace-nowrap shrink-0">
                         Active Selection
                       </span>
                     )}
@@ -1377,7 +1400,7 @@ export function LoyaltyRuleStep3View() {
                     name="menu_scope"
                     checked={menuScopeMode === "items"}
                     onChange={() => setMenuScopeMode("items")}
-                    className="text-[#0c0a09] focus:ring-0"
+                    className="mt-0.5 shrink-0 text-[#0c0a09] focus:ring-0"
                   />
                 </div>
                 <p className="text-xs text-[#5e5e5e] mt-2 leading-relaxed">
@@ -1404,13 +1427,13 @@ export function LoyaltyRuleStep3View() {
                     : "bg-[#fdf8f7] hover:bg-[#faf2ee] border border-[#e7e5e4]"
                 }`}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center flex-wrap gap-1.5 min-w-0 flex-1">
                     <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
                       All Items Except Selected
                     </span>
                     {menuScopeMode === "exclude_items" && (
-                      <span className="px-1.5 py-0.5 rounded bg-[#0c0a09] text-white text-[9px] uppercase font-bold tracking-wider">
+                      <span className="px-2 py-0.5 rounded bg-[#0c0a09] text-white text-[9px] uppercase font-bold tracking-wider whitespace-nowrap shrink-0">
                         Active Selection
                       </span>
                     )}
@@ -1420,7 +1443,7 @@ export function LoyaltyRuleStep3View() {
                     name="menu_scope"
                     checked={menuScopeMode === "exclude_items"}
                     onChange={() => setMenuScopeMode("exclude_items")}
-                    className="text-[#0c0a09] focus:ring-0"
+                    className="mt-0.5 shrink-0 text-[#0c0a09] focus:ring-0"
                   />
                 </div>
                 <p className="text-xs text-[#5e5e5e] mt-2 leading-relaxed">
@@ -1432,14 +1455,14 @@ export function LoyaltyRuleStep3View() {
                     block
                   </span>
                   <span className="text-[10px] uppercase font-bold tracking-wider">
-                    {menuScopeMode === "exclude_items" && selectedItems.length > 0
+                    {menuScopeMode === "exclude_items" &&
+                    selectedItems.length > 0
                       ? `${selectedItems.length} Items Excluded (${Math.max(0, totalCatalogCount - selectedItems.length)} Eligible)`
                       : `0 Items Excluded (${totalCatalogCount} Eligible)`}
                   </span>
                 </div>
               </label>
             </div>
-
             {/* Category Selector Sub-Panel (when categories mode is active) */}
             {menuScopeMode === "categories" && (
               <div className="p-4 rounded-xl bg-[#faf2ee]/50 border border-[#e7e5e4] flex flex-col gap-3.5">
@@ -1449,7 +1472,8 @@ export function LoyaltyRuleStep3View() {
                       Select Eligible Categories
                     </h4>
                     <p className="text-xs text-[#5e5e5e]">
-                      Only orders containing items from these categories will earn points.
+                      Only orders containing items from these categories will
+                      earn points.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1473,7 +1497,9 @@ export function LoyaltyRuleStep3View() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
                   {categoryCounts.map((cat) => {
-                    const isSelected = activeSelectedCategories.includes(cat.name);
+                    const isSelected = activeSelectedCategories.includes(
+                      cat.name,
+                    );
                     return (
                       <button
                         key={cat.name}
@@ -1486,14 +1512,18 @@ export function LoyaltyRuleStep3View() {
                         }`}
                       >
                         <div className="flex flex-col">
-                          <span className="text-xs font-bold leading-tight">{cat.name}</span>
+                          <span className="text-xs font-bold leading-tight">
+                            {cat.name}
+                          </span>
                           <span className="text-[10px] text-[#7a716b] font-medium mt-0.5">
                             {cat.count} {cat.count === 1 ? "item" : "items"}
                           </span>
                         </div>
                         <div
                           className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                            isSelected ? "bg-[#0c0a09] text-white" : "border border-[#e7e5e4]"
+                            isSelected
+                              ? "bg-[#0c0a09] text-white"
+                              : "border border-[#e7e5e4]"
                           }`}
                         >
                           {isSelected && (
@@ -1511,7 +1541,8 @@ export function LoyaltyRuleStep3View() {
                   <span className="text-[#5e5e5e]">
                     Active Categories:{" "}
                     <strong className="text-[#0c0a09]">
-                      {activeSelectedCategories.length} of {categoryCounts.length}
+                      {activeSelectedCategories.length} of{" "}
+                      {categoryCounts.length}
                     </strong>
                   </span>
                   <span className="text-[#0c0a09] font-semibold">
@@ -1523,7 +1554,6 @@ export function LoyaltyRuleStep3View() {
                 </div>
               </div>
             )}
-
             {/* Food Items Selector Sub-Panel (when items or exclude_items mode is active) */}
             {(menuScopeMode === "items" ||
               menuScopeMode === "exclude_items") && (
@@ -1686,7 +1716,8 @@ export function LoyaltyRuleStep3View() {
                   </span>
                 </div>
               </div>
-            )}          </div>
+            )}{" "}
+          </div>
 
           {/* Section 5: Which Bill Amount Counts? */}
           <div className="bg-white rounded-xl p-5 sm:p-6 shadow-xs border border-[#e7e5e4] flex flex-col gap-4">
@@ -1815,7 +1846,7 @@ export function LoyaltyRuleStep3View() {
           {/* Action Navigation Footer */}
           <div className="flex items-center justify-between pt-2">
             <Link
-              href="/marketplace/loyalty/create?step=2"
+              href={getStepUrl(2)}
               onClick={() => {
                 saveDraftToBackend(3);
               }}

@@ -2222,11 +2222,116 @@ postpaidOrderRequests: defineTable({
     conditions: v.optional(v.any()),
     limits: v.optional(v.any()),
     currentStep: v.number(),
-    status: v.union(v.literal("draft"), v.literal("active"), v.literal("archived")),
+    status: v.union(v.literal("draft"), v.literal("active"), v.literal("scheduled"), v.literal("paused"), v.literal("archived")),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_org", ["organizationId"])
+    .index("by_status", ["status"]),
+
+  loyalty_members: defineTable({
+    organizationId: v.id("organizations"),
+    phone: v.string(),
+    customerName: v.optional(v.string()),
+    currentBalance: v.number(),
+    totalEarned: v.number(),
+    totalRedeemed: v.number(),
+    tier: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_org", ["organizationId"]),
+
+  loyalty_ledger: defineTable({
+    organizationId: v.id("organizations"),
+    orderId: v.optional(v.id("orders")),
+    phone: v.string(),
+    type: v.union(v.literal("earn"), v.literal("burn"), v.literal("adjustment"), v.literal("bonus")),
+    points: v.number(),
+    currencyValue: v.optional(v.number()),
+    ruleId: v.optional(v.id("loyalty_rules")),
+    ruleName: v.optional(v.string()),
+    burnRewardId: v.optional(v.id("loyalty_burn_rewards")),
+    burnRewardTitle: v.optional(v.string()),
+    burnCategory: v.optional(v.string()),
+    balanceAfter: v.number(),
+    notes: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_order", ["orderId"])
+    .index("by_org", ["organizationId"])
+    .index("by_burn_reward", ["burnRewardId"]),
+
+  loyalty_burn_rewards: defineTable({
+    organizationId: v.id("organizations"),
+    title: v.string(),
+    description: v.optional(v.string()),
+    badgeLabel: v.optional(v.string()),
+    passTheme: v.optional(
+      v.union(
+        v.literal("noir"),
+        v.literal("amber"),
+        v.literal("emerald"),
+        v.literal("navy")
+      )
+    ),
+    rewardCategory: v.union(
+      v.literal("item_redemption"),
+      v.literal("discount_reward")
+    ),
+    // Item Redemption fields (Screen 2)
+    itemSelectionMode: v.optional(
+      v.union(
+        v.literal("specific_item"),
+        v.literal("from_category"),
+        v.literal("multi_choice_bundle")
+      )
+    ),
+    selectedItemIds: v.optional(v.array(v.string())),
+    selectedCategoryNames: v.optional(v.array(v.string())),
+    bundlePickCount: v.optional(v.number()),
+    visualAssetSource: v.optional(
+      v.union(v.literal("pos_item_photo"), v.literal("custom_banner"))
+    ),
+    customAssetUrl: v.optional(v.string()),
+    // Discount Reward fields (Screens 3 & 4)
+    discountMode: v.optional(
+      v.union(v.literal("percentage"), v.literal("flat"))
+    ),
+    discountValue: v.optional(v.number()),
+    hasMaxCap: v.optional(v.boolean()),
+    maxDiscountCap: v.optional(v.number()),
+    minSpendAmount: v.optional(v.number()),
+    discountScope: v.optional(
+      v.union(v.literal("entire_folio"), v.literal("specific_categories"))
+    ),
+    eligibleCategories: v.optional(v.array(v.string())),
+    // Steps 2-6 & Screen 1 Cap/Schedule fields
+    pointsCost: v.optional(v.number()),
+    currentStep: v.number(),
+    status: v.union(
+      v.literal("draft"),
+      v.literal("active"),
+      v.literal("scheduled"),
+      v.literal("paused"),
+      v.literal("ended"),
+      v.literal("archived")
+    ),
+    unlimitedClaims: v.optional(v.boolean()),
+    maxTotalClaims: v.optional(v.number()),
+    resetCadence: v.optional(v.string()),
+    scheduledStartAt: v.optional(v.number()),
+    scheduledEndAt: v.optional(v.number()),
+    audienceSegment: v.optional(v.string()),
+    limits: v.optional(v.any()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    archivedAt: v.optional(v.number()),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_status", ["organizationId", "status"])
     .index("by_status", ["status"]),
 
 }, { schemaValidation: false });

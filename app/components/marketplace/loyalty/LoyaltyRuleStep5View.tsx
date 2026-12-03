@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
@@ -10,7 +10,10 @@ import {
   getCountryMaster,
   getTimezoneForCountry,
 } from "@/lib/constants/countries";
-import { useLoyaltyWizard } from "./LoyaltyWizardContext";
+import {
+  useLoyaltyWizard,
+  clearLoyaltyWizardDraftStorage,
+} from "./LoyaltyWizardContext";
 import { TimePickerInput } from "./TimePickerInput";
 import { formatIsoToCountryDate } from "./DatePickerInput";
 
@@ -20,6 +23,7 @@ export function LoyaltyRuleStep5View() {
     state: wizardState,
     updateState: updateWizardState,
     saveDraftToBackend,
+    getStepUrl,
   } = useLoyaltyWizard();
 
   const [isSaving, setIsSaving] = useState(false);
@@ -51,35 +55,159 @@ export function LoyaltyRuleStep5View() {
     [countryCode],
   );
   const timezoneLabel = countryMaster?.timezones?.[0]?.label || defaultTz;
+  const storeTimeZoneIana = useMemo(() => {
+    const raw =
+      (activeOrg as any)?.organizationTimeZone || defaultTz || "Asia/Kolkata";
+    return raw.includes("/") ? raw.split(" ")[0] : "Asia/Kolkata";
+  }, [activeOrg, defaultTz]);
+
+  const getStoreNowParts = () => {
+    const now = new Date();
+    try {
+      const dateParts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: storeTimeZoneIana,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(now);
+      const timeStr = new Intl.DateTimeFormat("en-US", {
+        timeZone: storeTimeZoneIana,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      }).format(now);
+      const endPlus30 = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const endIso = new Intl.DateTimeFormat("en-CA", {
+        timeZone: storeTimeZoneIana,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(endPlus30);
+      return {
+        todayIso: dateParts,
+        currentTime12: timeStr,
+        defaultEndIso: endIso,
+      };
+    } catch {
+      const todayIso = now.toISOString().slice(0, 10);
+      const endPlus30 = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      return {
+        todayIso,
+        currentTime12: now.toLocaleTimeString("en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true,
+        }),
+        defaultEndIso: endPlus30.toISOString().slice(0, 10),
+      };
+    }
+  };
+
+  const storeNow = useMemo(getStoreNowParts, [storeTimeZoneIana]);
 
   // Step 5 State bindings
   const scheduleType = wizardState.scheduleType || "range";
-  const startDate = wizardState.startDate || "2026-11-20";
-  const endDate = wizardState.endDate || "2026-11-30";
-  const step5StartTime = wizardState.step5StartTime || "10:00 AM";
+  const startDate =
+    scheduleType === "immediate"
+      ? storeNow.todayIso
+      : wizardState.startDate || storeNow.todayIso;
+  const endDate = wizardState.endDate || storeNow.defaultEndIso;
+  const step5StartTime =
+    scheduleType === "immediate"
+      ? storeNow.currentTime12
+      : wizardState.step5StartTime || "10:00 AM";
   const step5EndTime = wizardState.step5EndTime || "11:59 PM";
   const unlimitedOrders = wizardState.unlimitedOrders || false;
-  const maxTotalOrders = wizardState.maxTotalOrders || 1000;
+  const maxTotalOrders = wizardState.maxTotalOrders ?? 1000;
   const unlimitedPoints = wizardState.unlimitedPoints || false;
-  const maxTotalPoints = wizardState.maxTotalPoints || 200000;
-  const customerLimitType = wizardState.customerLimitType || "multiple";
+  const maxTotalPoints = wizardState.maxTotalPoints ?? 200000;
+  const customerLimitType =
+    wizardState.customerLimitType === "once" ? "once" : "multiple";
   const ordersPerDayLimit = wizardState.ordersPerDayLimit ?? 1;
   const totalOrdersPerCustomer = wizardState.totalOrdersPerCustomer ?? 10;
   const autoActivateOnStart = wizardState.autoActivateOnStart ?? true;
 
+  // Keep Start Date & Time synced to current moment when Start Now is active
+  useEffect(() => {
+    if (scheduleType === "immediate") {
+      const fresh = getStoreNowParts();
+      const updates: Record<string, any> = {};
+      if (wizardState.startDate !== fresh.todayIso) {
+        updates.startDate = fresh.todayIso;
+      }
+      if (wizardState.step5StartTime !== fresh.currentTime12) {
+        updates.step5StartTime = fresh.currentTime12;
+      }
+      if (!wizardState.endDate || wizardState.endDate < fresh.todayIso) {
+        updates.endDate = fresh.defaultEndIso;
+      }
+      if (Object.keys(updates).length > 0) {
+        updateWizardState(updates);
+      }
+    }
+  }, [scheduleType, storeTimeZoneIana]);
+
+  const handleSelectScheduleType = (
+    nextType: "immediate" | "range" | "ongoing",
+  ) => {
+    const fresh = getStoreNowParts();
+    if (nextType === "immediate") {
+      updateWizardState({
+        scheduleType: "immediate",
+        startDate: fresh.todayIso,
+        step5StartTime: fresh.currentTime12,
+        endDate:
+          !wizardState.endDate || wizardState.endDate < fresh.todayIso
+            ? fresh.defaultEndIso
+            : wizardState.endDate,
+      });
+      return;
+    }
+    if (nextType === "range") {
+      updateWizardState({
+        scheduleType: "range",
+        startDate:
+          !wizardState.startDate || wizardState.startDate < fresh.todayIso
+            ? fresh.todayIso
+            : wizardState.startDate,
+        endDate:
+          !wizardState.endDate || wizardState.endDate < fresh.todayIso
+            ? fresh.defaultEndIso
+            : wizardState.endDate,
+      });
+      return;
+    }
+    updateWizardState({
+      scheduleType: "ongoing",
+      startDate:
+        !wizardState.startDate || wizardState.startDate < fresh.todayIso
+          ? fresh.todayIso
+          : wizardState.startDate,
+    });
+  };
+
   // Duration calculation
   const durationText = useMemo(() => {
-    if (scheduleType === "immediate") return "Active immediately upon launch";
     if (scheduleType === "ongoing") return "Runs continuously (No end date)";
-    if (!startDate || !endDate) return "Scheduled Campaign";
+    if (!startDate || !endDate) {
+      return scheduleType === "immediate"
+        ? "Active immediately upon launch"
+        : "Scheduled Campaign";
+    }
     const start = new Date(startDate).getTime();
     const end = new Date(endDate).getTime();
-    if (isNaN(start) || isNaN(end) || end < start) return "Scheduled Campaign";
+    if (isNaN(start) || isNaN(end) || end < start) {
+      return scheduleType === "immediate"
+        ? "Active immediately upon launch"
+        : "Scheduled Campaign";
+    }
     const diffDays = Math.max(
       1,
       Math.ceil((end - start) / (1000 * 60 * 60 * 24)),
     );
-    return `Runs for ${diffDays} Day${diffDays > 1 ? "s" : ""}`;
+    return scheduleType === "immediate"
+      ? `Starts now — runs for ${diffDays} Day${diffDays > 1 ? "s" : ""}`
+      : `Runs for ${diffDays} Day${diffDays > 1 ? "s" : ""}`;
   }, [scheduleType, startDate, endDate]);
 
   // Order types summary text for sidebar
@@ -98,7 +226,6 @@ export function LoyaltyRuleStep5View() {
       await saveDraftToBackend(5);
       await updateInstallationConfigMutation({
         appIdOrSlug: "prest-loyalty-rewards",
-        status: "installed",
         statusText: "Draft Rule Saved (Step 5)",
         configuration: {
           draftRule: {
@@ -107,39 +234,48 @@ export function LoyaltyRuleStep5View() {
           },
         },
       });
-      router.push("/marketplace");
+      clearLoyaltyWizardDraftStorage();
+      router.push("/marketplace/loyalty");
     } catch (err) {
       console.warn("Draft save notice:", err);
-      router.push("/marketplace");
+      router.push("/marketplace/loyalty");
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleContinue = async () => {
-    await saveDraftToBackend(5);
-    router.push("/marketplace/loyalty/create?step=6");
+    const savedRuleId = await saveDraftToBackend(5);
+    router.push(getStepUrl(6, savedRuleId));
   };
 
   return (
-    <div className="flex flex-col w-full pb-16 font-sans px-4 sm:px-6 md:px-8 lg:px-10 max-w-7xl mx-auto">
+    <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8">
       {/* Breadcrumb & Header Section */}
       <div className="flex flex-col gap-1 mb-6 pt-2">
-        <div className="flex items-center gap-1.5 text-[#7a716b] text-[10px] font-bold uppercase tracking-wider font-sans">
+        <div className="flex items-center gap-1.5 text-[#7a716b] text-[11px] font-semibold tracking-wide mb-1 font-sans">
           <Link
             href="/marketplace"
             className="hover:text-[#0c0a09] transition-colors"
           >
             Marketplace
           </Link>
-          <span>/</span>
-          <span className="hover:text-[#0c0a09] transition-colors">
-            Loyalty Engine
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+            chevron_right
           </span>
-          <span>/</span>
-          <span className="text-[#0c0a09] font-bold">Create Points Rule</span>
-          <span>/</span>
-          <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200/60 font-medium">
+          <Link
+            href="/marketplace/loyalty"
+            className="hover:text-[#0c0a09] transition-colors"
+          >
+            Loyalty &amp; Rewards
+          </Link>
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+            chevron_right
+          </span>
+          <span className="text-[#0c0a09] font-bold">
+            Create New Points Offer
+          </span>
+          <span className="ml-1 px-2 py-0.5 rounded-full bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-semibold">
             Step 5 of 6
           </span>
         </div>
@@ -150,7 +286,8 @@ export function LoyaltyRuleStep5View() {
               Create New Points Rule
             </h1>
             <p className="text-xs sm:text-sm text-[#5e5e5e] mt-1 font-sans">
-              Choose when this points offer runs and how many times customers can use it.
+              Choose when this points offer runs and how many times customers
+              can use it.
             </p>
           </div>
           <div className="hidden md:flex items-center gap-2 bg-[#faf2ee] px-3.5 py-1.5 rounded-lg border border-[#e7e5e4]">
@@ -167,7 +304,7 @@ export function LoyaltyRuleStep5View() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
           {/* Step 1 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=1"
+            href={getStepUrl(1)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -187,7 +324,7 @@ export function LoyaltyRuleStep5View() {
 
           {/* Step 2 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=2"
+            href={getStepUrl(2)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -207,7 +344,7 @@ export function LoyaltyRuleStep5View() {
 
           {/* Step 3 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=3"
+            href={getStepUrl(3)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -227,7 +364,7 @@ export function LoyaltyRuleStep5View() {
 
           {/* Step 4 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=4"
+            href={getStepUrl(4)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -315,7 +452,7 @@ export function LoyaltyRuleStep5View() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
               {/* Option 1: Start Now */}
               <label
-                onClick={() => updateWizardState({ scheduleType: "immediate" })}
+                onClick={() => handleSelectScheduleType("immediate")}
                 className={`cursor-pointer flex items-start gap-3 p-3.5 rounded-xl border transition-all ${
                   scheduleType === "immediate"
                     ? "border-[#0c0a09] bg-[#faf2ee] shadow-2xs"
@@ -326,7 +463,7 @@ export function LoyaltyRuleStep5View() {
                   type="radio"
                   name="schedule_type"
                   checked={scheduleType === "immediate"}
-                  onChange={() => updateWizardState({ scheduleType: "immediate" })}
+                  onChange={() => handleSelectScheduleType("immediate")}
                   className="mt-0.5 accent-[#0c0a09] w-4 h-4 cursor-pointer"
                 />
                 <div>
@@ -341,7 +478,7 @@ export function LoyaltyRuleStep5View() {
 
               {/* Option 2: Choose Start & End Dates */}
               <label
-                onClick={() => updateWizardState({ scheduleType: "range" })}
+                onClick={() => handleSelectScheduleType("range")}
                 className={`cursor-pointer flex items-start gap-3 p-3.5 rounded-xl border transition-all ${
                   scheduleType === "range"
                     ? "border-[#0c0a09] bg-[#faf2ee] shadow-2xs"
@@ -352,7 +489,7 @@ export function LoyaltyRuleStep5View() {
                   type="radio"
                   name="schedule_type"
                   checked={scheduleType === "range"}
-                  onChange={() => updateWizardState({ scheduleType: "range" })}
+                  onChange={() => handleSelectScheduleType("range")}
                   className="mt-0.5 accent-[#0c0a09] w-4 h-4 cursor-pointer"
                 />
                 <div>
@@ -367,7 +504,7 @@ export function LoyaltyRuleStep5View() {
 
               {/* Option 3: No End Date */}
               <label
-                onClick={() => updateWizardState({ scheduleType: "ongoing" })}
+                onClick={() => handleSelectScheduleType("ongoing")}
                 className={`cursor-pointer flex items-start gap-3 p-3.5 rounded-xl border transition-all ${
                   scheduleType === "ongoing"
                     ? "border-[#0c0a09] bg-[#faf2ee] shadow-2xs"
@@ -378,7 +515,7 @@ export function LoyaltyRuleStep5View() {
                   type="radio"
                   name="schedule_type"
                   checked={scheduleType === "ongoing"}
-                  onChange={() => updateWizardState({ scheduleType: "ongoing" })}
+                  onChange={() => handleSelectScheduleType("ongoing")}
                   className="mt-0.5 accent-[#0c0a09] w-4 h-4 cursor-pointer"
                 />
                 <div>
@@ -395,7 +532,7 @@ export function LoyaltyRuleStep5View() {
             {/* Date & Time Pickers Grid */}
             <div className="p-4 sm:p-5 rounded-xl bg-[#faf2ee] border border-[#e7e5e4] flex flex-col gap-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Start Date & Time */}
+                {/* Start Date & Time (Locked to current date/time when Start Now is selected) */}
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#7a716b]">
                     Start Date &amp; Time
@@ -405,15 +542,17 @@ export function LoyaltyRuleStep5View() {
                       <input
                         type="date"
                         value={startDate}
+                        disabled={scheduleType === "immediate"}
                         onChange={(e) =>
                           updateWizardState({ startDate: e.target.value })
                         }
-                        className="w-full bg-white border border-[#e7e5e4] text-[#0c0a09] font-medium text-xs sm:text-sm px-3 py-2 rounded-lg shadow-2xs focus:outline-none focus:border-[#0c0a09] transition-all cursor-pointer"
+                        className="w-full bg-white border border-[#e7e5e4] text-[#0c0a09] font-medium text-xs sm:text-sm px-3 py-2 rounded-lg shadow-2xs focus:outline-none focus:border-[#0c0a09] transition-all cursor-pointer disabled:opacity-75 disabled:bg-stone-100 disabled:cursor-not-allowed"
                       />
                     </div>
                     <div className="w-32">
                       <TimePickerInput
                         value={step5StartTime}
+                        disabled={scheduleType === "immediate"}
                         onChange={(val) =>
                           updateWizardState({ step5StartTime: val })
                         }
@@ -422,11 +561,13 @@ export function LoyaltyRuleStep5View() {
                     </div>
                   </div>
                   <span className="text-[11px] text-[#5e5e5e]">
-                    Timezone: {timezoneLabel}
+                    {scheduleType === "immediate"
+                      ? `Live Now • Timezone: ${timezoneLabel}`
+                      : `Timezone: ${timezoneLabel}`}
                   </span>
                 </div>
 
-                {/* End Date & Time (Enabled if scheduleType is range) */}
+                {/* End Date & Time (Enabled unless No End Date / ongoing is selected) */}
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#7a716b]">
                     End Date &amp; Time
@@ -436,7 +577,8 @@ export function LoyaltyRuleStep5View() {
                       <input
                         type="date"
                         value={endDate}
-                        disabled={scheduleType !== "range"}
+                        min={startDate}
+                        disabled={scheduleType === "ongoing"}
                         onChange={(e) =>
                           updateWizardState({ endDate: e.target.value })
                         }
@@ -446,7 +588,7 @@ export function LoyaltyRuleStep5View() {
                     <div className="w-32">
                       <TimePickerInput
                         value={step5EndTime}
-                        disabled={scheduleType !== "range"}
+                        disabled={scheduleType === "ongoing"}
                         onChange={(val) =>
                           updateWizardState({ step5EndTime: val })
                         }
@@ -521,7 +663,9 @@ export function LoyaltyRuleStep5View() {
                         id="unlimited_orders"
                         checked={unlimitedOrders}
                         onChange={(e) =>
-                          updateWizardState({ unlimitedOrders: e.target.checked })
+                          updateWizardState({
+                            unlimitedOrders: e.target.checked,
+                          })
                         }
                         className="accent-[#0c0a09] w-3.5 h-3.5 cursor-pointer rounded"
                       />
@@ -543,11 +687,21 @@ export function LoyaltyRuleStep5View() {
                     disabled={unlimitedOrders}
                     value={unlimitedOrders ? "" : maxTotalOrders}
                     placeholder={unlimitedOrders ? "Unlimited" : "1,000"}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateWizardState({
-                        maxTotalOrders: Math.max(0, parseInt(e.target.value, 10) || 0),
-                      })
-                    }
+                        maxTotalOrders:
+                          v === "" ? "" : Math.max(0, parseInt(v, 10) || 0),
+                      });
+                    }}
+                    onBlur={() => {
+                      if (
+                        !unlimitedOrders &&
+                        (maxTotalOrders === "" || isNaN(Number(maxTotalOrders)))
+                      ) {
+                        updateWizardState({ maxTotalOrders: 1000 });
+                      }
+                    }}
                     className="w-full bg-white border border-[#e7e5e4] text-[#0c0a09] font-bold text-xs sm:text-sm px-3 py-2 rounded-lg shadow-2xs focus:outline-none focus:border-[#0c0a09] transition-all disabled:bg-stone-100 disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                   <span className="absolute right-3 top-2.5 text-[10px] uppercase font-bold tracking-wider text-[#7a716b] pointer-events-none">
@@ -569,7 +723,9 @@ export function LoyaltyRuleStep5View() {
                         id="unlimited_points"
                         checked={unlimitedPoints}
                         onChange={(e) =>
-                          updateWizardState({ unlimitedPoints: e.target.checked })
+                          updateWizardState({
+                            unlimitedPoints: e.target.checked,
+                          })
                         }
                         className="accent-[#0c0a09] w-3.5 h-3.5 cursor-pointer rounded"
                       />
@@ -591,11 +747,21 @@ export function LoyaltyRuleStep5View() {
                     disabled={unlimitedPoints}
                     value={unlimitedPoints ? "" : maxTotalPoints}
                     placeholder={unlimitedPoints ? "Unlimited" : "200,000"}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateWizardState({
-                        maxTotalPoints: Math.max(0, parseInt(e.target.value, 10) || 0),
-                      })
-                    }
+                        maxTotalPoints:
+                          v === "" ? "" : Math.max(0, parseInt(v, 10) || 0),
+                      });
+                    }}
+                    onBlur={() => {
+                      if (
+                        !unlimitedPoints &&
+                        (maxTotalPoints === "" || isNaN(Number(maxTotalPoints)))
+                      ) {
+                        updateWizardState({ maxTotalPoints: 200000 });
+                      }
+                    }}
                     className="w-full bg-white border border-[#e7e5e4] text-[#0c0a09] font-bold text-xs sm:text-sm px-3 py-2 rounded-lg shadow-2xs focus:outline-none focus:border-[#0c0a09] transition-all disabled:bg-stone-100 disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                   <span className="absolute right-3 top-2.5 text-[10px] uppercase font-bold tracking-wider text-[#7a716b] pointer-events-none">
@@ -610,7 +776,8 @@ export function LoyaltyRuleStep5View() {
                 autorenew
               </span>
               <span className="text-xs">
-                This offer will automatically pause if the total points or orders limit is reached.
+                This offer will automatically pause if the total points or
+                orders limit is reached.
               </span>
             </div>
           </div>
@@ -637,7 +804,8 @@ export function LoyaltyRuleStep5View() {
                   </h2>
                 </div>
                 <p className="text-xs sm:text-sm text-[#5e5e5e] mt-0.5">
-                  Control how many times a single customer can earn points from this offer.
+                  Control how many times a single customer can earn points from
+                  this offer.
                 </p>
               </div>
             </div>
@@ -657,7 +825,9 @@ export function LoyaltyRuleStep5View() {
                     type="radio"
                     name="customer_limit"
                     checked={customerLimitType === "once"}
-                    onChange={() => updateWizardState({ customerLimitType: "once" })}
+                    onChange={() =>
+                      updateWizardState({ customerLimitType: "once" })
+                    }
                     className="accent-[#0c0a09] w-4 h-4 cursor-pointer"
                   />
                   <span className="text-xs sm:text-sm font-semibold text-[#0c0a09]">
@@ -671,7 +841,9 @@ export function LoyaltyRuleStep5View() {
 
               {/* Radio 2: Multiple */}
               <label
-                onClick={() => updateWizardState({ customerLimitType: "multiple" })}
+                onClick={() =>
+                  updateWizardState({ customerLimitType: "multiple" })
+                }
                 className={`cursor-pointer flex items-center justify-between p-3.5 rounded-xl border transition-all ${
                   customerLimitType === "multiple"
                     ? "border-[#0c0a09] bg-[#faf2ee] shadow-2xs"
@@ -683,7 +855,9 @@ export function LoyaltyRuleStep5View() {
                     type="radio"
                     name="customer_limit"
                     checked={customerLimitType === "multiple"}
-                    onChange={() => updateWizardState({ customerLimitType: "multiple" })}
+                    onChange={() =>
+                      updateWizardState({ customerLimitType: "multiple" })
+                    }
                     className="accent-[#0c0a09] w-4 h-4 cursor-pointer"
                   />
                   <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
@@ -694,36 +868,10 @@ export function LoyaltyRuleStep5View() {
                   Great for regular spending offers
                 </span>
               </label>
-
-              {/* Radio 3: Custom */}
-              <label
-                onClick={() => updateWizardState({ customerLimitType: "custom" })}
-                className={`cursor-pointer flex items-center justify-between p-3.5 rounded-xl border transition-all ${
-                  customerLimitType === "custom"
-                    ? "border-[#0c0a09] bg-[#faf2ee] shadow-2xs"
-                    : "border-[#e7e5e4] bg-white hover:bg-[#faf2ee]/40"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <input
-                    type="radio"
-                    name="customer_limit"
-                    checked={customerLimitType === "custom"}
-                    onChange={() => updateWizardState({ customerLimitType: "custom" })}
-                    className="accent-[#0c0a09] w-4 h-4 cursor-pointer"
-                  />
-                  <span className="text-xs sm:text-sm font-semibold text-[#0c0a09]">
-                    Custom limit per customer
-                  </span>
-                </div>
-                <span className="text-[11px] text-[#5e5e5e]">
-                  Tier-specific rules &amp; VIP exceptions
-                </span>
-              </label>
             </div>
 
-            {/* Sub-controls for Multiple/Custom */}
-            {customerLimitType !== "once" && (
+            {/* Sub-controls for Multiple */}
+            {customerLimitType === "multiple" && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-[#faf2ee] border border-[#e7e5e4]">
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
@@ -780,7 +928,9 @@ export function LoyaltyRuleStep5View() {
                       <option value="10">10 times during this offer</option>
                       <option value="5">5 times during this offer</option>
                       <option value="3">3 times during this offer</option>
-                      <option value="unlimited">Unlimited during this offer</option>
+                      <option value="unlimited">
+                        Unlimited during this offer
+                      </option>
                     </select>
                     <span className="material-symbols-outlined absolute right-2.5 top-2.5 text-[#7a716b] text-[18px] pointer-events-none">
                       expand_more
@@ -808,7 +958,9 @@ export function LoyaltyRuleStep5View() {
                     Status when saved:
                   </h3>
                   <span className="bg-[#0c0a09] text-white text-[9.5px] uppercase font-bold tracking-wider px-2 py-0.5 rounded">
-                    {scheduleType === "immediate" ? "ACTIVE IMMEDIATELY" : "SCHEDULED"}
+                    {scheduleType === "immediate"
+                      ? "ACTIVE IMMEDIATELY"
+                      : "SCHEDULED"}
                   </span>
                 </div>
                 <p className="text-[11px] text-[#5e5e5e] mt-0.5">
@@ -832,7 +984,9 @@ export function LoyaltyRuleStep5View() {
                 className="w-4 h-4 accent-[#0c0a09] rounded cursor-pointer"
               />
               <span className="text-xs font-semibold text-[#0c0a09]">
-                Start offer automatically on {formatIsoToCountryDate(startDate, countryCode)} at {step5StartTime}
+                Start offer automatically on{" "}
+                {formatIsoToCountryDate(startDate, countryCode)} at{" "}
+                {step5StartTime}
               </span>
             </label>
           </div>
@@ -840,7 +994,7 @@ export function LoyaltyRuleStep5View() {
           {/* Bottom Navigation Tier */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
             <Link
-              href="/marketplace/loyalty/create?step=4"
+              href={getStepUrl(4)}
               className="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-white border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#faf2ee] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-2xs transition-colors"
             >
               <span className="material-symbols-outlined text-[18px]">
@@ -961,12 +1115,12 @@ export function LoyaltyRuleStep5View() {
                   <p className="text-xs font-bold text-[#0c0a09] mt-0.5">
                     {unlimitedOrders
                       ? "Unlimited orders"
-                      : `${maxTotalOrders.toLocaleString()} orders max`}
+                      : `${(Number(maxTotalOrders) || 0).toLocaleString()} orders max`}
                   </p>
                   <p className="text-[11px] text-[#5e5e5e]">
                     {unlimitedPoints
                       ? "Unlimited Points total budget"
-                      : `${maxTotalPoints.toLocaleString()} Points total budget`}
+                      : `${(Number(maxTotalPoints) || 0).toLocaleString()} Points total budget`}
                   </p>
                 </div>
               </div>
@@ -1025,8 +1179,9 @@ export function LoyaltyRuleStep5View() {
                 info
               </span>
               <p className="text-[11px] text-[#5e5e5e] leading-relaxed">
-                <strong className="text-[#0c0a09] font-medium">Note:</strong> Global
-                points expiration (90 days) applies to balances and is managed in{" "}
+                <strong className="text-[#0c0a09] font-medium">Note:</strong>{" "}
+                Global points expiration (90 days) applies to balances and is
+                managed in{" "}
                 <Link
                   href="/marketplace/loyalty"
                   className="text-[#0c0a09] underline font-medium"
@@ -1051,4 +1206,3 @@ export function LoyaltyRuleStep5View() {
     </div>
   );
 }
-

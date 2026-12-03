@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
@@ -10,13 +10,22 @@ import {
   getCountryMaster,
   getTimezoneForCountry,
 } from "@/lib/constants/countries";
-import { useLoyaltyWizard } from "./LoyaltyWizardContext";
+import {
+  useLoyaltyWizard,
+  clearLoyaltyWizardDraftStorage,
+  deriveEffectiveMinOrderSpend,
+} from "./LoyaltyWizardContext";
+import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 import { formatIsoToCountryDate } from "./DatePickerInput";
 
 export function LoyaltyRuleStep6View() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const ruleIdParam = searchParams?.get("ruleId") || searchParams?.get("id");
   const {
     state: wizardState,
+    activeRuleId,
+    getStepUrl,
     saveDraftToBackend,
     resetState,
   } = useLoyaltyWizard();
@@ -24,10 +33,13 @@ export function LoyaltyRuleStep6View() {
   const [isSaving, setIsSaving] = useState(false);
   const [isActivating, setIsActivating] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [activationError, setActivationError] = useState<string | null>(null);
 
   // Convex Queries and Mutations
   const organizations = useQuery(api.organizations.list);
-  const activateRuleMutation = useMutation((api.loyalty as any).activateLoyaltyRule);
+  const activateRuleMutation = useMutation(
+    (api.loyalty as any).activateLoyaltyRule,
+  );
   const updateInstallationConfigMutation = useMutation(
     api.marketplace.updateInstallationConfig,
   );
@@ -42,6 +54,7 @@ export function LoyaltyRuleStep6View() {
   );
   const currencySymbol = currencyInfo.symbol || "₹";
   const currencyCode = currencyInfo.code || currencyInfo.currencyCode || "INR";
+  const master = useLoyaltyMasterSettings(activeOrg?._id);
   const countryCode = currencyInfo.countryCode || "IN";
 
   const countryMaster = useMemo(
@@ -59,8 +72,10 @@ export function LoyaltyRuleStep6View() {
   const ruleName = wizardState.ruleName || "High Value Order Bonus";
   const ruleDescription =
     wizardState.ruleDescription ||
-    "Give customers 200 points when they spend ₹2,000 or more.";
+    `Give customers 200 points when they spend ${currencySymbol}2,000 or more.`;
   const customerSegment = wizardState.customerSegment || "all";
+
+  const selectedCustomerPhones = wizardState.selectedCustomerPhones || [];
 
   // Customer segment descriptive label
   const segmentLabel = useMemo(() => {
@@ -72,24 +87,35 @@ export function LoyaltyRuleStep6View() {
       case "loyalty_members":
         return "Loyalty program members";
       case "selected_custom":
-        return "Custom targeted guest segment";
+        return selectedCustomerPhones.length > 0
+          ? `Selected Customers (${selectedCustomerPhones.length} chosen)`
+          : "Selected Customers (None chosen)";
       case "all":
       default:
         return "Everyone (Walk-in & registered diners)";
     }
-  }, [customerSegment]);
+  }, [customerSegment, selectedCustomerPhones]);
 
   // Spending levels
   const tiers = useMemo(() => {
-    if (wizardState.actionType === "special-days" && wizardState.specialDaysTiers?.length) {
+    if (
+      wizardState.actionType === "special-days" &&
+      wizardState.specialDaysTiers?.length
+    ) {
       return wizardState.specialDaysTiers;
     }
-    return wizardState.amountTiers || [
-      { id: "tier-1", minAmount: 1000, points: 100 },
-      { id: "tier-2", minAmount: 2000, points: 200 },
-      { id: "tier-3", minAmount: 3000, points: 300 },
-    ];
-  }, [wizardState.actionType, wizardState.specialDaysTiers, wizardState.amountTiers]);
+    return (
+      wizardState.amountTiers || [
+        { id: "tier-1", minAmount: 1000, points: 100 },
+        { id: "tier-2", minAmount: 2000, points: 200 },
+        { id: "tier-3", minAmount: 3000, points: 300 },
+      ]
+    );
+  }, [
+    wizardState.actionType,
+    wizardState.specialDaysTiers,
+    wizardState.amountTiers,
+  ]);
 
   // Scope parameters
   const orderTypesList = useMemo(() => {
@@ -145,7 +171,14 @@ export function LoyaltyRuleStep6View() {
       return `Starts ${formatIsoToCountryDate(startDate, countryCode)}, ${step5StartTime} (Continuous)`;
     }
     return `${formatIsoToCountryDate(startDate, countryCode)}, ${step5StartTime} – ${formatIsoToCountryDate(endDate, countryCode)}, ${step5EndTime}`;
-  }, [scheduleType, startDate, endDate, step5StartTime, step5EndTime, countryCode]);
+  }, [
+    scheduleType,
+    startDate,
+    endDate,
+    step5StartTime,
+    step5EndTime,
+    countryCode,
+  ]);
 
   const customerLimitSummary = useMemo(() => {
     if (customerLimitType === "once") {
@@ -166,9 +199,13 @@ export function LoyaltyRuleStep6View() {
   const scenarios = useMemo(() => {
     const calcPoints = (billAmount: number) => {
       // Find highest qualifying tier
-      const sorted = [...tiers].sort((a, b) => b.minAmount - a.minAmount);
-      const matched = sorted.find((t) => billAmount >= t.minAmount);
-      return matched ? matched.points : 0;
+      const sorted = [...tiers].sort(
+        (a, b) => (Number(b.minAmount) || 0) - (Number(a.minAmount) || 0),
+      );
+      const matched = sorted.find(
+        (t) => billAmount >= (Number(t.minAmount) || 0),
+      );
+      return matched ? Number(matched.points) || 0 : 0;
     };
 
     return [
@@ -197,7 +234,6 @@ export function LoyaltyRuleStep6View() {
       await saveDraftToBackend(6);
       await updateInstallationConfigMutation({
         appIdOrSlug: "prest-loyalty-rewards",
-        status: "installed",
         statusText: "Draft Rule Saved (Step 6)",
         configuration: {
           draftRule: {
@@ -206,10 +242,11 @@ export function LoyaltyRuleStep6View() {
           },
         },
       });
-      router.push("/marketplace");
+      clearLoyaltyWizardDraftStorage();
+      router.push("/marketplace/loyalty");
     } catch (err) {
       console.warn("Draft save notice:", err);
-      router.push("/marketplace");
+      router.push("/marketplace/loyalty");
     } finally {
       setIsSaving(false);
     }
@@ -217,8 +254,22 @@ export function LoyaltyRuleStep6View() {
 
   const handleActivateRule = async () => {
     try {
+      setActivationError(null);
       setIsActivating(true);
-      await activateRuleMutation({
+      const targetRuleId =
+        (ruleIdParam &&
+        typeof ruleIdParam === "string" &&
+        ruleIdParam.length > 10
+          ? ruleIdParam
+          : null) ||
+        (activeRuleId &&
+        typeof activeRuleId === "string" &&
+        activeRuleId.length > 10
+          ? activeRuleId
+          : null);
+
+      const activateRes = await activateRuleMutation({
+        ruleId: targetRuleId ? (targetRuleId as any) : undefined,
         ruleData: {
           ruleName: wizardState.ruleName,
           description: wizardState.ruleDescription,
@@ -260,11 +311,12 @@ export function LoyaltyRuleStep6View() {
             },
           },
           conditions: {
-            minOrderSpend: wizardState.minOrderSpend,
+            minOrderSpend: deriveEffectiveMinOrderSpend(wizardState),
             requireSuccessfulPayment: wizardState.requireSuccessfulPayment,
             allowDiscountedOrders: wizardState.allowDiscountedOrders,
             excludeCancelledOrders: wizardState.excludeCancelledOrders,
             refundDeduction: wizardState.refundDeduction,
+            selectedCustomerPhones: wizardState.selectedCustomerPhones ?? [],
           },
           limits: {
             scheduleType: wizardState.scheduleType,
@@ -285,11 +337,20 @@ export function LoyaltyRuleStep6View() {
         },
       });
 
+      if (activateRes && activateRes.success === false) {
+        setActivationError(
+          activateRes.error ||
+            "Another points offer is already active. Please turn off the active offer first.",
+        );
+        return;
+      }
+
       await updateInstallationConfigMutation({
         appIdOrSlug: "prest-loyalty-rewards",
-        status: "installed",
-        statusText: "Points Rule Activated & Scheduled",
+        status: "live",
+        statusText: "Installed — Live",
         configuration: {
+          setupMode: "configured",
           activeRule: {
             ...wizardState,
             status: "active",
@@ -298,32 +359,48 @@ export function LoyaltyRuleStep6View() {
         },
       });
 
+      clearLoyaltyWizardDraftStorage();
       setIsModalOpen(true);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("Activation notice:", err);
-      setIsModalOpen(true);
+      setActivationError(
+        err?.message ||
+          "Could not activate offer. Please check if another offer is currently active.",
+      );
     } finally {
       setIsActivating(false);
     }
   };
 
   return (
-    <div className="flex flex-col w-full pb-16 font-sans px-4 sm:px-6 md:px-8 lg:px-10 max-w-7xl mx-auto">
+    <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8">
       {/* Sub-header & Navigation Context */}
       <div className="flex flex-col gap-1 mb-6 pt-2">
-        <div className="flex items-center gap-1.5 text-[#7a716b] text-[10px] font-bold uppercase tracking-wider font-sans">
+        <div className="flex items-center gap-1.5 text-[#7a716b] text-[11px] font-semibold tracking-wide mb-1 font-sans">
           <Link
             href="/marketplace"
             className="hover:text-[#0c0a09] transition-colors"
           >
-            Loyalty Engine
+            Marketplace
           </Link>
-          <span>/</span>
-          <span className="hover:text-[#0c0a09] transition-colors">
-            Earning Rules
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+            chevron_right
           </span>
-          <span>›</span>
-          <span className="text-[#0c0a09] font-bold">Create Points Rule</span>
+          <Link
+            href="/marketplace/loyalty"
+            className="hover:text-[#0c0a09] transition-colors"
+          >
+            Loyalty &amp; Rewards
+          </Link>
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+            chevron_right
+          </span>
+          <span className="text-[#0c0a09] font-bold">
+            Create New Points Offer
+          </span>
+          <span className="ml-1 px-2 py-0.5 rounded-full bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-semibold">
+            Step 6 of 6
+          </span>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
@@ -349,11 +426,13 @@ export function LoyaltyRuleStep6View() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
           {/* Step 1 */}
           <Link
-            href="/marketplace/loyalty/create?step=1"
+            href={getStepUrl(1)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-              <span className="material-symbols-outlined text-[14px]">check</span>
+              <span className="material-symbols-outlined text-[14px]">
+                check
+              </span>
             </div>
             <div className="min-w-0">
               <span className="block text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
@@ -367,11 +446,13 @@ export function LoyaltyRuleStep6View() {
 
           {/* Step 2 */}
           <Link
-            href="/marketplace/loyalty/create?step=2"
+            href={getStepUrl(2)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-              <span className="material-symbols-outlined text-[14px]">check</span>
+              <span className="material-symbols-outlined text-[14px]">
+                check
+              </span>
             </div>
             <div className="min-w-0">
               <span className="block text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
@@ -385,11 +466,13 @@ export function LoyaltyRuleStep6View() {
 
           {/* Step 3 */}
           <Link
-            href="/marketplace/loyalty/create?step=3"
+            href={getStepUrl(3)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-              <span className="material-symbols-outlined text-[14px]">check</span>
+              <span className="material-symbols-outlined text-[14px]">
+                check
+              </span>
             </div>
             <div className="min-w-0">
               <span className="block text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
@@ -403,11 +486,13 @@ export function LoyaltyRuleStep6View() {
 
           {/* Step 4 */}
           <Link
-            href="/marketplace/loyalty/create?step=4"
+            href={getStepUrl(4)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-              <span className="material-symbols-outlined text-[14px]">check</span>
+              <span className="material-symbols-outlined text-[14px]">
+                check
+              </span>
             </div>
             <div className="min-w-0">
               <span className="block text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
@@ -421,11 +506,13 @@ export function LoyaltyRuleStep6View() {
 
           {/* Step 5 */}
           <Link
-            href="/marketplace/loyalty/create?step=5"
+            href={getStepUrl(5)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-              <span className="material-symbols-outlined text-[14px]">check</span>
+              <span className="material-symbols-outlined text-[14px]">
+                check
+              </span>
             </div>
             <div className="min-w-0">
               <span className="block text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
@@ -470,10 +557,12 @@ export function LoyaltyRuleStep6View() {
                 </h2>
               </div>
               <Link
-                href="/marketplace/loyalty/create?step=1"
+                href={getStepUrl(1)}
                 className="flex items-center gap-1 text-xs text-[#0c0a09] hover:underline font-semibold transition-colors"
               >
-                <span className="material-symbols-outlined text-[16px]">edit</span>
+                <span className="material-symbols-outlined text-[16px]">
+                  edit
+                </span>
                 <span>Edit Step 1</span>
               </Link>
             </div>
@@ -521,10 +610,12 @@ export function LoyaltyRuleStep6View() {
                 </h2>
               </div>
               <Link
-                href="/marketplace/loyalty/create?step=2"
+                href={getStepUrl(2)}
                 className="flex items-center gap-1 text-xs text-[#0c0a09] hover:underline font-semibold transition-colors"
               >
-                <span className="material-symbols-outlined text-[16px]">edit</span>
+                <span className="material-symbols-outlined text-[16px]">
+                  edit
+                </span>
                 <span>Edit Steps 2 &amp; 3</span>
               </Link>
             </div>
@@ -537,7 +628,9 @@ export function LoyaltyRuleStep6View() {
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {tiers.map((tier, idx) => {
-                    const estValue = Math.round(tier.points / 10);
+                    const estValue = master.formatCurrencyAmount(
+                      master.pointsToCurrency(Number(tier.points) || 0),
+                    );
                     const isPopular = idx === 1;
                     return (
                       <div
@@ -550,7 +643,8 @@ export function LoyaltyRuleStep6View() {
                       >
                         <div className="flex justify-between items-center">
                           <span className="text-[10px] uppercase font-bold tracking-wider text-[#7a716b]">
-                            Spend {currencySymbol}{tier.minAmount.toLocaleString()}+
+                            Spend {currencySymbol}
+                            {tier.minAmount.toLocaleString()}+
                           </span>
                           {isPopular && (
                             <span className="bg-[#0c0a09] text-white px-1.5 py-0.5 rounded text-[9px] uppercase font-bold tracking-wider">
@@ -559,14 +653,16 @@ export function LoyaltyRuleStep6View() {
                           )}
                         </div>
                         <p className="text-base sm:text-lg font-bold text-[#0c0a09] mt-1.5">
-                          {currencySymbol}{tier.minAmount.toLocaleString()}+
+                          {currencySymbol}
+                          {tier.minAmount.toLocaleString()}+
                         </p>
                         <div className="mt-2.5 flex items-baseline justify-between pt-1 border-t border-[#e7e5e4]/60">
                           <span className="text-xs sm:text-sm text-[#0c0a09] font-bold">
                             {tier.points} Points
                           </span>
                           <span className="text-[11px] text-[#5e5e5e]">
-                            {currencySymbol}{estValue} value
+                            {currencySymbol}
+                            {estValue} value
                           </span>
                         </div>
                       </div>
@@ -642,10 +738,12 @@ export function LoyaltyRuleStep6View() {
                 </h2>
               </div>
               <Link
-                href="/marketplace/loyalty/create?step=4"
+                href={getStepUrl(4)}
                 className="flex items-center gap-1 text-xs text-[#0c0a09] hover:underline font-semibold transition-colors"
               >
-                <span className="material-symbols-outlined text-[16px]">edit</span>
+                <span className="material-symbols-outlined text-[16px]">
+                  edit
+                </span>
                 <span>Edit Steps 4 &amp; 5</span>
               </Link>
             </div>
@@ -679,12 +777,12 @@ export function LoyaltyRuleStep6View() {
                 <p className="text-xs sm:text-sm text-[#0c0a09]">
                   {unlimitedOrders
                     ? "Unlimited orders"
-                    : `${maxTotalOrders.toLocaleString()} orders max`}{" "}
+                    : `${(Number(maxTotalOrders) || 0).toLocaleString()} orders max`}{" "}
                   /{" "}
                   <span className="font-bold text-[#0c0a09]">
                     {unlimitedPoints
                       ? "Unlimited Points given"
-                      : `${maxTotalPoints.toLocaleString()} Points total`}
+                      : `${(Number(maxTotalPoints) || 0).toLocaleString()} Points total`}
                   </span>
                 </p>
               </div>
@@ -727,7 +825,8 @@ export function LoyaltyRuleStep6View() {
                       {scen.name}
                     </span>
                     <span className="text-xs font-semibold text-[#5e5e5e]">
-                      Bill: {currencySymbol}{scen.amount.toLocaleString()}
+                      Bill: {currencySymbol}
+                      {scen.amount.toLocaleString()}
                     </span>
                   </div>
                   <div className="mt-2 flex items-center justify-between bg-white p-2.5 rounded-lg border border-[#e7e5e4]">
@@ -743,10 +842,41 @@ export function LoyaltyRuleStep6View() {
             </div>
           </section>
 
+          {/* Conflict Error Alert Banner */}
+          {activationError && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-start justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-rose-600 shrink-0 mt-0.5">
+                  error
+                </span>
+                <div className="flex flex-col gap-1">
+                  <span className="font-bold text-rose-950">
+                    Cannot Activate While Another Offer Is Running
+                  </span>
+                  <span className="text-rose-800 leading-relaxed">
+                    {activationError}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivationError(null)}
+                className="text-rose-500 hover:text-rose-900 cursor-pointer shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  close
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* Bottom Navigation Action Bar */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
             <Link
-              href="/marketplace/loyalty/create?step=5"
+              href={getStepUrl(5)}
               className="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-white border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#faf2ee] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-2xs transition-colors"
             >
               <span className="material-symbols-outlined text-[18px]">
@@ -796,11 +926,15 @@ export function LoyaltyRuleStep6View() {
                   OFFER STATUS
                 </span>
                 <h3 className="font-serif text-base sm:text-lg font-semibold text-[#0c0a09]">
-                  {scheduleType === "immediate" ? "Ready to Launch" : "Ready to Start"}
+                  {scheduleType === "immediate"
+                    ? "Ready to Launch"
+                    : "Ready to Start"}
                 </h3>
               </div>
               <span className="px-2 py-0.5 rounded text-[9.5px] uppercase font-bold tracking-wider bg-[#0c0a09] text-white">
-                {scheduleType === "immediate" ? "READY FOR LAUNCH" : "SCHEDULED TO START"}
+                {scheduleType === "immediate"
+                  ? "READY FOR LAUNCH"
+                  : "SCHEDULED TO START"}
               </span>
             </div>
 
@@ -819,7 +953,8 @@ export function LoyaltyRuleStep6View() {
               <div className="flex items-center justify-between py-1 border-b border-[#e7e5e4]/40">
                 <span className="text-[#5e5e5e]">Start Date</span>
                 <span className="font-bold text-[#0c0a09]">
-                  {formatIsoToCountryDate(startDate, countryCode)}, {step5StartTime}
+                  {formatIsoToCountryDate(startDate, countryCode)},{" "}
+                  {step5StartTime}
                 </span>
               </div>
               <div className="flex items-center justify-between py-1 border-b border-[#e7e5e4]/40">
@@ -853,8 +988,8 @@ export function LoyaltyRuleStep6View() {
                 <div className="bg-[#0c0a09] h-full rounded-full w-full" />
               </div>
               <p className="text-[11px] text-[#5e5e5e] leading-snug mt-1">
-                This offer will automatically appear on all cashiers and table QR
-                menus on start date.
+                This offer will automatically appear on all cashiers and table
+                QR menus on start date.
               </p>
             </div>
 
@@ -954,4 +1089,3 @@ export function LoyaltyRuleStep6View() {
     </div>
   );
 }
-

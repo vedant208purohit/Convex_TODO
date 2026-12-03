@@ -429,4 +429,89 @@ describe("Marketplace Backend Domain & Security Tests", () => {
     });
     expect(postUninstall?.isInstalled).toBe(false);
   });
+
+  test("7. Loyalty & Rewards shows Open Dashboard & Installed — Live after rule or settings setup and merges configuration", async () => {
+    const t = convexTest(schema, modules);
+
+    const orgId = await t.mutation(api.organizations.create, {
+      name: "Loyalty Setup Parity Bistro",
+    });
+
+    const admin = t.withIdentity({
+      name: "Loyalty Admin",
+      email: "loyalty_admin@prest.com",
+      subject: "clerk_loyalty_admin",
+    });
+
+    await admin.mutation(api.marketplace.initializeMarketplace, {
+      explicitOrgId: orgId,
+    });
+
+    // Purchase Loyalty & Rewards -> initially installed, setup required
+    await admin.mutation(api.marketplace.purchaseApp, {
+      explicitOrgId: orgId,
+      appIdOrSlug: "prest-loyalty-rewards",
+    });
+
+    let catalog = await admin.query(api.marketplace.listCatalog, {
+      explicitOrgId: orgId,
+    });
+    let loyaltyApp = catalog.apps.find((a) => a.slug === "prest-loyalty-rewards");
+    expect(loyaltyApp?.isInstalled).toBe(true);
+    expect(loyaltyApp?.statusType).toBe("installed");
+    expect(loyaltyApp?.actionText).toBe("Start Setup");
+
+    // Save Master Settings -> marks live
+    await admin.mutation(api.loyalty.saveLoyaltyRedemptionSettings, {
+      explicitOrgId: orgId,
+      settings: { ratio: { pointsAmount: 20, currencyValue: 1, currencySymbol: "₹" } },
+    });
+
+    // Updating installation config for a draft rule merges configuration instead of clobbering settings or status
+    await admin.mutation(api.marketplace.updateInstallationConfig, {
+      explicitOrgId: orgId,
+      appIdOrSlug: "prest-loyalty-rewards",
+      statusText: "Draft Rule Saved (Step 1)",
+      configuration: { draftRule: { step: 1, ruleName: "Weekend Bonus" } },
+    });
+
+    catalog = await admin.query(api.marketplace.listCatalog, {
+      explicitOrgId: orgId,
+    });
+    loyaltyApp = catalog.apps.find((a) => a.slug === "prest-loyalty-rewards");
+    expect(loyaltyApp?.statusType).toBe("live");
+    expect(loyaltyApp?.statusText).toBe("Installed — Live");
+    expect(loyaltyApp?.actionText).toBe("Open Dashboard");
+    expect(loyaltyApp?.actionType).toBe("open");
+    expect((loyaltyApp?.configuration as any)?.loyaltyRedemptionSettings?.ratio?.pointsAmount).toBe(20);
+    expect((loyaltyApp?.configuration as any)?.draftRule?.ruleName).toBe("Weekend Bonus");
+
+    // Fresh org where only a Loyalty Rule is activated (Step 6) without saving Master Settings yet
+    const orgId2 = await t.mutation(api.organizations.create, {
+      name: "Rule-First Loyalty Bistro",
+    });
+    await admin.mutation(api.marketplace.initializeMarketplace, { explicitOrgId: orgId2 });
+    await admin.mutation(api.marketplace.purchaseApp, {
+      explicitOrgId: orgId2,
+      appIdOrSlug: "prest-loyalty-rewards",
+    });
+    await admin.mutation(api.loyalty.activateLoyaltyRule, {
+      explicitOrgId: orgId2,
+      ruleData: {
+        ruleName: "Launch Bonus",
+        customerSegment: "all",
+        actionType: "order-amount",
+        actionConfig: { spendingMode: "single", singleRateSpend: 100, singleRatePoints: 10 },
+        orderScope: { channels: ["cashier"] },
+      },
+    });
+    const catalog2 = await admin.query(api.marketplace.listCatalog, {
+      explicitOrgId: orgId2,
+    });
+    const loyaltyApp2 = catalog2.apps.find((a) => a.slug === "prest-loyalty-rewards");
+    expect(loyaltyApp2?.statusType).toBe("live");
+    expect(loyaltyApp2?.statusText).toBe("Installed — Live");
+    expect(loyaltyApp2?.actionText).toBe("Open Dashboard");
+    expect(loyaltyApp2?.actionType).toBe("open");
+  });
 });

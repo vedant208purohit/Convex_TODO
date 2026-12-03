@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { resolveOrganizationCurrency } from "@/lib/constants/countries";
 
 export function LoyaltyActivationView() {
   const router = useRouter();
@@ -19,6 +20,13 @@ export function LoyaltyActivationView() {
 
   const activeOrg = organizations?.[0];
   const orgName = activeOrg?.name || "Spice Garden";
+
+  // Dynamic currency from countries.ts
+  const currencyInfo = useMemo(
+    () => resolveOrganizationCurrency(activeOrg),
+    [activeOrg],
+  );
+  const currencySymbol = currencyInfo.symbol || "₹";
 
   // Check if installation is already live
   const loyaltyInstallation = installations?.find(
@@ -72,21 +80,26 @@ export function LoyaltyActivationView() {
   };
 
   return (
-    <div className="flex flex-col w-full pb-16 font-sans px-4 sm:px-6 md:px-8 lg:px-10 max-w-6xl mx-auto">
+    <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8">
       {/* Top Auxiliary Sub-Nav / Status Strip */}
       <div className="flex items-center justify-between py-3 mb-6 border-b border-stone-200/80">
-        <div className="flex items-center gap-1.5 text-stone-500 text-[10px] font-bold uppercase tracking-wider">
+        <div className="flex items-center gap-1.5 text-[#7a716b] text-[11px] font-semibold tracking-wide font-sans">
           <Link
             href="/marketplace"
-            className="hover:text-stone-900 transition-colors flex items-center gap-1"
+            className="hover:text-[#0c0a09] transition-colors"
           >
-            <span className="material-symbols-outlined text-[14px]">storefront</span>
-            <span>Marketplace</span>
+            Marketplace
           </Link>
-          <span>/</span>
-          <span className="text-stone-700">Loyalty &amp; Rewards Suite</span>
-          <span>/</span>
-          <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200/60">
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">chevron_right</span>
+          <Link
+            href="/marketplace/loyalty"
+            className="hover:text-[#0c0a09] transition-colors"
+          >
+            Loyalty &amp; Rewards
+          </Link>
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">chevron_right</span>
+          <span className="text-[#0c0a09] font-bold">Program Activation</span>
+          <span className="ml-1 px-2 py-0.5 rounded-full bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-semibold">
             Step 1 of 2
           </span>
         </div>
@@ -139,7 +152,7 @@ export function LoyaltyActivationView() {
       </div>
 
       {/* Dual Pathway Cards Grid */}
-      <div className="max-w-5xl mx-auto w-full grid grid-cols-1 md:grid-cols-2 gap-6 mb-10 items-stretch">
+      <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-6 mb-10 items-stretch">
         {/* CARD 1 (RECOMMENDED / IMMEDIATE SETUP) */}
         <div className="group relative flex flex-col justify-between rounded-2xl bg-white border border-stone-200/90 p-7 sm:p-8 shadow-sm transition-all duration-200 hover:shadow-lg">
           {/* Top Recommended Accent Tag */}
@@ -200,7 +213,7 @@ export function LoyaltyActivationView() {
                   </span>
                   <span>
                     Define point earning rule{" "}
-                    <span className="text-stone-500">(e.g., ₹100 spent = 10 pts)</span>
+                    <span className="text-stone-500">(e.g., {currencySymbol}100 spent = 10 pts)</span>
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
@@ -301,7 +314,7 @@ export function LoyaltyActivationView() {
                   <span className="material-symbols-outlined text-[18px] text-stone-400 flex-shrink-0 mt-0.5">
                     check
                   </span>
-                  <span>Add-on will immediately activate in your GTS store licensing</span>
+                  <span>Add-on will immediately activate in your {orgName} store licensing</span>
                 </li>
                 <li className="flex items-start gap-2.5">
                   <span className="material-symbols-outlined text-[18px] text-stone-400 flex-shrink-0 mt-0.5">
@@ -363,7 +376,7 @@ export function LoyaltyActivationView() {
       </div>
 
       {/* Visual Feature Preview Callout (Editorial Enhancement) */}
-      <div className="max-w-5xl mx-auto w-full mb-8 p-6 rounded-2xl bg-[#eff4ff]/60 border border-blue-100 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
+      <div className="w-full mb-8 p-6 rounded-2xl bg-[#eff4ff]/60 border border-blue-100 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-white border border-stone-200/60 flex items-center justify-center shadow-xs flex-shrink-0">
             <span className="material-symbols-outlined text-[24px] text-[#0c0a09]">
@@ -391,7 +404,7 @@ export function LoyaltyActivationView() {
       </div>
 
       {/* Navigation Return Anchor */}
-      <div className="max-w-5xl mx-auto w-full text-center mb-6">
+      <div className="w-full text-center mb-6">
         <Link
           href="/marketplace"
           className="inline-flex items-center gap-1.5 text-stone-600 hover:text-stone-900 text-xs font-semibold transition-colors group"
@@ -404,7 +417,7 @@ export function LoyaltyActivationView() {
       </div>
 
       {/* Bottom Trust & Compliance Footer Bar */}
-      <div className="max-w-5xl mx-auto w-full pt-4 border-t border-stone-200/60 flex flex-wrap items-center justify-center gap-4 text-stone-500 text-[10px] font-bold uppercase tracking-wider">
+      <div className="w-full pt-4 border-t border-stone-200/60 flex flex-wrap items-center justify-center gap-4 text-stone-500 text-[10px] font-bold uppercase tracking-wider">
         <div className="flex items-center gap-1.5">
           <span className="material-symbols-outlined text-[16px] text-emerald-600">
             verified_user

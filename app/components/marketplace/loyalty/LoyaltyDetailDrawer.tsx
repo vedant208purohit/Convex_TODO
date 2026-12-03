@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { resolveOrganizationCurrency } from "@/lib/constants/countries";
+import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 
 interface LoyaltyDetailDrawerProps {
   isOpen: boolean;
@@ -18,6 +22,15 @@ export function LoyaltyDetailDrawer({
 }: LoyaltyDetailDrawerProps) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const organizations = useQuery(api.organizations.list);
+  const activeOrg = organizations?.[0];
+  const currencyInfo = useMemo(
+    () => resolveOrganizationCurrency(activeOrg),
+    [activeOrg],
+  );
+  const currencySymbol = currencyInfo.symbol || "₹";
+  const master = useLoyaltyMasterSettings(activeOrg?._id);
 
   if (!isOpen) return null;
 
@@ -107,7 +120,10 @@ export function LoyaltyDetailDrawer({
                     verified
                   </span>
                 </div>
-                <span className="text-base font-bold text-stone-900">100 Pts = ₹10</span>
+                <span className="text-base font-bold text-stone-900">
+                  {master.pointsAmount * 10} Pts = {currencySymbol}
+                  {master.formatCurrencyAmount(master.currencyValue * 10)}
+                </span>
                 <div className="w-full bg-stone-100 rounded-full h-1.5 overflow-hidden">
                   <div className="bg-[#0c0a09] h-full w-3/4 rounded-full" />
                 </div>
@@ -134,12 +150,14 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 1 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">currency_rupee</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    {currencyInfo.code === "INR" ? "currency_rupee" : "payments"}
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="text-xs font-semibold text-stone-900">Points on Orders</span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Set points diners receive based on order total (e.g. ₹100 = 10 pts).
+                    Set points diners receive based on order total (e.g. {currencySymbol}100 = 10 pts).
                   </span>
                 </div>
               </div>
@@ -230,7 +248,7 @@ export function LoyaltyDetailDrawer({
                 <div className="flex flex-col min-w-0">
                   <span className="text-xs font-semibold text-stone-900">Customer Points Page</span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Mobile view for diners to inspect balances &amp; tier status on QR menus.
+                    Mobile view for diners to check points balances &amp; earn offers on QR menus.
                   </span>
                 </div>
               </div>

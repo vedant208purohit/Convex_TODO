@@ -7,7 +7,12 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { resolveOrganizationCurrency } from "@/lib/constants/countries";
 
-import { useLoyaltyWizard, CustomerSegment } from "./LoyaltyWizardContext";
+import {
+  useLoyaltyWizard,
+  CustomerSegment,
+  clearLoyaltyWizardDraftStorage,
+} from "./LoyaltyWizardContext";
+import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 
 export type { CustomerSegment };
 
@@ -35,19 +40,25 @@ export function LoyaltyRuleStep1View() {
     state: wizardState,
     updateState: updateWizardState,
     saveDraftToBackend,
+    getStepUrl,
   } = useLoyaltyWizard();
 
   const ruleName = wizardState.ruleName;
   const ruleDescription = wizardState.ruleDescription;
   const selectedSegment = wizardState.customerSegment;
+  const selectedCustomerPhones = wizardState.selectedCustomerPhones || [];
 
   const setRuleName = (val: string) => updateWizardState({ ruleName: val });
   const setRuleDescription = (val: string) =>
     updateWizardState({ ruleDescription: val });
   const setSelectedSegment = (val: CustomerSegment) =>
     updateWizardState({ customerSegment: val });
+  const setSelectedCustomerPhones = (phones: string[]) =>
+    updateWizardState({ selectedCustomerPhones: phones });
 
   const [isSaving, setIsSaving] = useState(false);
+  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+  const [customerSearchQuery, setCustomerSearchQuery] = useState("");
 
   // Dynamic Store info
   const organizations = useQuery(api.organizations.list);
@@ -57,11 +68,47 @@ export function LoyaltyRuleStep1View() {
 
   const activeOrg = organizations?.[0];
   const orgName = activeOrg?.name || "Spice Garden";
+  const storeCustomersRaw = useQuery(
+    (api.loyalty as any).listStoreCustomers,
+    activeOrg?._id ? { explicitOrgId: activeOrg._id } : {},
+  );
+  const storeCustomers: Array<{
+    phoneKey: string;
+    phone: string;
+    name: string;
+    email?: string;
+    ordersCount: number;
+    pointsBalance: number;
+  }> = Array.isArray(storeCustomersRaw) ? storeCustomersRaw : [];
+
+  const filteredStoreCustomers = useMemo(() => {
+    const q = customerSearchQuery.trim().toLowerCase();
+    if (!q) return storeCustomers;
+    return storeCustomers.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.phoneKey.toLowerCase().includes(q) ||
+        (c.email && c.email.toLowerCase().includes(q)),
+    );
+  }, [storeCustomers, customerSearchQuery]);
+
+  const toggleCustomerSelection = (phoneKey: string) => {
+    if (selectedCustomerPhones.includes(phoneKey)) {
+      setSelectedCustomerPhones(
+        selectedCustomerPhones.filter((p) => p !== phoneKey),
+      );
+    } else {
+      setSelectedCustomerPhones([...selectedCustomerPhones, phoneKey]);
+    }
+  };
+
   const currencyInfo = useMemo(
     () => resolveOrganizationCurrency(activeOrg),
     [activeOrg],
   );
   const currencySymbol = currencyInfo.symbol || "₹";
+  const master = useLoyaltyMasterSettings(activeOrg?._id);
 
   // Segment labels for display
   const segmentLabels: Record<
@@ -82,11 +129,17 @@ export function LoyaltyRuleStep1View() {
     },
     loyalty_members: {
       title: "Loyalty Members",
-      subtitle: `Customers registered in your store rewards directory`,
+      subtitle: `Coming soon — Store rewards member tiers`,
     },
     selected_custom: {
-      title: "Selected Customers",
-      subtitle: `Specific VIP customer tags or invitation groups`,
+      title:
+        selectedCustomerPhones.length > 0
+          ? `Selected Customers (${selectedCustomerPhones.length})`
+          : "Selected Customers",
+      subtitle:
+        selectedCustomerPhones.length > 0
+          ? `${selectedCustomerPhones.length} customer${selectedCustomerPhones.length > 1 ? "s" : ""} selected for this offer`
+          : `Choose specific customers from your directory`,
     },
   };
 
@@ -97,7 +150,6 @@ export function LoyaltyRuleStep1View() {
       await saveDraftToBackend(1);
       await updateInstallationConfigMutation({
         appIdOrSlug: "prest-loyalty-rewards",
-        status: "installed",
         statusText: "Draft Rule Saved (Step 1)",
         configuration: {
           draftRule: {
@@ -105,13 +157,15 @@ export function LoyaltyRuleStep1View() {
             ruleName,
             ruleDescription,
             customerSegment: selectedSegment,
+            selectedCustomerPhones,
           },
         },
       });
-      router.push("/marketplace");
+      clearLoyaltyWizardDraftStorage();
+      router.push("/marketplace/loyalty");
     } catch (err) {
       console.warn("Draft save notice:", err);
-      router.push("/marketplace");
+      router.push("/marketplace/loyalty");
     } finally {
       setIsSaving(false);
     }
@@ -119,32 +173,38 @@ export function LoyaltyRuleStep1View() {
 
   // Continue to Step 2
   const handleContinue = async () => {
-    await saveDraftToBackend(1);
-    router.push("/marketplace/loyalty/create?step=2");
+    const savedRuleId = await saveDraftToBackend(1);
+    router.push(getStepUrl(2, savedRuleId));
   };
 
   return (
-    <div className="flex flex-col w-full pb-16 font-sans px-4 sm:px-6 md:px-8 lg:px-10 max-w-7xl mx-auto">
+    <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8">
       {/* Top Breadcrumb & Action Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6 pt-2">
         <div className="flex flex-col">
-          <div className="flex items-center gap-1.5 text-[#7a716b] text-[10px] font-bold uppercase tracking-wider mb-1 font-sans">
+          <div className="flex items-center gap-1.5 text-[#7a716b] text-[11px] font-semibold tracking-wide mb-1 font-sans">
             <Link
               href="/marketplace"
               className="hover:text-[#0c0a09] transition-colors"
             >
               Marketplace
             </Link>
-            <span>/</span>
-            <span className="hover:text-[#0c0a09] transition-colors">
+            <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+              chevron_right
+            </span>
+            <Link
+              href="/marketplace/loyalty"
+              className="hover:text-[#0c0a09] transition-colors"
+            >
               Loyalty &amp; Rewards
+            </Link>
+            <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+              chevron_right
             </span>
-            <span>/</span>
             <span className="text-[#0c0a09] font-bold">
-              Create New Points Rule
+              Create New Points Offer
             </span>
-            <span>/</span>
-            <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200/60 font-medium">
+            <span className="ml-1 px-2 py-0.5 rounded-full bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-semibold">
               Step 1 of 6
             </span>
           </div>
@@ -160,7 +220,10 @@ export function LoyaltyRuleStep1View() {
         <div className="flex items-center gap-2 self-start md:self-end">
           <button
             type="button"
-            onClick={() => router.push("/marketplace")}
+            onClick={() => {
+              clearLoyaltyWizardDraftStorage();
+              router.push("/marketplace/loyalty");
+            }}
             className="px-4 py-2 rounded-lg text-xs sm:text-sm font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
           >
             Cancel
@@ -356,7 +419,7 @@ export function LoyaltyRuleStep1View() {
                   rows={3}
                   value={ruleDescription}
                   onChange={(e) => setRuleDescription(e.target.value)}
-                  placeholder="For example: Customers get 200 points when they spend ₹2,000 or more."
+                  placeholder={`For example: Customers get 200 points when they spend ${currencySymbol}2,000 or more.`}
                   className="w-full bg-stone-50 text-stone-900 text-xs sm:text-sm px-3.5 py-2.5 rounded-lg border border-stone-200 focus:outline-none focus:border-stone-900 focus:bg-white shadow-xs transition-colors"
                 />
               </div>
@@ -535,52 +598,31 @@ export function LoyaltyRuleStep1View() {
                 </div>
               </div>
 
-              {/* 4. Loyalty Members */}
+              {/* 4. Loyalty Members (Coming Soon) */}
               <div
-                onClick={() => setSelectedSegment("loyalty_members")}
-                className={`cursor-pointer rounded-xl p-4 shadow-xs relative flex flex-col justify-between h-38 transition-all ${
-                  selectedSegment === "loyalty_members"
-                    ? "bg-black text-white shadow-md active:scale-[0.99]"
-                    : "bg-stone-50 hover:bg-stone-100/80 border border-stone-200/60 text-stone-900"
-                }`}
+                aria-disabled="true"
+                className="rounded-xl p-4 shadow-2xs relative flex flex-col justify-between h-38 bg-stone-100/70 border border-stone-200/50 opacity-60 cursor-not-allowed select-none"
               >
                 <div className="flex items-start justify-between">
-                  <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                      selectedSegment === "loyalty_members"
-                        ? "bg-white/20 text-white"
-                        : "bg-stone-200 text-stone-900"
-                    }`}
-                  >
+                  <div className="w-8 h-8 rounded-lg bg-stone-200 flex items-center justify-center text-stone-500">
                     <span className="material-symbols-outlined text-[20px]">
                       military_tech
                     </span>
                   </div>
-                  {selectedSegment === "loyalty_members" && (
-                    <span className="w-5 h-5 rounded-full bg-[#0c0a09] text-white flex items-center justify-center shadow-xs">
-                      <span className="material-symbols-outlined text-[14px] font-bold">
-                        check
-                      </span>
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className="text-[9px] uppercase tracking-wider bg-stone-200 text-stone-700 px-1.5 py-0.5 rounded font-bold">
+                      Coming Soon
                     </span>
-                  )}
+                    <span className="text-[9px] uppercase tracking-wider text-stone-400">
+                      V2 Feature
+                    </span>
+                  </div>
                 </div>
                 <div>
-                  <p
-                    className={`text-xs sm:text-sm font-semibold ${
-                      selectedSegment === "loyalty_members"
-                        ? "text-white"
-                        : "text-stone-900"
-                    }`}
-                  >
+                  <p className="text-xs sm:text-sm font-semibold text-stone-600">
                     Loyalty Members
                   </p>
-                  <p
-                    className={`text-[11px] sm:text-xs mt-0.5 line-clamp-2 ${
-                      selectedSegment === "loyalty_members"
-                        ? "text-stone-300"
-                        : "text-stone-500"
-                    }`}
-                  >
+                  <p className="text-[11px] sm:text-xs mt-0.5 line-clamp-2 text-stone-400">
                     Customers registered in your loyalty program.
                   </p>
                 </div>
@@ -588,7 +630,10 @@ export function LoyaltyRuleStep1View() {
 
               {/* 5. Selected Customers */}
               <div
-                onClick={() => setSelectedSegment("selected_custom")}
+                onClick={() => {
+                  setSelectedSegment("selected_custom");
+                  setCustomerDropdownOpen(true);
+                }}
                 className={`cursor-pointer rounded-xl p-4 shadow-xs relative flex flex-col justify-between h-38 transition-all ${
                   selectedSegment === "selected_custom"
                     ? "bg-black text-white shadow-md active:scale-[0.99]"
@@ -632,7 +677,10 @@ export function LoyaltyRuleStep1View() {
                         : "text-stone-500"
                     }`}
                   >
-                    Choose specific customers or VIP groups.
+                    {selectedSegment === "selected_custom" &&
+                    selectedCustomerPhones.length > 0
+                      ? `${selectedCustomerPhones.length} customer${selectedCustomerPhones.length > 1 ? "s" : ""} chosen`
+                      : "Choose specific customers from directory."}
                   </p>
                 </div>
               </div>
@@ -665,6 +713,183 @@ export function LoyaltyRuleStep1View() {
               </div>
             </div>
 
+            {/* Selected Customers Directory Dropdown Picker */}
+            {selectedSegment === "selected_custom" && (
+              <div className="mt-4 p-4 rounded-xl bg-[#faf2ee] border border-[#e7e5e4] flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-bold text-[#0c0a09]">
+                      Select Customers from Directory
+                    </h3>
+                    <p className="text-[11px] text-[#5e5e5e]">
+                      Only orders matching selected customer phone numbers will
+                      earn points across Cashier &amp; Online/QR.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#0c0a09] text-white">
+                      {selectedCustomerPhones.length} Selected
+                    </span>
+                    {storeCustomers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedCustomerPhones(
+                            storeCustomers.map((c) => c.phoneKey),
+                          )
+                        }
+                        className="text-[11px] font-semibold text-[#0c0a09] hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                    )}
+                    {selectedCustomerPhones.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCustomerPhones([])}
+                        className="text-[11px] font-semibold text-stone-500 hover:text-stone-900 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Dropdown Toggle Control */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCustomerDropdownOpen((prev) => !prev)
+                  }
+                  className="w-full flex items-center justify-between gap-2 bg-white border border-[#e7e5e4] hover:border-[#0c0a09] px-3.5 py-2.5 rounded-lg text-xs sm:text-sm text-[#0c0a09] font-medium shadow-2xs transition-colors cursor-pointer"
+                >
+                  <span className="truncate">
+                    {selectedCustomerPhones.length === 0
+                      ? "Click to choose customers from your restaurant..."
+                      : `${selectedCustomerPhones.length} customer${selectedCustomerPhones.length > 1 ? "s" : ""} selected`}
+                  </span>
+                  <span className="material-symbols-outlined text-[18px] text-[#7a716b] shrink-0">
+                    {customerDropdownOpen ? "expand_less" : "expand_more"}
+                  </span>
+                </button>
+
+                {/* Open Multi-Select Dropdown Panel */}
+                {customerDropdownOpen && (
+                  <div className="bg-white border border-[#e7e5e4] rounded-xl shadow-sm overflow-hidden">
+                    <div className="p-2.5 border-b border-stone-100 flex items-center gap-2 bg-stone-50/70">
+                      <span className="material-symbols-outlined text-[16px] text-stone-400">
+                        search
+                      </span>
+                      <input
+                        type="text"
+                        value={customerSearchQuery}
+                        onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                        placeholder="Search by customer name or phone number..."
+                        className="w-full bg-transparent text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none"
+                      />
+                    </div>
+                    <div className="max-h-56 overflow-y-auto divide-y divide-stone-100">
+                      {filteredStoreCustomers.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-stone-500">
+                          {storeCustomers.length === 0
+                            ? "No customers found in your directory yet."
+                            : "No customers match your search."}
+                        </div>
+                      ) : (
+                        filteredStoreCustomers.map((cust) => {
+                          const isChecked = selectedCustomerPhones.includes(
+                            cust.phoneKey,
+                          );
+                          return (
+                            <label
+                              key={cust.phoneKey}
+                              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                                isChecked
+                                  ? "bg-[#faf2ee]/80"
+                                  : "hover:bg-stone-50"
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() =>
+                                    toggleCustomerSelection(cust.phoneKey)
+                                  }
+                                  className="w-4 h-4 accent-[#0c0a09] rounded cursor-pointer shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-stone-900 truncate">
+                                    {cust.name}
+                                  </p>
+                                  <p className="text-[11px] text-stone-500 truncate">
+                                    {cust.phone}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-semibold text-stone-500">
+                                {cust.ordersCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-100 border border-stone-200/70">
+                                    {cust.ordersCount} order
+                                    {cust.ordersCount > 1 ? "s" : ""}
+                                  </span>
+                                )}
+                                {cust.pointsBalance > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    {cust.pointsBalance} pts
+                                  </span>
+                                )}
+                              </div>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Selected Customer Chips */}
+                {selectedCustomerPhones.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedCustomerPhones.map((phoneKey) => {
+                      const found = storeCustomers.find(
+                        (c) => c.phoneKey === phoneKey,
+                      );
+                      return (
+                        <span
+                          key={phoneKey}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#e7e5e4] text-[11px] font-medium text-[#0c0a09]"
+                        >
+                          <span>
+                            {found && found.name !== "Valued Guest"
+                              ? `${found.name} (${found.phone})`
+                              : phoneKey}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleCustomerSelection(phoneKey)}
+                            aria-label={`Remove ${phoneKey}`}
+                            className="text-stone-400 hover:text-stone-900 cursor-pointer flex items-center"
+                          >
+                            <span className="material-symbols-outlined text-[13px]">
+                              close
+                            </span>
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {selectedCustomerPhones.length === 0 && (
+                  <p className="text-[11px] text-amber-700 font-medium">
+                    Select at least 1 customer above so qualifying orders earn
+                    points.
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Eligibility Notice Banner */}
             <div className="mt-4 p-3.5 rounded-xl bg-blue-50/70 border border-blue-100 flex items-start gap-2.5 text-stone-800">
               <span className="material-symbols-outlined text-blue-600 text-[20px] shrink-0 mt-0.5">
@@ -696,7 +921,10 @@ export function LoyaltyRuleStep1View() {
           <div className="flex items-center justify-between pt-2">
             <button
               type="button"
-              onClick={() => router.push("/marketplace")}
+              onClick={() => {
+                clearLoyaltyWizardDraftStorage();
+                router.push("/marketplace/loyalty");
+              }}
               className="px-4 py-2 rounded-lg text-xs sm:text-sm font-medium text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
             >
               Cancel
@@ -878,12 +1106,15 @@ export function LoyaltyRuleStep1View() {
                   Value of Points
                 </span>
                 <span className="block text-xs font-semibold text-stone-900">
-                  10 Points = {currencySymbol}1.00
+                  {master.formatRatioLabel(currencySymbol, {
+                    unit: "Points",
+                    decimals: 2,
+                  })}
                 </span>
               </div>
             </div>
             <span className="text-[9px] uppercase font-bold tracking-wider bg-stone-100 text-stone-600 px-2 py-0.5 rounded">
-              Fixed Rate
+              {master.isConfigured ? "Locked Setting" : "Fixed Rate"}
             </span>
           </div>
         </div>
