@@ -1,12 +1,64 @@
 import { NextResponse } from "next/server";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { ConvexHttpClient } from "convex/browser";
-import { exec } from "child_process";
+import { exec, execFileSync } from "child_process";
+import os from "os";
 import path from "path";
 import util from "util";
 import fs from "fs";
 
 const execPromise = util.promisify(exec);
+
+/**
+ * Convex CLI requires Node >= 22.0. When the Next.js server runs under an older
+ * Node (e.g. nvm v20), locate a >= 22 Node binary (Homebrew, nvm, or env override)
+ * so provisioning commands succeed without restarting the entire dev server.
+ */
+function resolveConvexNodeBinary(): string {
+  const currentMajor = Number(process.versions.node.split(".")[0] || 0);
+  if (currentMajor >= 22) {
+    return process.execPath;
+  }
+
+  const candidates: string[] = [];
+  if (process.env.CONVEX_NODE_PATH) {
+    candidates.push(process.env.CONVEX_NODE_PATH);
+  }
+  candidates.push("/opt/homebrew/bin/node", "/usr/local/bin/node");
+
+  try {
+    const nvmDir = path.join(os.homedir(), ".nvm", "versions", "node");
+    if (fs.existsSync(nvmDir)) {
+      const versions = fs
+        .readdirSync(nvmDir)
+        .filter((v) => /^v\d+/.test(v))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const v of versions) {
+        candidates.push(path.join(nvmDir, v, "bin", "node"));
+      }
+    }
+  } catch {
+    // Ignore nvm directory lookup errors
+  }
+
+  for (const candidate of candidates) {
+    if (!candidate || !fs.existsSync(candidate)) continue;
+    try {
+      const ver = execFileSync(candidate, ["-p", "process.versions.node"], {
+        encoding: "utf8",
+        timeout: 3000,
+      }).trim();
+      const major = Number(ver.split(".")[0] || 0);
+      if (major >= 22) {
+        return candidate;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return process.execPath;
+}
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -144,9 +196,11 @@ export async function POST(req: Request) {
       // Deploy Convex backend schema and functions to the new project deployment
       console.log(`[Store Provisioning] Deploying backend schema and functions to ${deploymentName}...`);
       const defaultAppPath = process.cwd();
+      const nodeBin = resolveConvexNodeBinary();
+      const nodeBinDir = path.dirname(nodeBin);
       const cliPath = path.resolve(defaultAppPath, "node_modules/convex/bin/main.js");
       const convexCmd = fs.existsSync(cliPath)
-        ? `"${process.execPath}" "${cliPath}"`
+        ? `"${nodeBin}" "${cliPath}"`
         : "npx convex";
 
       const clerkIssuer =
@@ -157,6 +211,7 @@ export async function POST(req: Request) {
         cwd: defaultAppPath,
         env: {
           ...process.env,
+          PATH: `${nodeBinDir}${path.delimiter}${process.env.PATH || ""}`,
           CONVEX_DEPLOY_KEY: deployKey,
           CLERK_JWT_ISSUER_DOMAIN: clerkIssuer,
           PROVISIONING_SECRET: provisioningSecret,

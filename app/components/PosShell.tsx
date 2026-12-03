@@ -715,6 +715,8 @@ export function PosShell({
   const branchName = activeOrg?.name || (isMarketplacePage ? "The Grand Bistro HQ" : "Flagship Main Store");
 
   const { activeOrganization, availableStores, switchStore, openStoreSelector, isSwitching } = useStoreResolution();
+  const activeAvailableStores = availableStores.filter((s) => s.status === "active");
+  const switcherStores = activeAvailableStores.length > 0 ? activeAvailableStores : availableStores;
   const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
   const storeDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -790,6 +792,13 @@ export function PosShell({
     if (isPendingInvitation && activeOrg?._id && !isAccepting && !acceptError) {
       setIsAccepting(true);
       acceptInvitationMutation({ organizationId: activeOrg._id })
+        .then(() => {
+          fetch("/api/staff/status", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ slug: activeOrg.slug, status: "active" }),
+          }).catch(() => {});
+        })
         .catch((err: any) => {
           if (isMounted) {
             console.error("Auto-sync invitation error:", err);
@@ -1353,20 +1362,20 @@ export function PosShell({
               <button
                 type="button"
                 onClick={() => {
-                  if (availableStores.length > 1) {
+                  if (switcherStores.length > 1) {
                     setStoreDropdownOpen((prev) => !prev);
                   }
                 }}
                 disabled={isSwitching}
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold text-[#141010] bg-[#f1edec] hover:bg-[#e7e5e4] px-3 py-1.5 rounded-lg border border-[#e7e5e4] transition-colors ${
-                  availableStores.length > 1
+                  switcherStores.length > 1
                     ? "cursor-pointer shadow-2xs"
                     : "cursor-default"
                 }`}
-                title={availableStores.length > 1 ? "Click to switch store" : undefined}
+                title={switcherStores.length > 1 ? "Click to switch store" : undefined}
               >
                 <span>{isSwitching ? "Switching store..." : branchName}</span>
-                {availableStores.length > 1 && (
+                {switcherStores.length > 1 && (
                   <svg
                     className={`w-3.5 h-3.5 text-stone-500 transition-transform ${
                       storeDropdownOpen ? "rotate-180" : ""
@@ -1383,13 +1392,13 @@ export function PosShell({
                 )}
               </button>
 
-              {storeDropdownOpen && availableStores.length > 1 && (
+              {storeDropdownOpen && switcherStores.length > 1 && (
                 <div className="absolute left-0 mt-2 w-64 rounded-xl border border-[#e7e5e4] bg-white p-2 shadow-2xl z-[100] animate-in fade-in zoom-in-95 duration-100">
                   <div className="px-2.5 py-1.5 text-[10px] font-semibold text-[#78716c] uppercase tracking-wider border-b border-[#e7e5e4] mb-1">
-                    Your Restaurants ({availableStores.length})
+                    Your Restaurants ({switcherStores.length})
                   </div>
                   <div className="max-h-60 overflow-y-auto space-y-1">
-                    {availableStores.map((store) => {
+                    {switcherStores.map((store) => {
                       const isCurrent =
                         store.id === activeOrganization?.id ||
                         store.name === branchName ||

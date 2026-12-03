@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, useConvexAuth } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
   buildEmployeePermissionProfile,
@@ -31,9 +31,10 @@ export default function OnboardingPage() {
   const { signOut } = useClerk();
 
   const { activeOrganization } = useStoreResolution();
+  const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   const organizations = useQuery(
     api.organizations.list,
-    activeOrganization ? {} : "skip"
+    activeOrganization && isAuthenticated ? {} : "skip"
   );
   const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
   const currentMembership = useQuery(
@@ -529,9 +530,16 @@ export default function OnboardingPage() {
         }
 
         showToast("Store Created", "Dedicated backend provisioned! Opening Launch Checklist...");
+        if (typeof window !== "undefined" && user?.id) {
+          sessionStorage.removeItem(`prest_session_store_chosen_${user.id}`);
+          localStorage.removeItem(`prest_active_store_${user.id}`);
+        }
+        const targetOnboardingUrl = data.slug
+          ? `/onboarding?slug=${encodeURIComponent(data.slug)}`
+          : "/onboarding";
         setTimeout(() => {
           setSavingStep(false);
-          window.location.href = "/onboarding";
+          window.location.href = targetOnboardingUrl;
         }, 1000);
         return;
       }
@@ -562,9 +570,12 @@ export default function OnboardingPage() {
   const userInitials = (user?.firstName ? user.firstName[0] : "P") + (user?.lastName ? user.lastName[0] : "S");
 
   // Only show the loading spinner if the user already has a provisioned store
-  // and we are waiting for that store's data to load the Step 4 Launch Checklist.
+  // and we are waiting for Convex auth + that store's data to load the Step 4 Launch Checklist.
   // For new users without a store (activeOrganization is null), immediately render Step 1!
-  if (organizations === undefined && Boolean(activeOrganization)) {
+  if (
+    Boolean(activeOrganization) &&
+    (isAuthLoading || !isAuthenticated || organizations === undefined)
+  ) {
     return (
       <div className="min-h-screen w-full flex items-center justify-center bg-[#fbf7f4]">
         <div className="flex flex-col items-center gap-3">

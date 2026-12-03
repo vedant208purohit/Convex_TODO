@@ -223,6 +223,25 @@ export async function POST(req: Request) {
         if (!bridgeRes.ok) {
           console.warn("[Master Bridge Staff Delete Warn] Status:", bridgeRes.status);
         }
+
+        // Also ensure store-specific membership status is marked inactive in Master
+        const statusUrl = `${masterBaseUrl.replace(/\/$/, "")}/api/bridge/staff/status`;
+        await fetch(statusUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-bridge-signature": signature,
+            "x-bridge-timestamp": timestamp.toString(),
+          },
+          body: JSON.stringify({
+            slug: adminContext.slug,
+            defaultClerkId: defaultClerkId?.trim(),
+            email: email?.trim(),
+            status: "inactive",
+            markDeleted: true,
+          }),
+          cache: "no-store",
+        }).catch(() => {});
       } catch (bridgeErr) {
         console.warn("[Master Bridge Staff Delete Error]", bridgeErr);
       }

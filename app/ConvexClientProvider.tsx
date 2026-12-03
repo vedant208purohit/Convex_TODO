@@ -28,6 +28,8 @@ export interface AvailableStore {
   name: string;
   role: string;
   status: string;
+  location?: string;
+  logoUrl?: string;
 }
 
 export interface StoreResolutionContextValue {
@@ -158,6 +160,13 @@ function AuthenticatedStoreSessionGuard({ children }: { children: ReactNode }) {
     if (isPendingInvitation && activeOrg?._id && !isAccepting && !acceptError) {
       setIsAccepting(true);
       acceptInvitationMutation({ organizationId: activeOrg._id })
+        .then(() => {
+          fetch("/api/staff/status", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ slug: activeOrg.slug, status: "active" }),
+          }).catch(() => {});
+        })
         .catch((err: any) => {
           if (isMounted) {
             console.error("Auto-sync invitation error:", err);
@@ -343,6 +352,11 @@ function AuthenticatedStoreSessionGuard({ children }: { children: ReactNode }) {
                 setAcceptError(null);
                 try {
                   await acceptInvitationMutation({ organizationId: activeOrg._id });
+                  fetch("/api/staff/status", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ slug: activeOrg.slug, status: "active" }),
+                  }).catch(() => {});
                 } catch (err: any) {
                   setAcceptError(
                     err?.message || "Failed to accept invitation. Please try again."
@@ -468,8 +482,8 @@ function StoreSelectorModal({
               P
             </div>
             <div>
-              <h2 className="text-lg font-bold text-[#141010] tracking-tight">Select Restaurant</h2>
-              <p className="text-xs text-[#78716c]">Choose which restaurant you want to work at today</p>
+              <h2 className="text-lg font-bold text-[#141010] tracking-tight">Select Your Store</h2>
+              <p className="text-xs text-[#78716c]">Choose which restaurant you want to access</p>
             </div>
           </div>
           <button
@@ -497,22 +511,41 @@ function StoreSelectorModal({
                 }`}
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div
-                    className={`w-9 h-9 rounded-full flex items-center justify-center font-serif font-bold text-sm shrink-0 border ${
-                      isCurrent
-                        ? "bg-[#141010] text-white border-[#141010]"
-                        : "bg-[#f1edec] text-[#141010] border-[#e7e5e4] group-hover:bg-[#e7e5e4]"
-                    }`}
-                  >
-                    {store.name.charAt(0).toUpperCase()}
-                  </div>
+                  {store.logoUrl ? (
+                    <img
+                      src={store.logoUrl}
+                      alt={store.name}
+                      className="w-9 h-9 rounded-full object-cover shrink-0 border border-[#e7e5e4]"
+                    />
+                  ) : (
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center font-serif font-bold text-sm shrink-0 border ${
+                        isCurrent
+                          ? "bg-[#141010] text-white border-[#141010]"
+                          : "bg-[#f1edec] text-[#141010] border-[#e7e5e4] group-hover:bg-[#e7e5e4]"
+                      }`}
+                    >
+                      {store.name.charAt(0).toUpperCase()}
+                    </div>
+                  )}
                   <div className="flex flex-col min-w-0">
                     <span className="font-semibold text-sm text-[#141010] truncate">
                       {store.name}
                     </span>
-                    <span className="text-xs text-[#78716c] capitalize">
-                      Role: <strong className="font-medium text-[#141010]">{store.role}</strong>
-                    </span>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#78716c]">
+                      <span className="capitalize">
+                        Designation: <strong className="font-medium text-[#141010]">{store.role}</strong>
+                      </span>
+                      <span className="text-[#d6d3d1]">•</span>
+                      <span className="capitalize">
+                        Status: <strong className="font-medium text-emerald-700">{store.status || "Active"}</strong>
+                      </span>
+                    </div>
+                    {store.location && (
+                      <span className="text-[11px] text-[#78716c] truncate mt-0.5">
+                        {store.location}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -600,7 +633,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             },
           });
           setStoreSelectionPrompt(false);
-          if (typeof window !== "undefined" && window.location.pathname === "/onboarding") {
+          if (typeof window !== "undefined") {
             window.location.href = "/";
           }
         } else {
@@ -636,6 +669,14 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
 
       if (!isSignedIn || !userId) {
         lastResolvedUserIdRef.current = null;
+        if (typeof window !== "undefined") {
+          for (let i = sessionStorage.length - 1; i >= 0; i--) {
+            const key = sessionStorage.key(i);
+            if (key && key.startsWith("prest_session_store_chosen_")) {
+              sessionStorage.removeItem(key);
+            }
+          }
+        }
         setResolutionState({
           loading: false,
           error: null,
@@ -744,11 +785,14 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
         }
 
         lastResolvedUserIdRef.current = userId ?? null;
-        const availableStores = data.availableStores || [];
+        const availableStores: AvailableStore[] = data.availableStores || [];
+        const activeAvailableStores = availableStores.filter(
+          (s) => s.status === "active"
+        );
 
-        // If user belongs to multiple stores, and did NOT arrive with an explicit link (?slug or ?orgId),
+        // If user belongs to multiple active stores, and did NOT arrive with an explicit link (?slug or ?orgId),
         // and hasn't chosen a store in this session -> prompt them to choose!
-        if (availableStores.length > 1 && !rawUrlTarget && !sessionChosenOrgId) {
+        if (activeAvailableStores.length > 1 && !rawUrlTarget && !sessionChosenOrgId) {
           setStoreSelectionPrompt(true);
         } else {
           setStoreSelectionPrompt(false);
@@ -925,9 +969,13 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     );
   }
 
+  const activeSelectableStores = (resolutionState.data?.availableStores || []).filter(
+    (s) => s.status === "active"
+  );
+
   if (
     storeSelectionPrompt &&
-    (resolutionState.data?.availableStores?.length || 0) > 1 &&
+    activeSelectableStores.length > 1 &&
     !isOnboardingPage
   ) {
     return (
@@ -941,7 +989,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
         }}
       >
         <StoreSelectorModal
-          stores={resolutionState.data?.availableStores || []}
+          stores={activeSelectableStores}
           currentOrgId={resolutionState.data?.organization?.id}
           onSelect={async (orgId) => {
             if (typeof window !== "undefined" && userId) {
@@ -950,7 +998,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             }
             setStoreSelectionPrompt(false);
             if (resolutionState.data?.organization?.id === orgId) {
-              if (typeof window !== "undefined" && window.location.pathname === "/onboarding") {
+              if (typeof window !== "undefined" && !isOnboardingPage) {
                 window.location.href = "/";
               }
             } else {
@@ -984,9 +1032,9 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
         isSwitching,
       }}
     >
-      {storeSelectionPrompt && (resolutionState.data?.availableStores?.length || 0) > 1 && (
+      {storeSelectionPrompt && activeSelectableStores.length > 1 && (
         <StoreSelectorModal
-          stores={resolutionState.data?.availableStores || []}
+          stores={activeSelectableStores}
           currentOrgId={resolutionState.data?.organization?.id}
           onSelect={async (orgId) => {
             if (typeof window !== "undefined" && userId) {
@@ -995,7 +1043,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             }
             setStoreSelectionPrompt(false);
             if (resolutionState.data?.organization?.id === orgId) {
-              if (typeof window !== "undefined" && window.location.pathname === "/onboarding") {
+              if (typeof window !== "undefined" && !isOnboardingPage) {
                 window.location.href = "/";
               }
             } else {

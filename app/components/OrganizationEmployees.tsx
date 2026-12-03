@@ -14,6 +14,7 @@ import {
   isModuleAssignableToDesignation,
   isStaffDesignation,
 } from "../../lib/rbac";
+import { useStoreResolution } from "../ConvexClientProvider";
 
 // ====================================================
 // SVG ICONS & VISUAL ASSETS (Pixel-Perfect Match)
@@ -571,6 +572,7 @@ export function isValidEmail(email: string): boolean {
 }
 
 export function OrganizationEmployees() {
+  const { activeOrganization } = useStoreResolution();
   // Query Convex Database for Employees / Staff List & Backend Role Module Mapping
   const employees = useQuery(api.organizationUsers.list, {});
   const currentMembership = useQuery(
@@ -1091,6 +1093,8 @@ export function OrganizationEmployees() {
               role: primaryRole,
               userType: formRoles,
               userPermission: permissionPayload,
+              storeSlug: activeOrganization?.slug,
+              storeOrganizationId: activeOrganization?.id,
             }),
           });
 

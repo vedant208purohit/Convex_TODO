@@ -273,4 +273,46 @@ describe("Phase 4 — Default POS Store Resolution Route (/api/auth/resolve-stor
     expect(capturedBody.convexUrl).toBe("https://rose.convex.cloud");
     expect(capturedBody.slug).toBe("rose");
   });
+
+  test("forwards multi-store availableStores list from Master bridge", async () => {
+    mockAuth.mockResolvedValueOnce({ userId: "user_clerk_b_multi" });
+
+    const stores = [
+      {
+        id: "org_a",
+        slug: "store-a",
+        name: "Store A",
+        role: "cashier",
+        status: "active",
+        location: "Austin, TX",
+      },
+      {
+        id: "org_b",
+        slug: "store-b",
+        name: "Store B",
+        role: "admin",
+        status: "active",
+        location: "Seattle, WA",
+      },
+    ];
+
+    vi.mocked(global.fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({
+        success: true,
+        organization: { id: "org_a", slug: "store-a", name: "Store A" },
+        deployment: { url: "https://store-a.convex.cloud" },
+        user: { role: "cashier", status: "active" },
+        availableStores: stores,
+      }),
+    } as Response);
+
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.success).toBe(true);
+    expect(data.availableStores).toEqual(stores);
+  });
 });

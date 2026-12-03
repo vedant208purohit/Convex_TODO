@@ -159,6 +159,13 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
       );
     }
 
+    console.log("[BRIDGE_DEBUG] resolved store:", {
+      userId,
+      orgId: data.organization?._id || data.organization?.id,
+      slug: data.organization?.slug,
+      deploymentUrl: data.deployment?.url || data.deploymentUrl,
+    });
+
     log.info("Store resolved successfully", {
       userId,
       orgId: data.organization?._id || data.organization?.id,
