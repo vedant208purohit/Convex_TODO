@@ -11,7 +11,12 @@ import {
   getCountryMaster,
   COUNTRIES_MASTER,
 } from "@/lib/constants/countries";
-import { useLoyaltyWizard } from "./LoyaltyWizardContext";
+import {
+  useLoyaltyWizard,
+  clearLoyaltyWizardDraftStorage,
+  type SpendingTier,
+} from "./LoyaltyWizardContext";
+import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 import { TimePickerInput, calculateDuration } from "./TimePickerInput";
 import { DatePickerInput, formatIsoToCountryDate } from "./DatePickerInput";
 
@@ -20,13 +25,7 @@ export type SpendingMode = "multiple" | "single";
 export type ScheduleFrequency = "weekly" | "dates" | "range";
 export type TimeScope = "all" | "custom";
 export type BonusModel = "double" | "fixed" | "total";
-
-export interface SpendingTier {
-  id: string;
-  minAmount: number;
-  points: number;
-  multiplierLabel?: string;
-}
+export type { SpendingTier };
 
 const DEFAULT_AMOUNT_TIERS: SpendingTier[] = [
   { id: "tier-1", minAmount: 1000, points: 100 },
@@ -50,6 +49,7 @@ export function LoyaltyRuleStep2View() {
     state: wizardState,
     updateState: updateWizardState,
     saveDraftToBackend,
+    getStepUrl,
   } = useLoyaltyWizard();
 
   const actionType = wizardState.actionType;
@@ -70,14 +70,14 @@ export function LoyaltyRuleStep2View() {
   };
 
   const singleRateSpend = wizardState.singleRateSpend;
-  const setSingleRateSpend = (val: number | ((prev: number) => number)) => {
+  const setSingleRateSpend = (val: number | "" | ((prev: number | "") => number | "")) => {
     const nextVal =
       typeof val === "function" ? val(wizardState.singleRateSpend) : val;
     updateWizardState({ singleRateSpend: nextVal });
   };
 
   const singleRatePoints = wizardState.singleRatePoints;
-  const setSingleRatePoints = (val: number | ((prev: number) => number)) => {
+  const setSingleRatePoints = (val: number | "" | ((prev: number | "") => number | "")) => {
     const nextVal =
       typeof val === "function" ? val(wizardState.singleRatePoints) : val;
     updateWizardState({ singleRatePoints: nextVal });
@@ -85,7 +85,7 @@ export function LoyaltyRuleStep2View() {
 
   const firstOrderBonusPoints = wizardState.firstOrderBonusPoints;
   const setFirstOrderBonusPoints = (
-    val: number | ((prev: number) => number),
+    val: number | "" | ((prev: number | "") => number | ""),
   ) => {
     const nextVal =
       typeof val === "function" ? val(wizardState.firstOrderBonusPoints) : val;
@@ -93,7 +93,7 @@ export function LoyaltyRuleStep2View() {
   };
 
   const firstOrderMinSpend = wizardState.firstOrderMinSpend;
-  const setFirstOrderMinSpend = (val: number | ((prev: number) => number)) => {
+  const setFirstOrderMinSpend = (val: number | "" | ((prev: number | "") => number | "")) => {
     const nextVal =
       typeof val === "function" ? val(wizardState.firstOrderMinSpend) : val;
     updateWizardState({ firstOrderMinSpend: nextVal });
@@ -139,7 +139,7 @@ export function LoyaltyRuleStep2View() {
     updateWizardState({ bonusModel: val });
 
   const bonusFixedPoints = wizardState.bonusFixedPoints;
-  const setBonusFixedPoints = (val: number | ((prev: number) => number)) => {
+  const setBonusFixedPoints = (val: number | "" | ((prev: number | "") => number | "")) => {
     const nextVal =
       typeof val === "function" ? val(wizardState.bonusFixedPoints) : val;
     updateWizardState({ bonusFixedPoints: nextVal });
@@ -171,6 +171,7 @@ export function LoyaltyRuleStep2View() {
     [activeOrg],
   );
   const currencySymbol = currencyInfo.symbol || "₹";
+  const master = useLoyaltyMasterSettings(activeOrg?._id);
   const countryCode = currencyInfo.countryCode || "IN";
   const countryMaster = useMemo(
     () =>
@@ -213,8 +214,10 @@ export function LoyaltyRuleStep2View() {
   const handleAddAmountTier = () => {
     const nextIdx = amountTiers.length + 1;
     const last = amountTiers[amountTiers.length - 1];
-    const nextMin = last ? last.minAmount + 1000 : nextIdx * 1000;
-    const nextPts = last ? last.points + 100 : nextIdx * 100;
+    const lastMin = typeof last?.minAmount === "number" ? last.minAmount : (Number(last?.minAmount) || 0);
+    const lastPts = typeof last?.points === "number" ? last.points : (Number(last?.points) || 0);
+    const nextMin = last ? lastMin + 1000 : nextIdx * 1000;
+    const nextPts = last ? lastPts + 100 : nextIdx * 100;
     setAmountTiers([
       ...amountTiers,
       { id: `tier-${Date.now()}`, minAmount: nextMin, points: nextPts },
@@ -229,11 +232,11 @@ export function LoyaltyRuleStep2View() {
   const handleUpdateAmountTier = (
     id: string,
     field: "minAmount" | "points",
-    value: number,
+    value: number | "",
   ) => {
     setAmountTiers(
       amountTiers.map((t) =>
-        t.id === id ? { ...t, [field]: Math.max(0, value || 0) } : t,
+        t.id === id ? { ...t, [field]: value } : t,
       ),
     );
   };
@@ -242,8 +245,10 @@ export function LoyaltyRuleStep2View() {
   const handleAddSpecialDaysTier = () => {
     const nextIdx = specialDaysTiers.length + 1;
     const last = specialDaysTiers[specialDaysTiers.length - 1];
-    const nextMin = last ? last.minAmount + 1000 : nextIdx * 1000;
-    const nextPts = last ? last.points + 100 : nextIdx * 100;
+    const lastMin = typeof last?.minAmount === "number" ? last.minAmount : (Number(last?.minAmount) || 0);
+    const lastPts = typeof last?.points === "number" ? last.points : (Number(last?.points) || 0);
+    const nextMin = last ? lastMin + 1000 : nextIdx * 1000;
+    const nextPts = last ? lastPts + 100 : nextIdx * 100;
     const multiplier = `${(1.5 + nextIdx * 0.5).toFixed(1)}x`;
     setSpecialDaysTiers([
       ...specialDaysTiers,
@@ -264,11 +269,11 @@ export function LoyaltyRuleStep2View() {
   const handleUpdateSpecialDaysTier = (
     id: string,
     field: "minAmount" | "points",
-    value: number,
+    value: number | "",
   ) => {
     setSpecialDaysTiers(
       specialDaysTiers.map((t) =>
-        t.id === id ? { ...t, [field]: Math.max(0, value || 0) } : t,
+        t.id === id ? { ...t, [field]: value } : t,
       ),
     );
   };
@@ -280,7 +285,6 @@ export function LoyaltyRuleStep2View() {
       await saveDraftToBackend(2);
       await updateInstallationConfigMutation({
         appIdOrSlug: "prest-loyalty-rewards",
-        status: "installed",
         statusText: "Draft Rule Saved (Step 2)",
         configuration: {
           draftRule: {
@@ -310,18 +314,19 @@ export function LoyaltyRuleStep2View() {
           },
         },
       });
-      router.push("/marketplace");
+      clearLoyaltyWizardDraftStorage();
+      router.push("/marketplace/loyalty");
     } catch (err) {
       console.warn("Draft save notice:", err);
-      router.push("/marketplace");
+      router.push("/marketplace/loyalty");
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleContinue = async () => {
-    await saveDraftToBackend(2);
-    router.push("/marketplace/loyalty/create?step=3");
+    const savedRuleId = await saveDraftToBackend(2);
+    router.push(getStepUrl(3, savedRuleId));
   };
 
   // Selected days human text for live summary
@@ -364,27 +369,29 @@ export function LoyaltyRuleStep2View() {
   ]);
 
   return (
-    <div className="flex flex-col w-full pb-16 font-sans px-4 sm:px-6 md:px-8 lg:px-10 max-w-7xl mx-auto">
+    <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8">
       {/* Top Breadcrumb & Editorial Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6 pt-2">
         <div className="flex flex-col">
-          <div className="flex items-center gap-1.5 text-[#7a716b] text-[10px] font-bold uppercase tracking-wider mb-1 font-sans">
+          <div className="flex items-center gap-1.5 text-[#7a716b] text-[11px] font-semibold tracking-wide mb-1 font-sans">
             <Link
               href="/marketplace"
               className="hover:text-[#0c0a09] transition-colors"
             >
               Marketplace
             </Link>
-            <span>/</span>
-            <span className="hover:text-[#0c0a09] transition-colors">
+            <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">chevron_right</span>
+            <Link
+              href="/marketplace/loyalty"
+              className="hover:text-[#0c0a09] transition-colors"
+            >
               Loyalty &amp; Rewards
-            </span>
-            <span>/</span>
+            </Link>
+            <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">chevron_right</span>
             <span className="text-[#0c0a09] font-bold">
-              Create New Points Rule
+              Create New Points Offer
             </span>
-            <span>/</span>
-            <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200/60 font-medium">
+            <span className="ml-1 px-2 py-0.5 rounded-full bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-semibold">
               Step 2 of 6
             </span>
           </div>
@@ -409,7 +416,7 @@ export function LoyaltyRuleStep2View() {
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3 items-center">
           {/* Step 1 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=1"
+            href={getStepUrl(1)}
             onClick={() => {
               saveDraftToBackend(2);
             }}
@@ -697,17 +704,18 @@ export function LoyaltyRuleStep2View() {
                     Configurable Spending Levels
                   </h3>
                   <p className="text-xs sm:text-sm text-[#5e5e5e] mt-0.5">
-                    The highest matching spending level applies, not the sum of
-                    all levels.
+                    {spendingMode === "single"
+                      ? "Customers earn points proportionally for each qualifying spend unit."
+                      : "The highest matching spending level applies, not the sum of all levels."}
                   </p>
                 </div>
 
                 {/* Mode Toggle */}
-                <div className="inline-flex p-1 bg-[#faf2ee] rounded-lg self-start border border-[#e7e5e4]">
+                <div className="inline-flex p-1 bg-[#faf2ee] rounded-lg self-start border border-[#e7e5e4] shrink-0">
                   <button
                     type="button"
                     onClick={() => setSpendingMode("multiple")}
-                    className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                       spendingMode === "multiple"
                         ? "bg-[#0c0a09] text-white shadow-xs"
                         : "text-[#5e5e5e] hover:text-[#0c0a09]"
@@ -725,7 +733,7 @@ export function LoyaltyRuleStep2View() {
                   <button
                     type="button"
                     onClick={() => setSpendingMode("single")}
-                    className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                       spendingMode === "single"
                         ? "bg-[#0c0a09] text-white shadow-xs"
                         : "text-[#5e5e5e] hover:text-[#0c0a09]"
@@ -749,36 +757,24 @@ export function LoyaltyRuleStep2View() {
                           </th>
                           <th className="py-2.5 px-4">Points Awarded</th>
                           <th className="py-2.5 px-4">
-                            Equivalent Value (10 pts = {currencySymbol}1)
+                            Equivalent Value ({master.formatRatioLabel(currencySymbol, { unit: "pts", decimals: 0 })})
                           </th>
                           <th className="py-2.5 px-4 text-right">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#e7e5e4]">
                         {amountTiers.map((tier, idx) => {
-                          const isFocusTier = idx === 1; // Tier 2 highlighted
-                          const discountVal = (tier.points / 10).toFixed(2);
+                          const discountVal = master.pointsToCurrency(Number(tier.points) || 0).toFixed(2);
                           return (
                             <tr
                               key={tier.id}
-                              className={`transition-colors ${
-                                isFocusTier
-                                  ? "bg-[#faf2ee]/70 font-medium"
-                                  : "hover:bg-[#fdf8f7]"
-                              }`}
+                              className="transition-colors hover:bg-[#fdf8f7]"
                             >
-                              <td className="py-3 px-4 font-semibold text-[#0c0a09]">
-                                <div className="flex items-center gap-1.5">
-                                  <span>Tier {idx + 1}</span>
-                                  {isFocusTier && (
-                                    <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-900 text-[9px] font-bold tracking-wider uppercase">
-                                      Active Focus
-                                    </span>
-                                  )}
-                                </div>
+                              <td className="py-3 px-4 font-semibold text-[#0c0a09] whitespace-nowrap">
+                                <span>Tier {idx + 1}</span>
                               </td>
                               <td className="py-3 px-4">
-                                <div className="relative flex items-center max-w-[150px]">
+                                <div className="relative flex items-center min-w-[125px] w-32">
                                   <span className="absolute left-2.5 text-xs text-[#5e5e5e] font-semibold">
                                     {currencySymbol}
                                   </span>
@@ -790,15 +786,20 @@ export function LoyaltyRuleStep2View() {
                                       handleUpdateAmountTier(
                                         tier.id,
                                         "minAmount",
-                                        Number(e.target.value),
+                                        e.target.value === "" ? "" : Number(e.target.value),
                                       )
                                     }
-                                    className="w-full pl-6 pr-2.5 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs"
+                                    onBlur={() => {
+                                      if (tier.minAmount === "" || isNaN(Number(tier.minAmount))) {
+                                        handleUpdateAmountTier(tier.id, "minAmount", 0);
+                                      }
+                                    }}
+                                    className="w-full pl-6 pr-2.5 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                   />
                                 </div>
                               </td>
                               <td className="py-3 px-4">
-                                <div className="relative flex items-center max-w-[150px]">
+                                <div className="relative flex items-center min-w-[125px] w-32">
                                   <input
                                     type="number"
                                     min={0}
@@ -807,12 +808,17 @@ export function LoyaltyRuleStep2View() {
                                       handleUpdateAmountTier(
                                         tier.id,
                                         "points",
-                                        Number(e.target.value),
+                                        e.target.value === "" ? "" : Number(e.target.value),
                                       )
                                     }
-                                    className="w-full pl-2.5 pr-10 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs"
+                                    onBlur={() => {
+                                      if (tier.points === "" || isNaN(Number(tier.points))) {
+                                        handleUpdateAmountTier(tier.id, "points", 0);
+                                      }
+                                    }}
+                                    className="w-full pl-2.5 pr-10 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                   />
-                                  <span className="absolute right-2 text-[10px] font-bold text-[#7a716b] uppercase">
+                                  <span className="absolute right-2.5 text-[10px] font-bold text-[#7a716b] uppercase">
                                     PTS
                                   </span>
                                 </div>
@@ -861,11 +867,11 @@ export function LoyaltyRuleStep2View() {
                 </>
               ) : (
                 /* Fixed Single Rate Mode */
-                <div className="p-4 rounded-xl bg-[#fdf8f7] border border-[#e7e5e4] flex flex-col sm:flex-row items-center gap-3">
-                  <span className="text-xs sm:text-sm text-[#0c0a09] font-medium">
+                <div className="p-4 rounded-xl bg-[#fdf8f7] border border-[#e7e5e4] flex flex-wrap items-center gap-2.5 sm:gap-3">
+                  <span className="text-xs sm:text-sm text-[#0c0a09] font-medium whitespace-nowrap shrink-0">
                     For every
                   </span>
-                  <div className="relative flex items-center max-w-[130px]">
+                  <div className="relative flex items-center min-w-[110px] w-28 shrink-0">
                     <span className="absolute left-2.5 text-xs text-[#5e5e5e] font-semibold">
                       {currencySymbol}
                     </span>
@@ -873,32 +879,46 @@ export function LoyaltyRuleStep2View() {
                       type="number"
                       min={1}
                       value={singleRateSpend}
-                      onChange={(e) =>
-                        setSingleRateSpend(Math.max(1, Number(e.target.value)))
-                      }
-                      className="w-full pl-6 pr-2.5 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09]"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setSingleRateSpend(v === "" ? "" : Number(v));
+                      }}
+                      onBlur={() => {
+                        if (singleRateSpend === "" || isNaN(Number(singleRateSpend)) || Number(singleRateSpend) < 1) {
+                          setSingleRateSpend(1);
+                        }
+                      }}
+                      className="w-full pl-6 pr-2.5 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                   </div>
-                  <span className="text-xs sm:text-sm text-[#0c0a09] font-medium">
+                  <span className="text-xs sm:text-sm text-[#0c0a09] font-medium whitespace-nowrap shrink-0">
                     spent, award
                   </span>
-                  <div className="relative flex items-center max-w-[130px]">
+                  <div className="relative flex items-center min-w-[110px] w-28 shrink-0">
                     <input
                       type="number"
                       min={1}
                       value={singleRatePoints}
-                      onChange={(e) =>
-                        setSingleRatePoints(Math.max(1, Number(e.target.value)))
-                      }
-                      className="w-full pl-2.5 pr-10 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09]"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setSingleRatePoints(v === "" ? "" : Number(v));
+                      }}
+                      onBlur={() => {
+                        if (singleRatePoints === "" || isNaN(Number(singleRatePoints)) || Number(singleRatePoints) < 1) {
+                          setSingleRatePoints(1);
+                        }
+                      }}
+                      className="w-full pl-2.5 pr-9 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
-                    <span className="absolute right-2 text-[10px] font-bold text-[#7a716b] uppercase">
+                    <span className="absolute right-2.5 text-[10px] font-bold text-[#7a716b] uppercase">
                       PTS
                     </span>
                   </div>
-                  <span className="text-xs text-[#5e5e5e]">
+                  <span className="text-xs text-[#5e5e5e] whitespace-nowrap shrink-0 sm:ml-auto">
                     (e.g., {currencySymbol}1,000 order ={" "}
-                    {((1000 / singleRateSpend) * singleRatePoints).toFixed(0)}{" "}
+                    {singleRateSpend && Number(singleRateSpend) > 0 && 1000 >= Number(singleRateSpend)
+                      ? Math.floor(1000 / Number(singleRateSpend)) * (Number(singleRatePoints) || 0)
+                      : 0}{" "}
                     pts)
                   </span>
                 </div>
@@ -916,19 +936,51 @@ export function LoyaltyRuleStep2View() {
                     Real-time Rule Simulation
                   </p>
                   <p className="text-xs text-[#5e5e5e] leading-relaxed">
-                    A patron with a bill of{" "}
-                    <strong className="text-[#0c0a09]">
-                      {currencySymbol}2,450
-                    </strong>{" "}
-                    will receive{" "}
-                    <strong className="text-[#0c0a09]">
-                      {spendingMode === "multiple"
-                        ? "200 Royal Points"
-                        : `${((2450 / singleRateSpend) * singleRatePoints).toFixed(0)} Points`}
-                    </strong>{" "}
-                    {spendingMode === "multiple"
-                      ? `(Tier 2 applied). If they add an artisanal dessert bringing the bill to ${currencySymbol}3,100, they unlock Tier 3 (300 Royal Points).`
-                      : "automatically calculated on order subtotal."}
+                    {(() => {
+                      const sampleBill = 2450;
+                      const matchedTier =
+                        spendingMode === "multiple"
+                          ? [...amountTiers]
+                              .filter((t) => sampleBill >= (Number(t.minAmount) || 0))
+                              .sort(
+                                (a, b) =>
+                                  (Number(b.minAmount) || 0) -
+                                  (Number(a.minAmount) || 0),
+                              )[0]
+                          : null;
+                      const matchedIdx = matchedTier
+                        ? amountTiers.findIndex((t) => t.id === matchedTier.id) + 1
+                        : 0;
+                      const spendUnit = Number(singleRateSpend) || 100;
+                      const unitPts = Number(singleRatePoints) || 0;
+                      const pts =
+                        spendingMode === "multiple"
+                          ? matchedTier
+                            ? Number(matchedTier.points) || 0
+                            : 0
+                          : sampleBill >= spendUnit
+                            ? Math.floor(sampleBill / spendUnit) * unitPts
+                            : 0;
+                      const val = master.pointsToCurrency(pts).toFixed(2);
+                      return (
+                        <>
+                          A patron with a bill of{" "}
+                          <strong className="text-[#0c0a09]">
+                            {currencySymbol}2,450
+                          </strong>{" "}
+                          will receive{" "}
+                          <strong className="text-[#0c0a09]">
+                            {pts} {master.currencyName} ({currencySymbol}
+                            {val} value)
+                          </strong>{" "}
+                          {spendingMode === "multiple"
+                            ? matchedTier
+                              ? `(Tier ${matchedIdx} applied). Point value (${master.formatRatioLabel(currencySymbol, { unit: "pts", decimals: 0 })}) is locked from Loyalty Settings.`
+                              : "(Below Tier 1 minimum spend — 0 points earned)."
+                            : `automatically calculated using Floor(${currencySymbol}2,450 / ${currencySymbol}${spendUnit}) × ${unitPts} pts.`}
+                        </>
+                      );
+                    })()}
                   </p>
                 </div>
               </div>
@@ -960,12 +1012,16 @@ export function LoyaltyRuleStep2View() {
                       type="number"
                       min={10}
                       value={firstOrderBonusPoints}
-                      onChange={(e) =>
-                        setFirstOrderBonusPoints(
-                          Math.max(1, Number(e.target.value)),
-                        )
-                      }
-                      className="w-full pl-3 pr-12 py-2 bg-white text-[#0c0a09] font-semibold text-sm rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09]"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setFirstOrderBonusPoints(v === "" ? "" : Number(v));
+                      }}
+                      onBlur={() => {
+                        if (firstOrderBonusPoints === "" || isNaN(Number(firstOrderBonusPoints)) || Number(firstOrderBonusPoints) < 1) {
+                          setFirstOrderBonusPoints(150);
+                        }
+                      }}
+                      className="w-full pl-3 pr-12 py-2 bg-white text-[#0c0a09] font-semibold text-sm tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                     <span className="absolute right-3 text-xs font-bold text-[#7a716b] uppercase">
                       PTS
@@ -973,7 +1029,7 @@ export function LoyaltyRuleStep2View() {
                   </div>
                   <span className="text-[11px] text-[#5e5e5e]">
                     Equivalent discount value: {currencySymbol}
-                    {(firstOrderBonusPoints / 10).toFixed(2)} on next visit.
+                    {master.pointsToCurrency(Number(firstOrderBonusPoints) || 0).toFixed(2)} on next visit.
                   </span>
                 </div>
 
@@ -989,12 +1045,16 @@ export function LoyaltyRuleStep2View() {
                       type="number"
                       min={0}
                       value={firstOrderMinSpend}
-                      onChange={(e) =>
-                        setFirstOrderMinSpend(
-                          Math.max(0, Number(e.target.value)),
-                        )
-                      }
-                      className="w-full pl-7 pr-3 py-2 bg-white text-[#0c0a09] font-semibold text-sm rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09]"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setFirstOrderMinSpend(v === "" ? "" : Number(v));
+                      }}
+                      onBlur={() => {
+                        if (firstOrderMinSpend === "" || isNaN(Number(firstOrderMinSpend)) || Number(firstOrderMinSpend) < 0) {
+                          setFirstOrderMinSpend(500);
+                        }
+                      }}
+                      className="w-full pl-7 pr-3 py-2 bg-white text-[#0c0a09] font-semibold text-sm tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                   </div>
                   <span className="text-[11px] text-[#5e5e5e]">
@@ -1023,7 +1083,7 @@ export function LoyaltyRuleStep2View() {
                       {firstOrderBonusPoints} Welcome Points
                     </strong>{" "}
                     ({currencySymbol}
-                    {(firstOrderBonusPoints / 10).toFixed(2)} value), driving an
+                    {master.pointsToCurrency(Number(firstOrderBonusPoints) || 0).toFixed(2)} value), driving an
                     instant return visit.
                   </p>
                 </div>
@@ -1440,12 +1500,16 @@ export function LoyaltyRuleStep2View() {
                             type="number"
                             min={1}
                             value={bonusFixedPoints}
-                            onChange={(e) =>
-                              setBonusFixedPoints(
-                                Math.max(1, Number(e.target.value) || 0),
-                              )
-                            }
-                            className="w-16 px-1.5 py-0.5 text-right font-bold text-xs bg-stone-50 border border-[#e7e5e4] rounded focus:outline-none focus:border-[#0c0a09]"
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setBonusFixedPoints(v === "" ? "" : Number(v));
+                            }}
+                            onBlur={() => {
+                              if (bonusFixedPoints === "" || isNaN(Number(bonusFixedPoints)) || Number(bonusFixedPoints) < 1) {
+                                setBonusFixedPoints(100);
+                              }
+                            }}
+                            className="w-20 px-2 py-0.5 text-right font-bold text-xs tabular-nums bg-stone-50 border border-[#e7e5e4] rounded focus:outline-none focus:border-[#0c0a09] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                           <span className="text-[10px] font-bold text-[#0c0a09]">
                             PTS
@@ -1540,32 +1604,27 @@ export function LoyaltyRuleStep2View() {
                     </thead>
                     <tbody className="divide-y divide-[#e7e5e4]">
                       {specialDaysTiers.map((tier, idx) => {
-                        const isPopular = idx === 1;
-                        const discountVal = (tier.points / 10).toFixed(2);
+                        const basePts = Number(tier.points) || 0;
+                        const effectivePts =
+                          bonusModel === "double"
+                            ? basePts * 2
+                            : bonusModel === "fixed"
+                              ? basePts + (Number(bonusFixedPoints) || 0)
+                              : basePts;
+                        const discountVal = master.pointsToCurrency(effectivePts).toFixed(2);
                         return (
                           <tr
                             key={tier.id}
-                            className={`transition-colors ${
-                              isPopular
-                                ? "bg-[#faf2ee]/70 font-medium"
-                                : "hover:bg-[#fdf8f7]"
-                            }`}
+                            className="transition-colors hover:bg-[#fdf8f7]"
                           >
-                            <td className="py-3 px-4 font-semibold text-[#0c0a09]">
+                            <td className="py-3 px-4 font-semibold text-[#0c0a09] whitespace-nowrap">
                               <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`w-2 h-2 rounded-full ${isPopular ? "bg-[#0c0a09]" : "bg-[#0c0a09]"}`}
-                                />
+                                <span className="w-2 h-2 rounded-full bg-[#0c0a09]" />
                                 <span>Tier {idx + 1}</span>
-                                {isPopular && (
-                                  <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-900 text-[9px] font-bold tracking-wider uppercase">
-                                    Popular
-                                  </span>
-                                )}
                               </div>
                             </td>
                             <td className="py-3 px-4">
-                              <div className="relative flex items-center max-w-[150px]">
+                              <div className="relative flex items-center min-w-[130px] w-32">
                                 <span className="absolute left-2.5 text-xs text-[#5e5e5e] font-semibold">
                                   {currencySymbol}
                                 </span>
@@ -1577,15 +1636,20 @@ export function LoyaltyRuleStep2View() {
                                     handleUpdateSpecialDaysTier(
                                       tier.id,
                                       "minAmount",
-                                      Number(e.target.value),
+                                      e.target.value === "" ? "" : Number(e.target.value),
                                     )
                                   }
-                                  className="w-full pl-6 pr-2.5 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs"
+                                  onBlur={() => {
+                                    if (tier.minAmount === "" || isNaN(Number(tier.minAmount))) {
+                                      handleUpdateSpecialDaysTier(tier.id, "minAmount", 0);
+                                    }
+                                  }}
+                                  className="w-full pl-6 pr-2.5 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 />
                               </div>
                             </td>
                             <td className="py-3 px-4">
-                              <div className="relative flex items-center max-w-[160px]">
+                              <div className="relative flex items-center min-w-[130px] w-32">
                                 <input
                                   type="number"
                                   min={0}
@@ -1594,12 +1658,17 @@ export function LoyaltyRuleStep2View() {
                                     handleUpdateSpecialDaysTier(
                                       tier.id,
                                       "points",
-                                      Number(e.target.value),
+                                      e.target.value === "" ? "" : Number(e.target.value),
                                     )
                                   }
-                                  className="w-full pl-2.5 pr-12 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs"
+                                  onBlur={() => {
+                                    if (tier.points === "" || isNaN(Number(tier.points))) {
+                                      handleUpdateSpecialDaysTier(tier.id, "points", 0);
+                                    }
+                                  }}
+                                  className="w-full pl-2.5 pr-11 py-1.5 bg-white text-[#0c0a09] font-semibold text-xs tabular-nums rounded-lg border border-[#e7e5e4] focus:outline-none focus:border-[#0c0a09] shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 />
-                                <span className="absolute right-2 text-[10px] font-bold text-[#7a716b] uppercase">
+                                <span className="absolute right-2.5 text-[10px] font-bold text-[#7a716b] uppercase">
                                   PTS
                                 </span>
                               </div>
@@ -1609,11 +1678,11 @@ export function LoyaltyRuleStep2View() {
                                 {currencySymbol}
                                 {discountVal}
                               </span>{" "}
-                              value (
+                              value ({effectivePts} pts total:{" "}
                               {bonusModel === "double"
-                                ? tier.multiplierLabel || "2x bonus"
+                                ? "2x bonus"
                                 : bonusModel === "fixed"
-                                  ? `+${bonusFixedPoints} pts bonus`
+                                  ? `+${bonusFixedPoints || 0} bonus`
                                   : "fixed pts"}
                               )
                             </td>
@@ -1662,22 +1731,63 @@ export function LoyaltyRuleStep2View() {
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-semibold text-[#0c0a09] mb-0.5">
-                    Wednesday Special Simulation
+                    Special Days Live Simulation
                   </p>
                   <p className="text-xs text-[#5e5e5e] leading-relaxed">
-                    A patron dining on Wednesday at 7:30 PM with a check of{" "}
-                    <strong className="text-[#0c0a09]">
-                      {currencySymbol}2,450
-                    </strong>{" "}
-                    unlocks{" "}
-                    <strong className="text-[#0c0a09]">
-                      Tier 2 (200 Royal Points)
-                    </strong>{" "}
-                    with 2.5x bonus applied, earning an equivalent{" "}
-                    <strong className="text-[#0c0a09]">
-                      {currencySymbol}20.00
-                    </strong>{" "}
-                    in table discounts instead of the baseline 80 points.
+                    {(() => {
+                      const sampleBill = 2450;
+                      const matched = [...specialDaysTiers]
+                        .filter((t) => sampleBill >= (Number(t.minAmount) || 0))
+                        .sort(
+                          (a, b) =>
+                            (Number(b.minAmount) || 0) -
+                            (Number(a.minAmount) || 0),
+                        )[0];
+                      const matchedIdx = matched
+                        ? specialDaysTiers.findIndex((t) => t.id === matched.id) + 1
+                        : 0;
+                      const basePts = matched ? Number(matched.points) || 0 : 0;
+                      const totalPts = matched
+                        ? bonusModel === "double"
+                          ? basePts * 2
+                          : bonusModel === "fixed"
+                            ? basePts + (Number(bonusFixedPoints) || 0)
+                            : basePts
+                        : 0;
+                      const val = master.pointsToCurrency(totalPts).toFixed(2);
+                      const bonusDesc =
+                        bonusModel === "double"
+                          ? "2x Double Points"
+                          : bonusModel === "fixed"
+                            ? `+${bonusFixedPoints || 0} Extra Fixed Points`
+                            : "Fixed Total Points";
+                      return (
+                        <>
+                          A patron dining during the qualifying schedule with a check of{" "}
+                          <strong className="text-[#0c0a09]">
+                            {currencySymbol}2,450
+                          </strong>{" "}
+                          {matched ? (
+                            <>
+                              unlocks{" "}
+                              <strong className="text-[#0c0a09]">
+                                Tier {matchedIdx} ({currencySymbol}
+                                {(Number(matched.minAmount) || 0).toLocaleString()}+ spend → {totalPts}{" "}
+                                {master.currencyName})
+                              </strong>{" "}
+                              ({bonusDesc}), earning{" "}
+                              <strong className="text-[#0c0a09]">
+                                {currencySymbol}
+                                {val}
+                              </strong>{" "}
+                              in redemption value ({master.formatRatioLabel(currencySymbol, { unit: "pts", decimals: 0 })}).
+                            </>
+                          ) : (
+                            <>falls below Tier 1 minimum spend (0 points earned).</>
+                          )}
+                        </>
+                      );
+                    })()}
                   </p>
                 </div>
               </div>
@@ -1687,7 +1797,7 @@ export function LoyaltyRuleStep2View() {
           {/* Bottom Step Navigation Actions */}
           <div className="flex items-center justify-between pt-2">
             <Link
-              href="/marketplace/loyalty/create?step=1"
+              href={getStepUrl(1)}
               onClick={() => {
                 saveDraftToBackend(2);
               }}
@@ -1978,7 +2088,7 @@ export function LoyaltyRuleStep2View() {
                   Value of Points
                 </p>
                 <p className="text-xs font-semibold text-[#0c0a09]">
-                  10 Points = {currencySymbol}1.00
+                  {master.formatRatioLabel(currencySymbol, { unit: "Points", decimals: 2 })}
                 </p>
               </div>
             </div>

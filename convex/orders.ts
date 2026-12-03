@@ -13,6 +13,11 @@ import {
   checkInventoryAvailabilityForItems,
 } from "./inventory";
 import { getCustomerFacingBaseUrl } from "./surveyAttempts";
+import {
+  settlePendingLoyaltyEarnForOrderInternal,
+  reconcileOrderLoyaltyOnCancelOrItemChangeInternal,
+  reconcileOrderLoyaltyOnRefundInternal,
+} from "./loyalty";
 
 // ==========================================
 // ORDER ACTIVITY DURATION & LIFECYCLE HELPER
@@ -1786,6 +1791,15 @@ export const updateOrderStatus = mutation({
       } catch (err) {
         console.error("Failed to restore inventory on order status cancel/reject:", err);
       }
+      try {
+        await reconcileOrderLoyaltyOnCancelOrItemChangeInternal(ctx, {
+          orderId: order._id,
+          mode: "cancel",
+          reason: process.name,
+        });
+      } catch (err) {
+        console.error("Failed to reconcile loyalty on order status cancel/reject:", err);
+      }
     }
 
     // 4. Resolve process notifications if order status actually transitioned and not suppressed
@@ -1933,6 +1947,13 @@ export const completeOrder = mutation({
 
     // 5. Automated Provider Payment Transfer Hook (Fail-safe marketplace payout routing)
     await handleOrderCompletionTransfer(ctx, order._id);
+
+    // 6. Settle any deferred "Paid Orders Only" loyalty points
+    try {
+      await settlePendingLoyaltyEarnForOrderInternal(ctx, order._id);
+    } catch (e) {
+      console.warn("Loyalty settlement notice for completeOrder:", order._id, e);
+    }
 
     return {
       success: true,
@@ -2211,6 +2232,30 @@ export const addOrderPayment = mutation({
       }
     }
 
+    // 4. Reconcile loyalty points (settle pending earn when Paid, or clawback on Refund/Partial Refund)
+    if (nextPaymentStatus === "Paid") {
+      try {
+        await settlePendingLoyaltyEarnForOrderInternal(ctx, order._id);
+      } catch (e) {
+        console.error("Failed to settle pending loyalty on Paid in addOrderPayment:", e);
+      }
+    }
+    if (
+      args.paymentType === "Debit" &&
+      (nextPaymentStatus === "Refunded" || nextPaymentStatus === "Partially Refunded")
+    ) {
+      try {
+        await reconcileOrderLoyaltyOnRefundInternal(ctx, {
+          orderId: order._id,
+          totalCredit,
+          totalDebit,
+          nextPaymentStatus,
+        });
+      } catch (e) {
+        console.error("Failed to reconcile loyalty refund in addOrderPayment:", e);
+      }
+    }
+
     return {
       success: true,
       netPaid: (netPaid / 100).toFixed(2),
@@ -2369,6 +2414,13 @@ export const confirmOrderPayment = mutation({
       console.warn("Failed recording payment_transactions in confirmOrderPayment (non-fatal):", txErr?.message);
     }
 
+    // Settle any deferred "Paid Orders Only" loyalty points
+    try {
+      await settlePendingLoyaltyEarnForOrderInternal(ctx, order._id);
+    } catch (loyaltyErr) {
+      console.warn("Loyalty settlement notice for confirmOrderPayment:", loyaltyErr);
+    }
+
     return { success: true, orderId: order._id, paymentStatus: "Paid" };
   },
 });
@@ -2484,6 +2536,15 @@ export const deleteMultipleOrderItems = mutation({
       now,
     });
 
+    try {
+      await reconcileOrderLoyaltyOnCancelOrItemChangeInternal(ctx, {
+        orderId: order._id,
+        mode: "items_modified",
+      });
+    } catch (e) {
+      console.error("Failed to reconcile loyalty on deleteMultipleOrderItems:", e);
+    }
+
     return {
       success: true,
       remainingItemCount: remainingItems.length,
@@ -2539,6 +2600,17 @@ export const cancelOrder = mutation({
       await restoreInventoryForOrderInternal(ctx, order._id, "Cancellation");
     } catch (e) {
       console.error("Failed to restore inventory on cancelOrder:", e);
+    }
+
+    // Clawback earned loyalty points & restore redeemed points on cancellation
+    try {
+      await reconcileOrderLoyaltyOnCancelOrItemChangeInternal(ctx, {
+        orderId: order._id,
+        mode: "cancel",
+        reason: args.reason,
+      });
+    } catch (e) {
+      console.error("Failed to reconcile loyalty on cancelOrder:", e);
     }
 
     return { success: true };
@@ -2753,6 +2825,7 @@ export const updateOrderItemQuantity = mutation({
       throw new Error("Cannot modify a completed or cancelled order");
     }
 
+    const prevQuantity = orderItem.quantity;
     const now = Date.now();
 
     if (args.quantity <= 0) {
@@ -2788,6 +2861,17 @@ export const updateOrderItemQuantity = mutation({
       isModify: true,
       updatedAt: now,
     });
+
+    if (args.quantity < prevQuantity) {
+      try {
+        await reconcileOrderLoyaltyOnCancelOrItemChangeInternal(ctx, {
+          orderId: order._id,
+          mode: "items_modified",
+        });
+      } catch (e) {
+        console.error("Failed to reconcile loyalty on updateOrderItemQuantity:", e);
+      }
+    }
 
     return {
       success: true,

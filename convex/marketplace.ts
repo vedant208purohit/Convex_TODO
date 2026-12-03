@@ -762,6 +762,9 @@ export const listCatalog = query({
 
     const activeInstallations = installations.filter((inst) => inst.status !== "uninstalled");
     const installedMap = new Map(activeInstallations.map((inst) => [inst.appSlug, inst]));
+    const isExplicitlyUninstalledLoyalty = installations.some(
+      (inst) => inst.appSlug === "prest-loyalty-rewards" && inst.status === "uninstalled"
+    );
 
     // Check payment gateway connections for this store organization
     const paymentConnections = await ctx.db
@@ -776,6 +779,17 @@ export const listCatalog = query({
     const stripeConn = paymentConnections.find(
       (c) => c.provider === "stripe" && c.status !== "disconnected"
     );
+
+    // Check authoritative loyalty setup/rule status for this store organization
+    const loyaltyProgram = await ctx.db
+      .query("loyalty_programs")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .first();
+    const loyaltyRules = await ctx.db
+      .query("loyalty_rules")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .collect();
+    const hasPublishedLoyaltyRule = loyaltyRules.some((r) => r.status !== "draft");
 
     // 4. Merge listings with organization installation state
     let apps = listings.map((l) => {
@@ -798,12 +812,44 @@ export const listCatalog = query({
           actionType = "setup";
         } else if (inst.status === "live") {
           statusText = "Installed & Active";
-          actionText = l.slug === "google-analytics-4" ? "Open Dashboard" : "Settings";
-          actionType = l.slug === "google-analytics-4" ? "open" : "settings";
+          actionText =
+            l.slug === "google-analytics-4" || l.slug === "prest-loyalty-rewards"
+              ? "Open Dashboard"
+              : "Settings";
+          actionType =
+            l.slug === "google-analytics-4" || l.slug === "prest-loyalty-rewards"
+              ? "open"
+              : "settings";
         } else if (inst.status === "attention") {
           statusText = "Connection Needs Attention";
           actionText = "Fix Connection";
           actionType = "fix";
+        }
+      }
+
+      // Check authoritative loyalty setup state so completing settings or a rule marks Loyalty as live
+      if (l.slug === "prest-loyalty-rewards" && !isExplicitlyUninstalledLoyalty) {
+        const isLoyaltyLive = Boolean(
+          inst?.status === "live" ||
+            inst?.configuration?.loyaltyRedemptionSettings ||
+            inst?.configuration?.activeRule ||
+            inst?.configuration?.setupMode === "configured" ||
+            inst?.configuration?.setupMode === "deferred" ||
+            loyaltyProgram?.setupMode === "configured" ||
+            hasPublishedLoyaltyRule
+        );
+
+        if (isLoyaltyLive) {
+          isInstalled = true;
+          statusText = "Installed — Live";
+          statusType = "live";
+          actionText = "Open Dashboard";
+          actionType = "open";
+        } else if (isInstalled) {
+          statusText = "Installed — Setup Required";
+          statusType = "installed";
+          actionText = "Start Setup";
+          actionType = "setup";
         }
       }
 
@@ -1518,10 +1564,15 @@ export const updateInstallationConfig = mutation({
     }
 
     const now = Date.now();
+    const mergedConfiguration =
+      args.configuration !== undefined
+        ? { ...(inst.configuration || {}), ...args.configuration }
+        : undefined;
+
     await ctx.db.patch(inst._id, {
       ...(args.status !== undefined ? { status: args.status } : {}),
       ...(args.statusText !== undefined ? { statusText: args.statusText } : {}),
-      ...(args.configuration !== undefined ? { configuration: args.configuration } : {}),
+      ...(mergedConfiguration !== undefined ? { configuration: mergedConfiguration } : {}),
       lastSyncedAt: now,
       updatedAt: now,
     });

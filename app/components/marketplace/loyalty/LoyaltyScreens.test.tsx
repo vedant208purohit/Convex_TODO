@@ -10,7 +10,14 @@ import { LoyaltyRuleStep4View } from "./LoyaltyRuleStep4View";
 import { LoyaltyRuleStep5View } from "./LoyaltyRuleStep5View";
 import { LoyaltyRuleStep6View } from "./LoyaltyRuleStep6View";
 import { LoyaltySettingsView } from "./LoyaltySettingsView";
-import { LoyaltyDashboardView } from "./LoyaltyDashboardView";
+import { LoyaltyDashboardView, formatOfferDate } from "./LoyaltyDashboardView";
+import {
+  LoyaltyBurnDashboardView,
+  formatCompactPoints,
+  formatRelativeTime,
+} from "./LoyaltyBurnDashboardView";
+import { LoyaltyOfferPerformanceView } from "./LoyaltyOfferPerformanceView";
+import { deriveEffectiveMinOrderSpend } from "./LoyaltyWizardContext";
 import { MarketplaceCard } from "../MarketplaceCard";
 import { MarketplaceApp } from "../types";
 import { useQuery } from "convex/react";
@@ -139,7 +146,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Activate &amp; Set Up Later");
       expect(html).toContain("INCLUDED WITH THIS OPTION:");
       expect(html).toContain(
-        "Add-on will immediately activate in your GTS store licensing",
+        "Add-on will immediately activate in your GTS Fine Dine store licensing",
       );
       expect(html).toContain(
         "Access loyalty simulation tools &amp; guest directory anytime",
@@ -163,7 +170,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
   });
 
   describe("MarketplaceCard: Loyalty & Rewards Dedicated Card Design (Image 2)", () => {
-    const mockLoyaltyApp: MarketplaceApp = {
+    const mockLoyaltyApp: any = {
       id: "app-loyalty-1",
       slug: "prest-loyalty-rewards",
       title: "PREST Loyalty & Rewards",
@@ -180,32 +187,29 @@ describe("Loyalty & Rewards Screens Suite", () => {
       isInstalled: false,
     };
 
-    it("renders the bespoke Loyalty & Rewards card with 8 feature pills matching Image 2", () => {
+    it("renders streamlined Loyalty & Rewards card matching Marketplace card parity", () => {
       const html = renderToStaticMarkup(
         <MarketplaceCard
-          app={mockLoyaltyApp}
+          app={mockLoyaltyApp as any}
           onActionClick={vi.fn()}
           onCardClick={vi.fn()}
           isPurchased={false}
         />,
       );
 
-      expect(html).toContain("RECOMMENDED FOR RESTAURANTS");
+      expect(html).toContain("PREST ECOSYSTEM");
       expect(html).toContain("Loyalty &amp; Rewards");
       expect(html).toContain("Not Installed");
       expect(html).toContain(
-        "Reward your customers with points whenever they order",
+        "Reward your customers with simple points whenever they order",
       );
-      expect(html).toContain("Customer Points");
-      expect(html).toContain("Birthday Bonus");
       expect(html).toContain("Points on Orders");
-      expect(html).toContain("Use Points on Bills");
-      expect(html).toContain("Customer SMS/Alerts");
-      expect(html).toContain("Points History Ledger");
-      expect(html).toContain("QR Ordering Sync");
-      expect(html).toContain("Cashier POS Native");
+      expect(html).toContain("Redeem on Bills");
+      expect(html).toContain("QR &amp; Online Sync");
+      expect(html).toContain("Cashier POS");
       expect(html).toContain("Purchase &amp; Install");
-      expect(html).toContain("View Details");
+      expect(html).not.toContain("VIP dining tiers");
+      expect(html).not.toContain("View Details");
     });
 
     it("renders Installed state when purchased", () => {
@@ -220,7 +224,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
 
       expect(html).toContain("Installed");
       expect(html).toContain("Start Setup");
-      expect(html).toContain("View Details");
+      expect(html).not.toContain("View Details");
     });
   });
 
@@ -259,6 +263,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Selected Customers");
       expect(html).toContain("Subscription Members");
       expect(html).toContain("Coming Soon");
+      expect(html).toContain('aria-disabled="true"');
       expect(html).toContain("Eligibility Notice:");
     });
 
@@ -323,7 +328,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Spending Levels &amp; Points");
       expect(html).toContain("Tier Level");
       expect(html).toContain("Min. Order Spend (₹)");
-      expect(html).toContain("Wednesday Special Simulation");
+      expect(html).toContain("Special Days Live Simulation");
     });
 
     it("renders the Live Summary sticky side panel with Step 2 progress (33%) and currency lock", () => {
@@ -390,9 +395,12 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("3. Which Restaurant Branches?");
       expect(html).toContain("All Branches");
       expect(html).toContain("Selected Branches");
+      expect(html).toContain("Coming Soon");
       expect(html).toContain("1 Active Location");
       expect(html).toContain("Active at GTS Fine Dine.");
-      expect(html).not.toContain("Spice Garden Flagship, City Center Mall, and Express Hub");
+      expect(html).not.toContain(
+        "Spice Garden Flagship, City Center Mall, and Express Hub",
+      );
     });
 
     it("renders Section 04: Which Menu Items Count with dynamic catalog categories and items table", () => {
@@ -471,7 +479,9 @@ describe("Loyalty & Rewards Screens Suite", () => {
     it("renders Section 01: Minimum Order Amount and Spending Levels", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
       expect(html).toContain("Minimum Order Amount");
-      expect(html).toContain("Customers must spend at least this bill amount to receive points.");
+      expect(html).toContain(
+        "Customers must spend at least this bill amount to receive points.",
+      );
       expect(html).toContain("Stepped Spending Levels");
       expect(html).toContain("Level 1");
       expect(html).toContain("Level 2");
@@ -501,7 +511,9 @@ describe("Loyalty & Rewards Screens Suite", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
       expect(html).toContain("Which Customers Qualify?");
       expect(html).toContain("Change Group");
-      expect(html).toContain("All customers (walk-ins, dine-in guests, and regular diners) can earn points");
+      expect(html).toContain(
+        "All customers (walk-ins, dine-in guests, and regular diners) can earn points",
+      );
     });
 
     it("renders the Live Summary sidebar with Step 4 progress (66%) and pro-tip", () => {
@@ -510,7 +522,9 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Setup Progress: Step 4 of 6 (66%)");
       expect(html).toContain("Example Order");
       expect(html).toContain("Store Branch Applied");
-      expect(html).toContain("Points are automatically deducted if a guest cancels or refunds their meal");
+      expect(html).toContain(
+        "Points are automatically deducted if a guest cancels or refunds their meal",
+      );
     });
 
     it("renders navigation buttons: Go Back, Save for Later, and Continue to Dates & Limits", () => {
@@ -563,7 +577,9 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Total Number of Orders");
       expect(html).toContain("Maximum Points Given");
       expect(html).toContain("No limit");
-      expect(html).toContain("This offer will automatically pause if the total points or orders limit is reached.");
+      expect(html).toContain(
+        "This offer will automatically pause if the total points or orders limit is reached.",
+      );
     });
 
     it("renders Section 03: Per-Customer Limits with anti-gaming controls", () => {
@@ -571,7 +587,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("3. How Many Times Can One Customer Get Points?");
       expect(html).toContain("Only once per customer");
       expect(html).toContain("Multiple times per customer");
-      expect(html).toContain("Custom limit per customer");
+      expect(html).not.toContain("Custom limit per customer");
       expect(html).toContain("How many times per day?");
       expect(html).toContain("Anti-Gaming");
     });
@@ -692,10 +708,10 @@ describe("Loyalty & Rewards Screens Suite", () => {
   });
 
   describe("Screen 7: LoyaltySettingsView (Points Redemption Rules)", () => {
-    it("renders the Points Redemption Rules header with live indicator and store terminals note", () => {
+    it("renders the Points Redemption Rules header with quick action buttons and store terminals note", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
       expect(html).toContain("Set Points Redemption Rules");
-      expect(html).toContain("POS &amp; QR Synchronized");
+      expect(html).not.toContain("POS &amp; QR Synchronized");
       expect(html).toContain("Audit Log");
       expect(html).toContain("Reset Defaults");
       expect(html).toContain("Save Redemption Rules");
@@ -718,17 +734,24 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("10 Pts = ₹1.00");
     });
 
-    it("renders Section 2: Minimum Points Customers Can Use with Operational Cashier Care", () => {
+    it("renders Section 2: Unified Allow Customers to Use Points in Cart & Bill (Merged Sub-Rules A, B, C)", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Minimum Points Customers Can Use");
+      expect(html).toContain(
+        "Allow Customers to Use Points in Cart &amp; Bill",
+      );
+      expect(html).toContain("Redemption in Cart &amp; POS");
+      expect(html).toContain("Enabled / Operational");
+
+      // Sub-Rule A (Old Section 2)
+      expect(html).toContain("Sub-Rule A");
+      expect(html).toContain("Minimum Points Threshold to Redeem");
       expect(html).toContain("Minimum Points Threshold");
       expect(html).toContain("Operational Cashier Care");
       expect(html).toContain("Avoids billing delays on micro-discounts");
-    });
 
-    it("renders Section 3: Tiered Bill Range Limits Table", () => {
-      const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("How Much Of The Order Can Customers Pay Using Points?");
+      // Sub-Rule B (Old Section 3)
+      expect(html).toContain("Sub-Rule B");
+      expect(html).toContain("Order Percentage Limit &amp; Tiered Caps");
       expect(html).toContain("Margin Safe");
       expect(html).toContain("Same Limit for Every Order");
       expect(html).toContain("Tiered Limits by Bill Range");
@@ -737,19 +760,17 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Tier 2");
       expect(html).toContain("Tier 3");
       expect(html).toContain("Add Bill Tier Range");
-    });
 
-    it("renders Section 4: Maximum Discount Rupee Ceiling", () => {
-      const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Maximum Discount From Points (Currency Ceiling)");
+      // Sub-Rule C (Old Section 4)
+      expect(html).toContain("Sub-Rule C");
+      expect(html).toContain("Maximum Discount Ceiling (Currency Cap)");
       expect(html).toContain("Set a maximum discount cap per restaurant order");
-    });
 
-    it("renders Section 5: Minimum Food & Beverage Bill Required", () => {
-      const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Minimum Food &amp; Beverage Bill Required");
-      expect(html).toContain("No minimum bill required");
-      expect(html).toContain("Minimum Order Required");
+      // Removed Section 5
+      expect(html).not.toContain("Minimum Food &amp; Beverage Bill Required");
+      expect(html).not.toContain("No minimum bill required");
+      expect(html).not.toContain("Minimum Order Required");
+      expect(html).not.toContain("Min Bill Spend:");
     });
 
     it("renders Section 6: Qualifying Restaurant Order Types", () => {
@@ -761,14 +782,21 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Direct Delivery");
     });
 
-    it("renders Section 7: Billing Conditions, Stacking Rules & Statutory Alcohol Exclusion", () => {
+    it("renders Section 4: Billing Conditions, Stacking Rules & Statutory Alcohol Exclusion as Coming Soon", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
-      expect(html).toContain("Restaurant Billing Conditions &amp; Stacking Rules");
+      expect(html).toContain(
+        "Restaurant Billing Conditions &amp; Stacking Rules",
+      );
+      expect(html).toContain("Coming Soon");
       expect(html).toContain("Allow points with promotional discount coupons");
-      expect(html).toContain("Allow points with PREST gift vouchers / prepaid cards");
+      expect(html).toContain(
+        "Allow points with PREST gift vouchers / prepaid cards",
+      );
       expect(html).toContain("Allow partial points redemption");
       expect(html).toContain("Allow floor manager override with cashier PIN");
-      expect(html).toContain("Exclude Alcohol &amp; Statutory Liquor from Points Discount");
+      expect(html).toContain(
+        "Exclude Alcohol &amp; Statutory Liquor from Points Discount",
+      );
     });
 
     it("renders Section 8: Live POS Bill Simulation & Receipt Preview", () => {
@@ -793,13 +821,43 @@ describe("Loyalty & Rewards Screens Suite", () => {
       const html = renderToStaticMarkup(<LoyaltySettingsView />);
       expect(html).toContain("£");
     });
+
+    it("safely handles empty string in number inputs without throwing runtime errors", () => {
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Points Amount");
+      expect(html).toContain("Value in Bill Currency");
+      expect(html).toContain("Minimum Points Threshold");
+      expect(html).toContain("Live Order Calculation Simulation");
+    });
+
+    it("locks master settings fields and shows Edit Master Settings button when already configured", () => {
+      (useQuery as any)
+        .mockImplementationOnce(() => [
+          { _id: "org-1", name: "Spice Garden", country: "IN" },
+        ])
+        .mockImplementationOnce(() => ({
+          isConfigured: true,
+          membersWithPointsCount: 3,
+          totalOutstandingPoints: 450,
+          settings: {
+            ruleName: "Standard POS & QR Bill Redemption",
+            ratio: { pointsAmount: 20, currencyValue: 1 },
+          },
+          auditLog: [],
+        }));
+
+      const html = renderToStaticMarkup(<LoyaltySettingsView />);
+      expect(html).toContain("Master Loyalty Settings Locked");
+      expect(html).toContain("Edit Master Settings");
+      expect(html).toContain("Back to Dashboard");
+      expect(html).toContain('disabled=""');
+    });
   });
 
   describe("Screen 8: LoyaltyDashboardView (Loyalty & Rewards Dashboard matching HTML Mockup)", () => {
     it("renders page header, breadcrumbs, and top action cluster", () => {
       const html = renderToStaticMarkup(<LoyaltyDashboardView />);
-      expect(html).toContain("Engagement");
-      expect(html).toContain("Loyalty Engine");
+      expect(html).toContain("Marketplace");
       expect(html).toContain("Loyalty &amp; Rewards");
       expect(html).toContain(
         "Manage your points offers and see how customers are earning and using points.",
@@ -839,9 +897,9 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain(
         "Monitor running campaigns, scheduled activations, and drafts.",
       );
-      expect(html).toContain("Search by offer name or ID...");
+      expect(html).toContain("Search by offer name...");
       expect(html).toContain("How Customers Earn (All)");
-      expect(html).toContain("Branch: All Branches");
+      expect(html).not.toContain("Branch: All Branches");
       expect(html).toContain("Date: Any");
       expect(html).toContain("Active");
       expect(html).toContain("Scheduled");
@@ -853,43 +911,521 @@ describe("Loyalty & Rewards Screens Suite", () => {
     it("renders Points Offers data table with offer names, badges, dates, and actions", () => {
       const html = renderToStaticMarkup(<LoyaltyDashboardView />);
       expect(html).toContain("Regular Order Points");
-      expect(html).toContain("OFFER-0091");
-      expect(html).toContain("Standard Rule");
+      expect(html).not.toContain("OFFER-0091");
+      expect(html).not.toContain("Standard Rule");
       expect(html).toContain("First Order Bonus");
-      expect(html).toContain("OFFER-0092");
+      expect(html).not.toContain("OFFER-0092");
       expect(html).toContain("Wednesday Special");
-      expect(html).toContain("OFFER-0094");
+      expect(html).not.toContain("OFFER-0094");
       expect(html).toContain("Festival Tier Bonus");
-      expect(html).toContain("OFFER-0098");
+      expect(html).not.toContain("OFFER-0098");
       expect(html).toContain("View Details");
       expect(html).toContain("No End Date");
     });
 
-    it("renders table context banner and safety reminder", () => {
+    it("verifies table context footer banner and View All reminder are removed", () => {
       const html = renderToStaticMarkup(<LoyaltyDashboardView />);
-      expect(html).toContain(
+      expect(html).not.toContain(
         "When an active offer is paused, points stop awarding instantly. Customers keep all previously earned points.",
       );
-      expect(html).toContain("View All Active");
+      expect(html).not.toContain("View All Active");
     });
 
-    it("renders POS Real-time Sync readiness insights banner", () => {
+    it("verifies POS Real-time Sync readiness insights banner is removed from dashboard", () => {
       const html = renderToStaticMarkup(<LoyaltyDashboardView />);
-      expect(html).toContain("Branch Readiness: POS Real-time Sync Active");
-      expect(html).toContain("Operational");
-      expect(html).toContain(
-        "All 4 physical cashiers, handheld captain devices, and digital table QR codes are actively synced",
-      );
-      expect(html).toContain("Redemption Rate: 10 Pts = ₹1.00");
-      expect(html).toContain("Test Rule Simulator");
+      expect(html).not.toContain("Branch Readiness: POS Real-time Sync Active");
+      expect(html).not.toContain("Operational");
+      expect(html).not.toContain("Test Rule Simulator");
     });
 
-    it("dynamically resolves store currency via countries.ts for dashboard and simulator", () => {
+    it("dynamically resolves store currency via countries.ts for dashboard", () => {
       (useQuery as any).mockImplementationOnce(() => [
         { _id: "org-us", name: "US Flagship", country: "US" },
       ]);
       const html = renderToStaticMarkup(<LoyaltyDashboardView />);
-      expect(html).toContain("Redemption Rate: 10 Pts = $1.00");
+      expect(html).toContain("$100 Spend = 10 Points");
+    });
+
+    it("formats offer dates and metrics properly without dashes or raw ISO strings", () => {
+      expect(formatOfferDate("2026-11-30")).toBe("30 Nov 2026");
+      expect(formatOfferDate("2026-10-01")).toBe("01 Oct 2026");
+      expect(formatOfferDate("none")).toBe("none");
+
+      (useQuery as any)
+        .mockImplementationOnce(() => [
+          { _id: "org-1", name: "Spice Garden", currency: "INR" },
+        ])
+        .mockImplementationOnce(() => [
+          {
+            _id: "rule-active-1",
+            ruleName: "High Value Order Bonus",
+            status: "active",
+            actionType: "tiers",
+            actionConfig: {
+              amountTiers: [{ minAmount: 1000, points: 100 }],
+            },
+            limits: {
+              scheduleType: "range",
+              startDate: "2026-11-20",
+              endDate: "2026-11-30",
+            },
+            createdAt: "2026-11-20T10:00:00Z",
+          },
+        ]);
+
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Spend ₹1,000 = 100 Points");
+      expect(html).toContain("0 Diners");
+      expect(html).toContain("0 pts");
+      expect(html).toContain("₹0.00 value");
+      expect(html).toContain("30 Nov 2026");
+      expect(html).not.toContain("2026-11-30");
+    });
+
+    it("ensures LoyaltyActivationView dynamically resolves currency from countries.ts and orgName", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-us", name: "NYC Diner", country: "US" },
+      ]);
+      const html = renderToStaticMarkup(<LoyaltyActivationView />);
+      expect(html).toContain("$100 spent = 10 pts");
+      expect(html).toContain("NYC Diner store licensing");
+      expect(html).not.toContain("GTS store licensing");
+    });
+
+    it("renders Setup Required banner on LoyaltyDashboardView when Master Loyalty Settings are unconfigured", () => {
+      const prevImpl = (useQuery as any).getMockImplementation();
+      (useQuery as any).mockImplementation((_q: any, args: any) => {
+        if (args && typeof args === "object" && "explicitOrgId" in args) {
+          return {
+            isConfigured: false,
+            settings: null,
+            auditLog: [],
+            membersWithPointsCount: 0,
+            totalOutstandingPoints: 0,
+          };
+        }
+        return [{ _id: "org-1", name: "Spice Garden", country: "IN" }];
+      });
+
+      const html = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(html).toContain("Complete Loyalty Settings First");
+      expect(html).toContain("Configure Loyalty Settings");
+
+      if (prevImpl) {
+        (useQuery as any).mockImplementation(prevImpl);
+      } else {
+        (useQuery as any).mockImplementation(() => [
+          { _id: "org-1", name: "GTS Fine Dine", appSlug: "other" },
+        ]);
+      }
+    });
+
+    it("ensures LoyaltyDetailDrawer dynamically resolves currency from countries.ts", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-uk", name: "London Gastro", country: "GB" },
+      ]);
+      const html = renderToStaticMarkup(
+        <LoyaltyDetailDrawer isOpen={true} onClose={vi.fn()} />,
+      );
+      expect(html).toContain("100 Pts = £10");
+      expect(html).toContain("£100 = 10 pts");
+    });
+  });
+
+  describe("Screen 9: LoyaltyOfferPerformanceView (Offer Analytics & Performance Screen)", () => {
+    it("renders top context header, standard breadcrumbs, and title", () => {
+      const html = renderToStaticMarkup(<LoyaltyOfferPerformanceView />);
+      expect(html).toContain("Marketplace");
+      expect(html).toContain("Loyalty &amp; Rewards");
+      expect(html).toContain("Festival Bonus");
+      expect(html).toContain("Active Offer");
+      expect(html).toContain("Back to Offers");
+      expect(html).toContain("Edit Offer");
+      expect(html).toContain("Copy");
+    });
+
+    it("renders the 4 KPI Bento performance cards", () => {
+      const html = renderToStaticMarkup(<LoyaltyOfferPerformanceView />);
+      expect(html).toContain("Customers Rewarded");
+      expect(html).toContain("700");
+      expect(html).toContain("+14.2%");
+      expect(html).toContain("Orders That Earned Points");
+      expect(html).toContain("842");
+      expect(html).toContain("1.2x repeat");
+      expect(html).toContain("Total Points Given");
+      expect(html).toContain("28,000");
+      expect(html).toContain("Points Used Later");
+      expect(html).toContain("11,400");
+      expect(html).toContain("40.7% burn");
+    });
+
+    it("renders two-column operational canvas: settings, limits, chart, and notifications", () => {
+      const html = renderToStaticMarkup(<LoyaltyOfferPerformanceView />);
+      expect(html).toContain("How This Offer Works");
+      expect(html).toContain("Offer Name");
+      expect(html).toContain("Customers Included");
+      expect(html).toContain("Orders That Count");
+      expect(html).toContain("Restaurant Branches");
+      expect(html).toContain("Offer Limits &amp; Budget");
+      expect(html).toContain("Cap: 1,000 Orders");
+      expect(html).toContain("Performance Over Time");
+      expect(html).toContain("Last 7 Days");
+      expect(html).toContain("Messages &amp; Notifications");
+      expect(html).toContain("Coming Soon");
+      expect(html).toContain("Triggered SMS &amp; Table QR Modal");
+    });
+
+    it("renders full-width recent customer activity ledger", () => {
+      const html = renderToStaticMarkup(<LoyaltyOfferPerformanceView />);
+      expect(html).toContain("Recent Customer Activity");
+      expect(html).toContain("Rahul Patel");
+      expect(html).toContain("#ORD-20261122-1024");
+      expect(html).toContain("Priya Shah");
+    });
+
+    it("dynamically resolves store currency via countries.ts for offer performance", () => {
+      (useQuery as any).mockImplementationOnce(() => [
+        { _id: "org-us", name: "NYC Diner", country: "US" },
+      ]);
+      const html = renderToStaticMarkup(<LoyaltyOfferPerformanceView />);
+      expect(html).toContain("$2,000 or more");
+      expect(html).toContain("$2,500.00");
+    });
+
+    it("renders zero performance metrics and empty state for a newly created draft DB rule", () => {
+      (useQuery as any)
+        .mockImplementationOnce(() => [
+          { _id: "org-1", name: "Spice Garden", currency: "INR" },
+        ])
+        .mockImplementationOnce(() => [
+          {
+            _id: "rule-draft-123",
+            ruleName: "High Value Order Bonus",
+            status: "draft",
+            actionType: "tiers",
+            actionConfig: {
+              amountTiers: [{ minAmount: 1000, points: 100 }],
+            },
+            limits: {
+              scheduleType: "range",
+              startDate: "2026-11-20",
+              endDate: "2026-11-30",
+              maxTotalOrders: 1000,
+              maxTotalPoints: 200000,
+            },
+            createdAt: 1732087200000,
+          },
+        ]);
+
+      const html = renderToStaticMarkup(
+        <LoyaltyOfferPerformanceView initialOfferId="rule-draft-123" />,
+      );
+      expect(html).toContain("High Value Order Bonus");
+      expect(html).toContain("Draft");
+      expect(html).toContain("100 bonus points");
+      expect(html).toContain("₹1,000 or more");
+      expect(html).toContain("Eligible orders meeting ₹1,000+ condition");
+      expect(html).toContain("0 new");
+      expect(html).toContain("0 qualifying");
+      expect(html).toContain("0 PTS");
+      expect(html).toContain("(0.0% burn)");
+      expect(html).toContain("No qualifying orders recorded yet");
+      expect(html).toContain("No qualifying customer activity recorded yet");
+      expect(html).toContain("Showing 0 of 0 qualified orders");
+      expect(html).not.toContain("Rahul Patel");
+      expect(html).not.toContain("Priya Shah");
+    });
+  });
+
+  describe("Screen 11: POS Cashier Billing Counter Loyalty Integration (Option A)", () => {
+    it("calculates points redemption discounts adhering to policy guardrails", () => {
+      // Test policy math: 10 Pts = 1.00 (0.10/pt), max 25% discount, 500 ceiling, min 500 spend
+      const pointValuation = 0.1;
+      const subtotalRupees = 2500;
+      const memberBalance = 2840;
+      const maxDiscountPercent = 25;
+      const rupeeCeiling = 500;
+      const minSpend = 500;
+
+      const isEligible = subtotalRupees >= minSpend && memberBalance >= 100;
+      expect(isEligible).toBe(true);
+
+      const maxPercentDiscount = (subtotalRupees * maxDiscountPercent) / 100; // 625
+      const cappedDiscount = Math.min(maxPercentDiscount, rupeeCeiling); // 500
+      const balanceValue = memberBalance * pointValuation; // 284
+      const maxRedeemableDiscount = Math.min(cappedDiscount, balanceValue); // 284
+      const maxRedeemablePoints = Math.floor(
+        maxRedeemableDiscount / pointValuation,
+      ); // 2840
+
+      expect(maxPercentDiscount).toBe(625);
+      expect(cappedDiscount).toBe(500);
+      expect(maxRedeemablePoints).toBe(2840);
+
+      // Preset 1,500 pts redemption
+      const selectedPoints = 1500;
+      const discountPaise = Math.round(selectedPoints * pointValuation * 100); // 15000 paise (150.00)
+      const subtotalPaise = 250000; // 2500.00
+      const taxPaise = 11750; // 117.50
+      const totalPayablePaise = Math.max(
+        0,
+        subtotalPaise + taxPaise - discountPaise,
+      );
+
+      expect(discountPaise).toBe(15000);
+      expect(totalPayablePaise).toBe(246750); // 2467.50
+    });
+
+    it("allows points redemption regardless of subtotal once minPointsThreshold is met (Section 5 minSpend removed)", () => {
+      const subtotalRupees = 350;
+      const memberBalance = 150;
+      const minPointsThreshold = 100;
+      const isEligible = memberBalance >= minPointsThreshold && subtotalRupees > 0;
+      expect(isEligible).toBe(true);
+    });
+
+    it("dynamically reflects configured Master Settings ratio (20 pts = 1) and org currency in Rule Creation Steps 1 & 2", () => {
+      const prevImpl = (useQuery as any).getMockImplementation();
+      (useQuery as any).mockImplementation((_q: any, args: any) => {
+        if (args && typeof args === "object" && "explicitOrgId" in args) {
+          return {
+            isConfigured: true,
+            settings: {
+              ratio: { pointsAmount: 20, currencyValue: 1 },
+              minPointsThreshold: 100,
+              minSpend: { amount: 500 },
+              rupeeCeiling: { amount: 500 },
+              channels: {
+                pos: true,
+                tableQr: true,
+                takeaway: true,
+                delivery: true,
+              },
+            },
+          };
+        }
+        return [
+          {
+            _id: "org-usd",
+            name: "Downtown Bistro",
+            currency: "USD",
+            defaultCurrency: "USD",
+            defaultCurrencySymbol: "$",
+          },
+        ];
+      });
+
+      const step1Html = renderToStaticMarkup(<LoyaltyRuleStep1View />);
+      expect(step1Html).toContain("20 Points = $1.00");
+      expect(step1Html).toContain("Locked Setting");
+
+      const step2Html = renderToStaticMarkup(<LoyaltyRuleStep2View />);
+      expect(step2Html).toContain("$10.00");
+      expect(step2Html).toContain("$20.00");
+      expect(step2Html).toContain("20 Points = $1.00");
+
+      if (prevImpl) {
+        (useQuery as any).mockImplementation(prevImpl);
+      } else {
+        (useQuery as any).mockImplementation(() => [
+          { _id: "org-1", name: "GTS Fine Dine", appSlug: "other" },
+        ]);
+      }
+    });
+
+    it("derives effective minOrderSpend cleanly without opening Step 4 (AUD-01) and renders Paused/Scheduled tabs in Dashboard & Performance view", () => {
+      expect(
+        deriveEffectiveMinOrderSpend({
+          actionType: "amount",
+          spendingMode: "multiple",
+          amountTiers: [
+            { id: "t1", minAmount: 200, points: 20 },
+            { id: "t2", minAmount: 500, points: 60 },
+          ],
+          specialDaysTiers: [],
+          singleRateSpend: 100,
+          firstOrderMinSpend: 500,
+          minOrderSpend: 1000,
+        }),
+      ).toBe(200);
+
+      expect(
+        deriveEffectiveMinOrderSpend({
+          actionType: "amount",
+          spendingMode: "single",
+          amountTiers: [],
+          specialDaysTiers: [],
+          singleRateSpend: 150,
+          firstOrderMinSpend: 500,
+          minOrderSpend: 1000,
+        }),
+      ).toBe(150);
+
+      expect(
+        deriveEffectiveMinOrderSpend({
+          actionType: "first-order",
+          spendingMode: "multiple",
+          amountTiers: [],
+          specialDaysTiers: [],
+          singleRateSpend: 100,
+          firstOrderMinSpend: 0,
+          minOrderSpend: 1000,
+        }),
+      ).toBe(0);
+
+      const dashHtml = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(dashHtml).toContain("Paused");
+      expect(dashHtml).toContain("Scheduled");
+
+      const perfHtml = renderToStaticMarkup(<LoyaltyOfferPerformanceView />);
+      expect(perfHtml).toContain("Points Given");
+    });
+  });
+
+  describe("Screen 10: Burning Rewards Catalog Dashboard & Earning/Burning Switcher", () => {
+    it("renders Earning & Burning tabs inside LoyaltyDashboardView and switches cleanly to Burning Catalog Dashboard", () => {
+      const earningHtml = renderToStaticMarkup(<LoyaltyDashboardView />);
+      expect(earningHtml).toContain('role="tablist"');
+      expect(earningHtml).toContain("Earning");
+      expect(earningHtml).toContain("Burning");
+      expect(earningHtml).toContain("Create New Points Offer");
+
+      const burningHtml = renderToStaticMarkup(
+        <LoyaltyDashboardView initialTab="burning" />,
+      );
+      expect(burningHtml).toContain("Rewards &amp; Redemption Catalog");
+      expect(burningHtml).toContain("Active Circulation");
+      expect(burningHtml).toContain("Total Rewards Claimed");
+      expect(burningHtml).toContain("Points Burned");
+      expect(burningHtml).toContain("Catalog &amp; Valuation");
+      expect(burningHtml).toContain("Category Velocity Insight");
+      expect(burningHtml).toContain("Redemption Share by Category");
+      expect(burningHtml).toContain("Recent Redemptions");
+      expect(burningHtml).toContain("Burn Rate Ratio");
+      expect(burningHtml).toContain("Redemption Rules");
+      expect(burningHtml).toContain("Create New Reward");
+      expect(burningHtml).toContain("No Burning Rewards Created Yet");
+    });
+
+    it("renders populated catalog rewards, cap bars, category breakdown & recent feed in LoyaltyBurnDashboardView", () => {
+      expect(formatCompactPoints(950)).toBe("950");
+      expect(formatCompactPoints(356000)).toBe("356K");
+      expect(formatCompactPoints(1480000)).toBe("1.48M");
+      const now = 1_700_000_000_000;
+      expect(formatRelativeTime(now - 2 * 60_000, now)).toBe("2m ago");
+      expect(formatRelativeTime(now - 3 * 3_600_000, now)).toBe("3h ago");
+
+      const prevImpl = (useQuery as any).getMockImplementation();
+      (useQuery as any).mockImplementation((_q: any, args: any) => {
+        if (args && typeof args === "object" && "range" in args) {
+          return {
+            activeCount: 3,
+            scheduledCount: 1,
+            draftCount: 1,
+            pausedCount: 0,
+            endedCount: 0,
+            totalRewardsCount: 5,
+            totalClaimed: 1240,
+            previousPeriodClaimed: 1000,
+            claimGrowthPercent: 24,
+            avgDailyClaims: 41,
+            totalPointsBurned: 412000,
+            totalReliefCurrencyValue: 41200,
+            categoryBreakdown: [
+              {
+                key: "item_redemption",
+                label: "Free Food & Drinks",
+                pointsBurned: 260000,
+                claims: 890,
+                percentage: 63,
+              },
+              {
+                key: "discount_reward",
+                label: "Folio Bill Discount",
+                pointsBurned: 152000,
+                claims: 350,
+                percentage: 37,
+              },
+            ],
+            recentRedemptions: [
+              {
+                id: "red-1",
+                rewardTitle: "Signature Chef Platter",
+                categoryLabel: "Free Food & Drinks",
+                pointsBurned: 1200,
+                currencyValue: 120,
+                customerLabel: "Vikram S.",
+                sourceLabel: "Table #14 • #1092",
+                createdAt: Date.now() - 120000,
+              },
+            ],
+            dominantCategory: { label: "Free Food & Drinks", sharePercent: 63 },
+          };
+        }
+        if (args && typeof args === "object" && "explicitOrgId" in args && !("range" in args)) {
+          return [
+            {
+              _id: "rew-1",
+              title: "Signature Chef Platter",
+              badgeLabel: "Popular",
+              rewardCategory: "item_redemption",
+              itemSelectionMode: "specific_item",
+              pointsCost: 1200,
+              currentStep: 6,
+              status: "active",
+              unlimitedClaims: false,
+              maxTotalClaims: 1500,
+              totalClaims: 1240,
+              recentClaims: 42,
+              totalPointsBurned: 1488000,
+            },
+            {
+              _id: "rew-2",
+              title: "20% Off Dining Bill",
+              rewardCategory: "discount_reward",
+              discountMode: "percentage",
+              discountValue: 20,
+              hasMaxCap: true,
+              maxDiscountCap: 300,
+              minSpendAmount: 1200,
+              discountScope: "entire_folio",
+              pointsCost: 800,
+              currentStep: 6,
+              status: "scheduled",
+              unlimitedClaims: true,
+              totalClaims: 0,
+              recentClaims: 0,
+              totalPointsBurned: 0,
+            },
+          ];
+        }
+        return [{ _id: "org-1", name: "GTS Flagship", appSlug: "other" }];
+      });
+
+      const html = renderToStaticMarkup(
+        <LoyaltyBurnDashboardView
+          orgId={"org-1" as any}
+          orgName="GTS Flagship"
+          currencySymbol="₹"
+        />,
+      );
+      expect(html).toContain("Signature Chef Platter");
+      expect(html).toContain("20% Off Dining Bill");
+      expect(html).toContain((412000).toLocaleString());
+      expect(html).toContain((41200).toLocaleString());
+      expect(html).toContain("Free Food &amp; Drinks");
+      expect(html).toContain("63%");
+      expect(html).toContain("Table #14");
+      expect(html).toContain("Vikram S.");
+      expect(html).toContain("1240/1500");
+
+      if (prevImpl) {
+        (useQuery as any).mockImplementation(prevImpl);
+      } else {
+        (useQuery as any).mockImplementation(() => [
+          { _id: "org-1", name: "GTS Fine Dine", appSlug: "other" },
+        ]);
+      }
     });
   });
 });

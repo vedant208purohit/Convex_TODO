@@ -6,7 +6,11 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { resolveOrganizationCurrency } from "@/lib/constants/countries";
-import { useLoyaltyWizard } from "./LoyaltyWizardContext";
+import {
+  useLoyaltyWizard,
+  clearLoyaltyWizardDraftStorage,
+} from "./LoyaltyWizardContext";
+import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 
 interface SampleBill {
   id: string;
@@ -48,6 +52,7 @@ export function LoyaltyRuleStep4View() {
     state: wizardState,
     updateState: updateWizardState,
     saveDraftToBackend,
+    getStepUrl,
   } = useLoyaltyWizard();
 
   const [isSaving, setIsSaving] = useState(false);
@@ -69,11 +74,13 @@ export function LoyaltyRuleStep4View() {
   );
   const currencySymbol = currencyInfo.symbol || "₹";
   const currencyCode = currencyInfo.code || currencyInfo.currencyCode || "INR";
+  const master = useLoyaltyMasterSettings(activeOrg?._id);
 
   // Tiers from Step 2
   const tiers = useMemo(() => {
     if (wizardState.actionType === "special-days") {
-      return wizardState.specialDaysTiers && wizardState.specialDaysTiers.length > 0
+      return wizardState.specialDaysTiers &&
+        wizardState.specialDaysTiers.length > 0
         ? wizardState.specialDaysTiers
         : [
             { id: "tier-1", minAmount: 1000, points: 100 },
@@ -89,12 +96,38 @@ export function LoyaltyRuleStep4View() {
       { id: "tier-2", minAmount: 2000, points: 200 },
       { id: "tier-3", minAmount: 3000, points: 300 },
     ];
-  }, [wizardState.amountTiers, wizardState.specialDaysTiers, wizardState.actionType]);
+  }, [
+    wizardState.amountTiers,
+    wizardState.specialDaysTiers,
+    wizardState.actionType,
+  ]);
 
-  // Minimum Order Spend is automatically driven by Level 1 from Step 2
+  // Minimum Order Spend is synchronized with Step 2 (First Order, Single Rate, or Tier 1)
   const startingMinSpend = useMemo(() => {
-    return tiers[0]?.minAmount ?? wizardState.minOrderSpend ?? 1000;
-  }, [tiers, wizardState.minOrderSpend]);
+    if (wizardState.actionType === "first-order") {
+      const foMin = Number(wizardState.firstOrderMinSpend);
+      if (!isNaN(foMin) && foMin >= 0) return foMin;
+    }
+    if (
+      wizardState.actionType === "amount" &&
+      wizardState.spendingMode === "single"
+    ) {
+      const singleMin = Number(wizardState.singleRateSpend);
+      if (!isNaN(singleMin) && singleMin > 0) return singleMin;
+    }
+    const firstTierMin = Number(tiers[0]?.minAmount);
+    if (!isNaN(firstTierMin) && firstTierMin > 0) return firstTierMin;
+    const wizMin = Number(wizardState.minOrderSpend);
+    if (!isNaN(wizMin) && wizMin > 0) return wizMin;
+    return 1000;
+  }, [
+    tiers,
+    wizardState.actionType,
+    wizardState.spendingMode,
+    wizardState.firstOrderMinSpend,
+    wizardState.singleRateSpend,
+    wizardState.minOrderSpend,
+  ]);
 
   // Keep wizardState.minOrderSpend synchronized with Level 1
   useEffect(() => {
@@ -141,19 +174,26 @@ export function LoyaltyRuleStep4View() {
     }
 
     // Find highest matching tier
-    const sortedTiers = [...tiers].sort((a, b) => b.minAmount - a.minAmount);
-    const matched = sortedTiers.find((t) => billAmount >= t.minAmount);
+    const sortedTiers = [...tiers].sort(
+      (a, b) => (Number(b.minAmount) || 0) - (Number(a.minAmount) || 0),
+    );
+    const matched = sortedTiers.find(
+      (t) => billAmount >= (Number(t.minAmount) || 0),
+    );
 
     if (matched) {
       const tierIndex = tiers.findIndex((t) => t.id === matched.id);
       const levelNumber = tierIndex >= 0 ? tierIndex + 1 : 1;
+      const matchedPts = Number(matched.points) || 0;
+      const matchedMin = Number(matched.minAmount) || 0;
       return {
         qualifies: true,
-        levelName: `Level ${levelNumber} (${currencySymbol}${matched.minAmount.toLocaleString()}+)`,
-        points: matched.points,
-        monetaryValue: Math.round(matched.points / 10),
+        levelName: `Level ${levelNumber} (${currencySymbol}${matchedMin.toLocaleString()}+)`,
+        points: matchedPts,
+        monetaryValue:
+          Math.round(master.pointsToCurrency(matchedPts) * 100) / 100,
         minOrderText: `Meets ${currencySymbol}${minOrderSpend.toLocaleString()} minimum requirement`,
-        tierText: `Qualified for ${currencySymbol}${matched.minAmount.toLocaleString()}+ tier`,
+        tierText: `Qualified for ${currencySymbol}${matchedMin.toLocaleString()}+ tier`,
         badgeColor: "text-emerald-800 bg-emerald-50",
       };
     }
@@ -163,7 +203,7 @@ export function LoyaltyRuleStep4View() {
       qualifies: true,
       levelName: "Level 1",
       points: 100,
-      monetaryValue: 10,
+      monetaryValue: Math.round(master.pointsToCurrency(100) * 100) / 100,
       minOrderText: `Meets ${currencySymbol}${minOrderSpend.toLocaleString()} minimum requirement`,
       tierText: "Qualified for points",
       badgeColor: "text-emerald-800 bg-emerald-50",
@@ -179,7 +219,8 @@ export function LoyaltyRuleStep4View() {
     if (tiers.length === 0) return "No levels configured";
     return tiers
       .map((t) => {
-        const k = t.minAmount >= 1000 ? `${t.minAmount / 1000}k` : `${t.minAmount}`;
+        const minNum = Number(t.minAmount) || 0;
+        const k = minNum >= 1000 ? `${minNum / 1000}k` : `${minNum}`;
         return `${currencySymbol}${k}`;
       })
       .join(" / ");
@@ -195,21 +236,21 @@ export function LoyaltyRuleStep4View() {
           description:
             "Guests ordering for the first time earn welcome bonus points once they reach the minimum bill amount.",
         };
-      case "repeat":
+      case "returning":
         return {
           title: "Repeat Diners",
           badge: "LOYAL REGULARS",
           description:
             "Returning guests with 2+ visits earn rewards when their bill meets the qualifying threshold.",
         };
-      case "vip":
+      case "loyalty_members":
         return {
           title: "VIP High Spenders",
           badge: "TOP TIER GUESTS",
           description:
             "Top-tier guests with high cumulative spend receive accelerated rewards.",
         };
-      case "slipping":
+      case "selected_custom":
         return {
           title: "Inactive Regulars",
           badge: "WIN-BACK GUESTS",
@@ -234,7 +275,6 @@ export function LoyaltyRuleStep4View() {
       await saveDraftToBackend(4);
       await updateInstallationConfigMutation({
         appIdOrSlug: "prest-loyalty-rewards",
-        status: "installed",
         statusText: "Draft Rule Saved (Step 4)",
         configuration: {
           draftRule: {
@@ -243,39 +283,48 @@ export function LoyaltyRuleStep4View() {
           },
         },
       });
-      router.push("/marketplace");
+      clearLoyaltyWizardDraftStorage();
+      router.push("/marketplace/loyalty");
     } catch (err) {
       console.warn("Draft save notice:", err);
-      router.push("/marketplace");
+      router.push("/marketplace/loyalty");
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleContinue = async () => {
-    await saveDraftToBackend(4);
-    router.push("/marketplace/loyalty/create?step=5");
+    const savedRuleId = await saveDraftToBackend(4);
+    router.push(getStepUrl(5, savedRuleId));
   };
 
   return (
-    <div className="flex flex-col w-full pb-16 font-sans px-4 sm:px-6 md:px-8 lg:px-10 max-w-7xl mx-auto">
+    <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8">
       {/* Breadcrumb & Header Section */}
       <div className="flex flex-col gap-1 mb-6 pt-2">
-        <div className="flex items-center gap-1.5 text-[#7a716b] text-[10px] font-bold uppercase tracking-wider font-sans">
+        <div className="flex items-center gap-1.5 text-[#7a716b] text-[11px] font-semibold tracking-wide mb-1 font-sans">
           <Link
             href="/marketplace"
             className="hover:text-[#0c0a09] transition-colors"
           >
             Marketplace
           </Link>
-          <span>/</span>
-          <span className="hover:text-[#0c0a09] transition-colors">
-            Loyalty Engine
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+            chevron_right
           </span>
-          <span>/</span>
-          <span className="text-[#0c0a09] font-bold">Create Points Rule</span>
-          <span>/</span>
-          <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200/60 font-medium">
+          <Link
+            href="/marketplace/loyalty"
+            className="hover:text-[#0c0a09] transition-colors"
+          >
+            Loyalty &amp; Rewards
+          </Link>
+          <span className="material-symbols-outlined text-[13px] text-[#7a716b]/60">
+            chevron_right
+          </span>
+          <span className="text-[#0c0a09] font-bold">
+            Create New Points Offer
+          </span>
+          <span className="ml-1 px-2 py-0.5 rounded-full bg-[#faf2ee] text-[#0c0a09] border border-[#e7e5e4] text-[10px] font-semibold">
             Step 4 of 6
           </span>
         </div>
@@ -303,7 +352,7 @@ export function LoyaltyRuleStep4View() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
           {/* Step 1 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=1"
+            href={getStepUrl(1)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -323,7 +372,7 @@ export function LoyaltyRuleStep4View() {
 
           {/* Step 2 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=2"
+            href={getStepUrl(2)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -343,7 +392,7 @@ export function LoyaltyRuleStep4View() {
 
           {/* Step 3 (Completed) */}
           <Link
-            href="/marketplace/loyalty/create?step=3"
+            href={getStepUrl(3)}
             className="flex items-center gap-2 bg-[#ecfdf5] border border-emerald-200/70 px-3 py-2 rounded-lg text-emerald-800 hover:bg-emerald-100/60 transition-colors"
           >
             <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -429,7 +478,8 @@ export function LoyaltyRuleStep4View() {
                   1. Minimum Order Amount
                 </h2>
                 <p className="text-xs sm:text-sm text-[#5e5e5e] mt-0.5">
-                  Customers must spend at least this bill amount to receive points.
+                  Customers must spend at least this bill amount to receive
+                  points.
                 </p>
               </div>
               <span className="px-2 py-0.5 rounded bg-[#faf2ee] text-[#7a716b] text-[9.5px] uppercase font-bold tracking-wider border border-[#e7e5e4]">
@@ -449,7 +499,8 @@ export function LoyaltyRuleStep4View() {
                   </span>
                 </div>
                 <p className="text-xs text-[#5e5e5e] mt-1 leading-relaxed">
-                  Automatically set from your Level 1 spend threshold configured in Step 2. Bills below this amount do not qualify for points.
+                  Automatically set from your Level 1 spend threshold configured
+                  in Step 2. Bills below this amount do not qualify for points.
                 </p>
               </div>
 
@@ -469,14 +520,17 @@ export function LoyaltyRuleStep4View() {
             {/* Spending Levels (Tier Grid) */}
             <div className="flex flex-col gap-2 pt-1">
               <span className="text-[10px] uppercase font-bold tracking-wider text-[#7a716b]">
-                SPENDING LEVELS (CUSTOMERS RECEIVE POINTS FOR THE HIGHEST LEVEL REACHED)
+                SPENDING LEVELS (CUSTOMERS RECEIVE POINTS FOR THE HIGHEST LEVEL
+                REACHED)
               </span>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {tiers.map((tier, idx) => {
                   const levelNum = idx + 1;
                   const isPopular = levelNum === 2;
-                  const estValue = (tier.points / 10).toFixed(0);
+                  const estValue = master.formatCurrencyAmount(
+                    master.pointsToCurrency(Number(tier.points) || 0),
+                  );
 
                   return (
                     <div
@@ -581,8 +635,8 @@ export function LoyaltyRuleStep4View() {
                     </p>
                     <p className="text-[11px] text-[#5e5e5e] mt-0.5">
                       Total Bill with Tax: {currencySymbol}
-                      {currentSample.totalWithTax.toLocaleString()}.00 • Food and Drink Bill:{" "}
-                      {currencySymbol}
+                      {currentSample.totalWithTax.toLocaleString()}.00 • Food
+                      and Drink Bill: {currencySymbol}
                       {currentSample.foodAndDrinkTotal.toLocaleString()}.00
                     </p>
                   </div>
@@ -639,7 +693,8 @@ export function LoyaltyRuleStep4View() {
                   info
                 </span>
                 <span>
-                  Note: Customers receive points for the highest spending level reached on their bill.
+                  Note: Customers receive points for the highest spending level
+                  reached on their bill.
                 </span>
               </div>
             </div>
@@ -676,7 +731,9 @@ export function LoyaltyRuleStep4View() {
                 <input
                   type="checkbox"
                   checked={requireSuccessfulPayment}
-                  onChange={(e) => setRequireSuccessfulPayment(e.target.checked)}
+                  onChange={(e) =>
+                    setRequireSuccessfulPayment(e.target.checked)
+                  }
                   className="mt-1 w-4 h-4 rounded text-[#0c0a09] focus:ring-0 accent-[#0c0a09] cursor-pointer"
                 />
                 <div className="flex flex-col">
@@ -684,7 +741,8 @@ export function LoyaltyRuleStep4View() {
                     Orders That Count: Successful paid orders only
                   </span>
                   <span className="text-xs text-[#5e5e5e] mt-0.5">
-                    Unpaid or open tabs will not give points until fully settled.
+                    Unpaid or open tabs will not give points until fully
+                    settled.
                   </span>
                 </div>
               </label>
@@ -702,7 +760,8 @@ export function LoyaltyRuleStep4View() {
                     Allow Points on Discounted Orders
                   </span>
                   <span className="text-xs text-[#5e5e5e] mt-0.5">
-                    Points are given on the final bill after discounts are applied.
+                    Points are given on the final bill after discounts are
+                    applied.
                   </span>
                 </div>
               </label>
@@ -720,7 +779,8 @@ export function LoyaltyRuleStep4View() {
                     Do Not Give Points on Cancelled Orders
                   </span>
                   <span className="text-xs text-[#5e5e5e] mt-0.5">
-                    If an order or food item is cancelled, points are automatically removed.
+                    If an order or food item is cancelled, points are
+                    automatically removed.
                   </span>
                 </div>
               </label>
@@ -766,7 +826,7 @@ export function LoyaltyRuleStep4View() {
                 </p>
               </div>
               <Link
-                href="/marketplace/loyalty/create?step=1"
+                href={getStepUrl(1)}
                 className="text-[#7a716b] hover:text-[#0c0a09] text-xs font-semibold flex items-center gap-1 transition-colors px-2.5 py-1 rounded bg-[#faf2ee] border border-[#e7e5e4]"
               >
                 <span className="material-symbols-outlined text-[16px]">
@@ -801,7 +861,7 @@ export function LoyaltyRuleStep4View() {
           {/* Bottom Action Navigation Footer */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
             <Link
-              href="/marketplace/loyalty/create?step=3"
+              href={getStepUrl(3)}
               onClick={() => {
                 saveDraftToBackend(4);
               }}
@@ -901,7 +961,9 @@ export function LoyaltyRuleStep4View() {
                       check_circle
                     </span>
                     <span>
-                      {requireSuccessfulPayment ? "Paid Orders Only" : "All Orders"}
+                      {requireSuccessfulPayment
+                        ? "Paid Orders Only"
+                        : "All Orders"}
                     </span>
                   </span>
                 </div>
@@ -947,7 +1009,8 @@ export function LoyaltyRuleStep4View() {
                 lightbulb
               </span>
               <p className="text-[11px] text-[#5e5e5e] leading-relaxed">
-                Points are automatically deducted if a guest cancels or refunds their meal, saving your staff from manual accounting.
+                Points are automatically deducted if a guest cancels or refunds
+                their meal, saving your staff from manual accounting.
               </p>
             </div>
 

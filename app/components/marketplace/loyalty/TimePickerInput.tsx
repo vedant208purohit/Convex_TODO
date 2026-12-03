@@ -109,12 +109,14 @@ export function calculateDuration(
 }
 
 interface TimePickerInputProps {
-  label: string;
+  label?: string;
   value: string;
   onChange: (val: string) => void;
   timezoneLabel?: string;
   id?: string;
   align?: "left" | "right";
+  countryCode?: string;
+  disabled?: boolean;
 }
 
 const COMMON_PRESETS = [
@@ -126,7 +128,7 @@ const COMMON_PRESETS = [
 ];
 
 export function TimePickerInput({
-  label,
+  label = "",
   value,
   onChange,
   timezoneLabel,
