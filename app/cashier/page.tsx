@@ -12,6 +12,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { UserButton, useUser } from "@clerk/nextjs";
 import CashierTablesView from "../components/CashierTablesView";
+import {
+  CashierRoyalRewardsPanel,
+  INITIAL_CASHIER_LOYALTY_SELECTION,
+  type SelectedCashierLoyaltyReward,
+} from "./CashierRoyalRewardsPanel";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
@@ -384,6 +389,17 @@ function CashierPosContent() {
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
   const [completedOrderData, setCompletedOrderData] = useState<any>(null);
   const [redeemedLoyaltyPoints, setRedeemedLoyaltyPoints] = useState<number>(0);
+  const [cashierLoyaltySelection, setCashierLoyaltySelection] =
+    useState<SelectedCashierLoyaltyReward>(INITIAL_CASHIER_LOYALTY_SELECTION);
+  const [cachedLoyaltyDetails, setCachedLoyaltyDetails] = useState<any>(null);
+
+  const handleCashierLoyaltySelectionChange = useCallback(
+    (next: SelectedCashierLoyaltyReward) => {
+      setCashierLoyaltySelection(next);
+      setRedeemedLoyaltyPoints(next.pointsToDeduct);
+    },
+    [],
+  );
   const [isPrintingThermal, setIsPrintingThermal] = useState(false);
   const [notificationToast, setNotificationToast] = useState<string | null>(
     null,
@@ -1156,20 +1172,29 @@ function CashierPosContent() {
 
   // Query Member Loyalty Status & Checkout Details
   const preQueryDiscountPaise = useMemo(() => {
+    if (!hasCustomerPhone || cartSubtotalPaise <= 0 || !cachedLoyaltyDetails?.isLoyaltyActive) {
+      return 0;
+    }
     if (
-      !hasCustomerPhone ||
-      cartSubtotalPaise <= 0 ||
-      !redeemedLoyaltyPoints ||
-      !cachedLoyaltyDetails?.isLoyaltyActive ||
-      !cachedLoyaltyDetails?.redemption?.isEligible
+      cashierLoyaltySelection.mode === "burn_reward" ||
+      cashierLoyaltySelection.mode === "claimed_voucher"
     ) {
+      return Math.min(cartSubtotalPaise, Math.max(0, cashierLoyaltySelection.discountPaise));
+    }
+    if (!redeemedLoyaltyPoints || !cachedLoyaltyDetails?.redemption?.isEligible) {
       return 0;
     }
     const val = cachedLoyaltyDetails?.redemption?.pointValuation || 0.1;
     const maxPts = cachedLoyaltyDetails?.redemption?.maxRedeemablePoints ?? redeemedLoyaltyPoints;
     const clampedPts = Math.min(redeemedLoyaltyPoints, maxPts);
     return Math.round(clampedPts * val * 100);
-  }, [hasCustomerPhone, cartSubtotalPaise, redeemedLoyaltyPoints, cachedLoyaltyDetails]);
+  }, [
+    hasCustomerPhone,
+    cartSubtotalPaise,
+    redeemedLoyaltyPoints,
+    cachedLoyaltyDetails,
+    cashierLoyaltySelection,
+  ]);
 
   const rawLoyaltyCheckoutDetails = useQuery(
     api.loyalty.getMemberLoyaltyCheckoutDetails,
@@ -1183,7 +1208,8 @@ function CashierPosContent() {
           billTotalPaise: Math.max(0, taxCalculation.totalPayablePaise - preQueryDiscountPaise),
           discountAmountPaise: preQueryDiscountPaise > 0 ? preQueryDiscountPaise : undefined,
           taxPaise: taxCalculation.taxExclusivePaise,
-          hasDiscountApplied: redeemedLoyaltyPoints > 0,
+          hasDiscountApplied:
+            redeemedLoyaltyPoints > 0 || cashierLoyaltySelection.mode !== "none",
           cartItems: (activeCart?.items || []).map((ci) => {
             const addOnTotal = (ci.customizations || []).reduce(
               (acc: number, c: any) => acc + (c.price || 0),
@@ -1200,7 +1226,6 @@ function CashierPosContent() {
 
   // Preserve last resolved loyalty details across Convex query re-fetches
   // (e.g. when hasDiscountApplied flips true -> false on applying points)
-  const [cachedLoyaltyDetails, setCachedLoyaltyDetails] = useState<any>(null);
   const lastLoyaltyPhoneRef = useRef<string>("");
 
   useEffect(() => {
@@ -1209,6 +1234,7 @@ function CashierPosContent() {
       lastLoyaltyPhoneRef.current = phoneKey;
       setCachedLoyaltyDetails(null);
       setRedeemedLoyaltyPoints(0);
+      setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
     }
   }, [activeCart?.customerPhone]);
 
@@ -1216,17 +1242,28 @@ function CashierPosContent() {
     if (!hasCustomerPhone || cartSubtotalPaise <= 0) {
       setCachedLoyaltyDetails(null);
       setRedeemedLoyaltyPoints(0);
+      setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
       return;
     }
     if (rawLoyaltyCheckoutDetails !== undefined) {
       setCachedLoyaltyDetails(rawLoyaltyCheckoutDetails);
       if (!rawLoyaltyCheckoutDetails?.isLoyaltyActive) {
         setRedeemedLoyaltyPoints(0);
-      } else {
+        setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
+      } else if (cashierLoyaltySelection.mode === "points_offset") {
         const maxAllowed =
           rawLoyaltyCheckoutDetails?.redemption?.maxRedeemablePoints ?? 0;
         if (redeemedLoyaltyPoints > maxAllowed) {
           setRedeemedLoyaltyPoints(maxAllowed);
+          setCashierLoyaltySelection((prev) => ({
+            ...prev,
+            pointsToDeduct: maxAllowed,
+            discountPaise: Math.round(
+              maxAllowed *
+                (rawLoyaltyCheckoutDetails?.redemption?.pointValuation || 0.1) *
+                100,
+            ),
+          }));
         }
       }
     }
@@ -1235,6 +1272,7 @@ function CashierPosContent() {
     cartSubtotalPaise,
     rawLoyaltyCheckoutDetails,
     redeemedLoyaltyPoints,
+    cashierLoyaltySelection.mode,
   ]);
 
   const loyaltyCheckoutDetails =
@@ -1247,17 +1285,26 @@ function CashierPosContent() {
   const pointValuation = loyaltyCheckoutDetails?.redemption?.pointValuation || 0.1;
 
   const loyaltyDiscountPaise = useMemo(() => {
+    if (!loyaltyCheckoutDetails?.isLoyaltyActive) return 0;
     if (
-      !loyaltyCheckoutDetails?.isLoyaltyActive ||
-      !redeemedLoyaltyPoints ||
-      !loyaltyCheckoutDetails?.redemption?.isEligible
+      cashierLoyaltySelection.mode === "burn_reward" ||
+      cashierLoyaltySelection.mode === "claimed_voucher"
     ) {
+      return Math.min(cartSubtotalPaise, Math.max(0, cashierLoyaltySelection.discountPaise));
+    }
+    if (!redeemedLoyaltyPoints || !loyaltyCheckoutDetails?.redemption?.isEligible) {
       return 0;
     }
     const maxPts = loyaltyCheckoutDetails.redemption.maxRedeemablePoints;
     const clampedPts = Math.min(redeemedLoyaltyPoints, maxPts);
     return Math.round(clampedPts * pointValuation * 100);
-  }, [redeemedLoyaltyPoints, loyaltyCheckoutDetails, pointValuation]);
+  }, [
+    redeemedLoyaltyPoints,
+    loyaltyCheckoutDetails,
+    pointValuation,
+    cashierLoyaltySelection,
+    cartSubtotalPaise,
+  ]);
 
   const totalPayablePaise = Math.max(0, taxCalculation.totalPayablePaise - loyaltyDiscountPaise);
 
@@ -1979,6 +2026,7 @@ function CashierPosContent() {
     handleClearCart();
     setCompletedOrderData(null);
     setRedeemedLoyaltyPoints(0);
+    setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
     goToStep(1);
   }, [handleClearCart, goToStep]);
 
@@ -2456,6 +2504,11 @@ function CashierPosContent() {
             orderTotalPaise: totalPayablePaise,
             ruleId: loyaltyCheckoutDetails.earning?.ruleId as any,
             ruleName: loyaltyCheckoutDetails.earning?.offerName,
+            burnRewardId: cashierLoyaltySelection.burnRewardId as any,
+            burnRewardTitle: cashierLoyaltySelection.burnRewardTitle,
+            burnCategory: cashierLoyaltySelection.burnCategory,
+            burnVoucherId: cashierLoyaltySelection.burnVoucherId as any,
+            otpVerificationId: cashierLoyaltySelection.otpVerificationId as any,
             earnedBreakdown: loyaltyCheckoutDetails.earning?.earnedBreakdown,
           });
         } catch (err) {
@@ -4110,7 +4163,16 @@ function CashierPosContent() {
                       <div className="flex justify-between items-center text-emerald-800 font-semibold bg-emerald-50/80 px-2 py-1 rounded-md border border-emerald-200/60">
                         <span className="flex items-center gap-1.5">
                           <span className="material-symbols-outlined text-[14px]">stars</span>
-                          {(loyaltyCheckoutDetails?.currencyName || "Royal Points")} Discount ({redeemedLoyaltyPoints} Pts)
+                          {cashierLoyaltySelection.mode === "burn_reward" ||
+                          cashierLoyaltySelection.mode === "claimed_voucher"
+                            ? `${cashierLoyaltySelection.burnRewardTitle || "Loyalty Reward Voucher"}${
+                                cashierLoyaltySelection.voucherCode
+                                  ? ` (${cashierLoyaltySelection.voucherCode})`
+                                  : cashierLoyaltySelection.pointsToDeduct > 0
+                                    ? ` (${cashierLoyaltySelection.pointsToDeduct} pts)`
+                                    : ""
+                              }`
+                            : `${loyaltyCheckoutDetails?.currencyName || "Royal Points"} Discount (${redeemedLoyaltyPoints} Pts)`}
                         </span>
                         <span>
                           -{taxCalculation.currencySymbol}
@@ -5489,215 +5551,24 @@ function CashierPosContent() {
                   </div>
                 </div>
 
-                {/* Card 3: Loyalty & Rewards Benefit (Auto-Calculated + Yes/No Design) */}
-                {hasCustomerPhone && loyaltyCheckoutDetails?.isLoyaltyActive && (() => {
-                  const maxPts = loyaltyCheckoutDetails.redemption.maxRedeemablePoints || 0;
-                  const maxDiscountRupees =
-                    loyaltyCheckoutDetails.redemption.maxRedeemableDiscountRupees || 0;
-                  const currentBal = loyaltyCheckoutDetails.member.currentBalance || 0;
-                  const currentBalanceValue = currentBal * pointValuation;
-                  const clampedRedeemed = Math.min(Math.max(0, redeemedLoyaltyPoints), maxPts);
-                  const isApplied = clampedRedeemed > 0;
-                  const remainingAfterMax = Math.max(0, currentBal - maxPts);
-                  const displayMemberName =
-                    activeCart?.customerName?.trim() ||
-                    loyaltyCheckoutDetails.member.customerName ||
-                    "Valued Diner";
-                  const programTitle =
-                    loyaltyCheckoutDetails.programName || "Royal Rewards";
-                  const ptsCurrencyName =
-                    loyaltyCheckoutDetails.currencyName || "Royal Points";
-                  const nextTierInfo = loyaltyCheckoutDetails.earning?.nextTier;
-
-                  return (
-                    <div className="p-5 sm:p-6 bg-[#fffdf7] border border-amber-200/80 rounded-2xl space-y-3.5 shadow-sm">
-                      {/* Header Row: Brand Emblem + Member Name + Points Balance Pill */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-lg bg-amber-500 flex items-center justify-center text-white shrink-0 shadow-xs">
-                            <span className="material-symbols-outlined text-[20px]">
-                              workspace_premium
-                            </span>
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-serif text-base font-bold text-[#0c0a09] leading-tight truncate">
-                                {programTitle}
-                              </span>
-                              {loyaltyCheckoutDetails.member.tier && (
-                                <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold uppercase tracking-wider">
-                                  ★ {loyaltyCheckoutDetails.member.tier}
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-xs text-[#5e5e5e] block truncate">
-                              Member:{" "}
-                              <strong className="text-[#0c0a09] font-semibold">
-                                {displayMemberName}
-                              </strong>
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="px-3 py-1.5 rounded-lg bg-white border border-amber-200 text-right shrink-0 shadow-2xs">
-                          <span className="text-[11px] text-[#7a716b] mr-1">
-                            Points Balance:
-                          </span>
-                          <span className="text-xs font-bold text-[#0c0a09] tabular-nums">
-                            {currentBal.toLocaleString()}
-                          </span>
-                          <span className="text-[11px] text-[#7a716b] ml-1 tabular-nums">
-                            pts ({taxCalculation.currencySymbol}
-                            {currentBalanceValue.toFixed(2)})
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Inner White Card: Redeem Points on Bill */}
-                      <div className="bg-white rounded-xl border border-stone-200/80 p-4 space-y-3.5">
-                        <div className="min-w-0">
-                          <span className="text-xs font-bold text-[#0c0a09] block">
-                            Redeem Points on Bill
-                          </span>
-                          <span className="text-[11.5px] text-[#5e5e5e] block mt-0.5">
-                            Max {loyaltyCheckoutDetails.redemption.maxDiscountPercent}% coverage cap ={" "}
-                            <strong className="text-[#0c0a09]">
-                              {taxCalculation.currencySymbol}
-                              {maxDiscountRupees.toFixed(2)}
-                            </strong>{" "}
-                            max discount allowed
-                          </span>
-                        </div>
-
-                        {loyaltyCheckoutDetails.redemption.isEligible && maxPts > 0 ? (
-                          <div className="space-y-3.5">
-                            {/* Non-editable Auto-Calculated Order Benefit Card */}
-                            <div className="p-3.5 rounded-xl bg-stone-50/90 border border-stone-200/80 flex items-center justify-between gap-4">
-                              <div className="min-w-0 space-y-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-xs font-bold text-[#0c0a09]">
-                                    Auto-Calculated Order Benefit
-                                  </span>
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9.5px] font-bold uppercase tracking-wider">
-                                    FIXED BY CART RULES
-                                  </span>
-                                </div>
-                                <p className="text-[11.5px] text-[#5e5e5e] leading-snug">
-                                  Eligible Redemption:{" "}
-                                  <strong className="text-[#0c0a09]">
-                                    {maxPts.toLocaleString()} {ptsCurrencyName}
-                                  </strong>{" "}
-                                  (Max {loyaltyCheckoutDetails.redemption.maxDiscountPercent}% order limit applied) • Discount Value:{" "}
-                                  <strong className="text-emerald-700">
-                                    -{taxCalculation.currencySymbol}
-                                    {maxDiscountRupees.toFixed(2)}
-                                  </strong>
-                                </p>
-                                <p className="text-[11.5px] text-[#5e5e5e] leading-snug">
-                                  Customer Balance: {currentBal.toLocaleString()} pts → Remaining after deduction:{" "}
-                                  <strong className="text-[#0c0a09]">
-                                    {remainingAfterMax.toLocaleString()} pts
-                                  </strong>
-                                </p>
-                              </div>
-
-                              <div className="text-right shrink-0">
-                                <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#7a716b] block">
-                                  INSTANT BILL OFFSET
-                                </span>
-                                <span className="text-base font-bold text-emerald-700 tabular-nums whitespace-nowrap">
-                                  {taxCalculation.currencySymbol}
-                                  {maxDiscountRupees.toFixed(2)} OFF
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Yes / No Segmented Action Row */}
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                              <div className="min-w-0">
-                                <span className="text-xs font-bold text-[#0c0a09] block">
-                                  Apply points discount to this order?
-                                </span>
-                                <span className="text-[11px] text-[#7a716b] block">
-                                  Points auto-calculated per cart total. Custom point entry disabled.
-                                </span>
-                              </div>
-
-                              <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200 shrink-0 self-start sm:self-center">
-                                <button
-                                  type="button"
-                                  onClick={() => setRedeemedLoyaltyPoints(maxPts)}
-                                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
-                                    isApplied
-                                      ? "bg-[#0c0a09] text-white shadow-xs"
-                                      : "text-[#5e5e5e] hover:text-[#0c0a09]"
-                                  }`}
-                                >
-                                  <span className={`material-symbols-outlined text-[14px] ${isApplied ? "text-emerald-400" : "text-stone-400"}`}>
-                                    check
-                                  </span>
-                                  <span>
-                                    Yes, Apply {maxPts} Pts (-{taxCalculation.currencySymbol}
-                                    {maxDiscountRupees.toFixed(2)})
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setRedeemedLoyaltyPoints(0)}
-                                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                                    !isApplied
-                                      ? "bg-white text-[#0c0a09] shadow-2xs border border-stone-200/80"
-                                      : "text-[#5e5e5e] hover:text-[#0c0a09]"
-                                  }`}
-                                >
-                                  No, Keep Points
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="text-xs text-stone-500 bg-stone-50 p-3 rounded-lg border border-stone-200/70 flex items-center gap-2">
-                            <span className="material-symbols-outlined text-[16px] text-stone-400 shrink-0">
-                              info
-                            </span>
-                            <span>
-                              {loyaltyCheckoutDetails.redemption.reasonIfNotEligible ||
-                                "Redemption threshold not reached for this bill."}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Bottom Strip: Live Earning Preview + Next Tier Unlock Nudge */}
-                      <div className="bg-white rounded-xl border border-amber-200/70 px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap">
-                        <div className="flex items-center gap-2 text-xs min-w-0">
-                          <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-800 font-bold flex items-center justify-center text-[11px] shrink-0">
-                            +
-                          </span>
-                          <span className="text-[#5e5e5e]">
-                            Current Eligible Order:{" "}
-                            <strong className="text-[#0c0a09]">
-                              {taxCalculation.currencySymbol}
-                              {(cartSubtotalPaise / 100).toFixed(2)}
-                            </strong>{" "}
-                            →{" "}
-                            <span className="text-amber-800 font-bold">
-                              Earning: {loyaltyCheckoutDetails.earning?.estimatedPointsEarned || 0} {ptsCurrencyName}
-                            </span>
-                          </span>
-                        </div>
-
-                        {nextTierInfo && (
-                          <span className="px-2.5 py-1 rounded-lg bg-[#fffdf7] border border-amber-200 text-[11px] font-semibold text-amber-900 whitespace-nowrap">
-                            Add {taxCalculation.currencySymbol}
-                            {nextTierInfo.amountNeededRupees.toFixed(2)} more to unlock{" "}
-                            {nextTierInfo.tierLabel} ({nextTierInfo.pointsReward} {ptsCurrencyName})!
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
+                {/* Card 3: Royal Rewards (Tab 1: Instant Bill Offset + Tab 2: Redeem Rewards & Vouchers + OTP) */}
+                {hasCustomerPhone && loyaltyCheckoutDetails?.isLoyaltyActive && (
+                  <CashierRoyalRewardsPanel
+                    orgId={activeOrg?._id}
+                    loyaltyCheckoutDetails={loyaltyCheckoutDetails}
+                    currencySymbol={taxCalculation.currencySymbol}
+                    cartSubtotalPaise={cartSubtotalPaise}
+                    customerName={activeCart?.customerName}
+                    customerPhone={activeCart?.customerPhone?.trim() || ""}
+                    customerCountryCode={
+                      activeCart?.customerCountryCode ||
+                      defaultOrgCountryCode ||
+                      "+91"
+                    }
+                    selection={cashierLoyaltySelection}
+                    onChangeSelection={handleCashierLoyaltySelectionChange}
+                  />
+                )}
               </section>
               {/* END: RightDetailsColumn */}
             </div>
@@ -5740,62 +5611,68 @@ function CashierPosContent() {
                   </span>
                 </div>
 
-                {skipPaymentOnCashierCard && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const digits = (activeCart?.customerPhone || "").replace(/\D/g, "");
-                      if (!skipPhoneNumberRequired && !digits) {
-                        showToast("Please enter customer phone number");
-                        return;
-                      }
-                      if (digits) {
-                        const isIndia = isIndiaCountry(activeCart?.customerCountryCode || defaultOrgCountryCode);
-                        if (isIndia && digits.length !== 10) {
-                          showToast("Please enter a valid 10-digit mobile number");
-                          return;
-                        }
-                        if (!isIndia && (digits.length < 7 || digits.length > 15)) {
-                          showToast("Please enter a valid mobile number (7-15 digits)");
-                          return;
-                        }
-                      }
-                      goToStep(3);
-                    }}
-                    className="text-xs font-semibold text-stone-500 hover:text-stone-900 underline underline-offset-4 transition cursor-pointer"
-                  >
-                    Collect payment now →
-                  </button>
-                )}
-
-                <button
-                  disabled={isProcessingOrder}
-                  onClick={() => {
+                {(() => {
+                  const validateStep2BeforeProceed = (): boolean => {
                     const digits = (activeCart?.customerPhone || "").replace(/\D/g, "");
                     if (!skipPhoneNumberRequired && !digits) {
                       showToast("Please enter customer phone number");
-                      return;
+                      return false;
                     }
                     if (digits) {
-                      const isIndia = isIndiaCountry(activeCart?.customerCountryCode || defaultOrgCountryCode);
+                      const isIndia = isIndiaCountry(
+                        activeCart?.customerCountryCode || defaultOrgCountryCode,
+                      );
                       if (isIndia && digits.length !== 10) {
                         showToast("Please enter a valid 10-digit mobile number");
-                        return;
+                        return false;
                       }
                       if (!isIndia && (digits.length < 7 || digits.length > 15)) {
                         showToast("Please enter a valid mobile number (7-15 digits)");
-                        return;
+                        return false;
                       }
                     }
-                    if (skipPaymentOnCashierCard) {
-                      handleCompleteOrder(true);
-                    } else {
-                      goToStep(3);
+                    if (
+                      cashierLoyaltySelection.mode === "burn_reward" &&
+                      cashierLoyaltySelection.requiresOtp &&
+                      !cashierLoyaltySelection.otpVerified
+                    ) {
+                      showToast(
+                        "Please complete 4-digit OTP verification for this reward voucher first",
+                      );
+                      return false;
                     }
-                  }}
-                  className="inline-flex items-center px-7 py-3 rounded-full bg-stone-950 text-white text-xs font-semibold hover:bg-stone-850 transition shadow-md group cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                  type="button"
-                >
+                    return true;
+                  };
+
+                  return (
+                    <>
+                      {skipPaymentOnCashierCard && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (validateStep2BeforeProceed()) {
+                              goToStep(3);
+                            }
+                          }}
+                          className="text-xs font-semibold text-stone-500 hover:text-stone-900 underline underline-offset-4 transition cursor-pointer"
+                        >
+                          Collect payment now →
+                        </button>
+                      )}
+
+                      <button
+                        disabled={isProcessingOrder}
+                        onClick={() => {
+                          if (!validateStep2BeforeProceed()) return;
+                          if (skipPaymentOnCashierCard) {
+                            handleCompleteOrder(true);
+                          } else {
+                            goToStep(3);
+                          }
+                        }}
+                        className="inline-flex items-center px-7 py-3 rounded-full bg-stone-950 text-white text-xs font-semibold hover:bg-stone-850 transition shadow-md group cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                        type="button"
+                      >
                   <span>
                     {isProcessingOrder
                       ? "Placing Order..."
@@ -5824,6 +5701,9 @@ function CashierPosContent() {
                     />
                   </svg>
                 </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>

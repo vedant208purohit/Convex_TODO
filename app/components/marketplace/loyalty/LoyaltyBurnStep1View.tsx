@@ -12,10 +12,12 @@ import {
   BurnPassTheme,
   BurnRewardCategory,
   BurnVisualAssetSource,
+  INITIAL_BURN_WIZARD_STATE,
   clearLoyaltyBurnWizardDraftStorage,
   useLoyaltyBurnWizard,
 } from "./LoyaltyBurnWizardContext";
 import {
+  BurnBannerUploadBox,
   BurnPassPreviewCard,
   LoyaltyBurnWizardFrame,
   PASS_THEME_STYLES,
@@ -53,12 +55,8 @@ const PASS_THEME_KEYS: BurnPassTheme[] = ["noir", "amber", "emerald", "navy"];
 
 export function LoyaltyBurnStep1View() {
   const router = useRouter();
-  const {
-    state,
-    updateState,
-    saveDraftToBackend,
-    getStepUrl,
-  } = useLoyaltyBurnWizard();
+  const { state, updateState, saveDraftToBackend, getStepUrl } =
+    useLoyaltyBurnWizard();
 
   const organizations = useQuery(api.organizations.list);
   const activeOrg = organizations?.[0];
@@ -67,9 +65,11 @@ export function LoyaltyBurnStep1View() {
     [activeOrg],
   );
 
-  const { items: catalogItems, categories, isLiveMenu } = useBurnMenuCatalog(
-    activeOrg?._id,
-  );
+  const {
+    items: catalogItems,
+    categories,
+    isLiveMenu,
+  } = useBurnMenuCatalog(activeOrg?._id);
 
   const [itemSearch, setItemSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
@@ -153,10 +153,6 @@ export function LoyaltyBurnStep1View() {
 
   const handleContinue = async () => {
     setValidationError(null);
-    if (!state.title.trim()) {
-      setValidationError("Please enter a reward title before continuing.");
-      return;
-    }
 
     if (isDiscount) {
       const val = Number(state.discountValue);
@@ -391,7 +387,10 @@ export function LoyaltyBurnStep1View() {
                     type="button"
                     onClick={() =>
                       updateState({
-                        bundlePickCount: Math.max(1, (state.bundlePickCount || 2) - 1),
+                        bundlePickCount: Math.max(
+                          1,
+                          (state.bundlePickCount || 2) - 1,
+                        ),
                       })
                     }
                     className="w-8 h-8 rounded-lg border border-stone-300 bg-white font-bold text-stone-800 hover:bg-stone-50 cursor-pointer"
@@ -405,7 +404,10 @@ export function LoyaltyBurnStep1View() {
                     type="button"
                     onClick={() =>
                       updateState({
-                        bundlePickCount: Math.min(10, (state.bundlePickCount || 2) + 1),
+                        bundlePickCount: Math.min(
+                          10,
+                          (state.bundlePickCount || 2) + 1,
+                        ),
                       })
                     }
                     className="w-8 h-8 rounded-lg border border-stone-300 bg-white font-bold text-stone-800 hover:bg-stone-50 cursor-pointer"
@@ -437,14 +439,16 @@ export function LoyaltyBurnStep1View() {
                     : "bg-stone-100 text-stone-600"
                 }`}
               >
-                {isLiveMenu ? "Live POS Menu Synced" : "Sample Catalog Preview"}
+                {isLiveMenu ? "Live POS Menu Synced" : "No Menu Items Found"}
               </span>
             </div>
 
             {state.itemSelectionMode === "from_category" ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {categories.map((cat) => {
-                  const selected = state.selectedCategoryNames.includes(cat.name);
+                  const selected = state.selectedCategoryNames.includes(
+                    cat.name,
+                  );
                   return (
                     <button
                       key={cat.name}
@@ -502,20 +506,22 @@ export function LoyaltyBurnStep1View() {
                     />
                   </div>
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                    {["All", ...categories.map((c) => c.name)].map((catName) => (
-                      <button
-                        key={catName}
-                        type="button"
-                        onClick={() => setCategoryFilter(catName)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                          categoryFilter === catName
-                            ? "bg-[#0c0a09] text-white"
-                            : "bg-stone-100 text-stone-600 hover:bg-stone-200"
-                        }`}
-                      >
-                        {catName}
-                      </button>
-                    ))}
+                    {["All", ...categories.map((c) => c.name)].map(
+                      (catName) => (
+                        <button
+                          key={catName}
+                          type="button"
+                          onClick={() => setCategoryFilter(catName)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                            categoryFilter === catName
+                              ? "bg-[#0c0a09] text-white"
+                              : "bg-stone-100 text-stone-600 hover:bg-stone-200"
+                          }`}
+                        >
+                          {catName}
+                        </button>
+                      ),
+                    )}
                   </div>
                 </div>
 
@@ -578,7 +584,7 @@ export function LoyaltyBurnStep1View() {
             )}
           </section>
 
-          {/* Section 4: Visual Pass Asset & Identity */}
+          {/* Section 4: Visual Pass Asset & Pass Theme */}
           <section className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 sm:p-6">
             <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-stone-100">
               <div>
@@ -586,9 +592,12 @@ export function LoyaltyBurnStep1View() {
                   Section 04
                 </span>
                 <h2 className="font-serif text-lg sm:text-xl font-bold text-stone-950">
-                  3. Visual Pass Asset &amp; Wallet Copy
+                  3. Visual Pass Asset &amp; Wallet Theme
                 </h2>
               </div>
+              <span className="text-[11px] text-stone-500">
+                Name &amp; description are finalized in Step 2
+              </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
@@ -602,9 +611,9 @@ export function LoyaltyBurnStep1View() {
                   },
                   {
                     id: "custom_banner",
-                    label: "Custom Promo Banner",
-                    desc: "Use a seasonal hero image URL for wallet pass.",
-                    icon: "wallpaper",
+                    label: "Upload Custom Banner",
+                    desc: "Upload a seasonal hero image for wallet pass.",
+                    icon: "cloud_upload",
                   },
                 ] as Array<{
                   id: BurnVisualAssetSource;
@@ -639,59 +648,53 @@ export function LoyaltyBurnStep1View() {
               })}
             </div>
 
+            {state.visualAssetSource === "pos_item_photo" &&
+              (() => {
+                const linkedImgs = selectedItems.filter((i) =>
+                  Boolean(i.imageUrl),
+                );
+                if (linkedImgs.length === 0) return null;
+                return (
+                  <div className="mb-4 rounded-xl border border-[#e7e5e4] bg-[#faf2ee]/70 p-3 flex items-center gap-3">
+                    <div className="flex items-center -space-x-2 shrink-0">
+                      {linkedImgs.slice(0, 3).map((item) => (
+                        <img
+                          key={item.id}
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="w-11 h-11 rounded-lg object-cover border-2 border-white shadow-xs"
+                        />
+                      ))}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#0c0a09] truncate">
+                        {linkedImgs.length === 1
+                          ? `Synced Live POS Photo: ${linkedImgs[0].name}`
+                          : `Synced ${linkedImgs.length} Dish Photos (Slideshow in Pass Preview)`}
+                      </p>
+                      <p className="text-[11px] text-stone-500">
+                        Applied automatically to the diner wallet pass card
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
             {state.visualAssetSource === "custom_banner" && (
               <div className="mb-4">
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Custom Banner Image URL
-                </label>
-                <input
-                  type="url"
-                  value={state.customAssetUrl}
-                  onChange={(e) => updateState({ customAssetUrl: e.target.value })}
-                  placeholder="https://cdn.example.com/promo-pass.jpg"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none"
+                <BurnBannerUploadBox
+                  orgId={activeOrg?._id}
+                  imageUrl={state.customAssetUrl}
+                  onUploaded={(url) =>
+                    updateState({
+                      visualAssetSource: "custom_banner",
+                      customAssetUrl: url,
+                    })
+                  }
+                  onRemove={() => updateState({ customAssetUrl: "" })}
                 />
               </div>
             )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-4">
-              <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Reward Title *
-                </label>
-                <input
-                  type="text"
-                  value={state.title}
-                  onChange={(e) => updateState({ title: e.target.value })}
-                  placeholder="e.g. Complimentary Cold Coffee"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Voucher Badge Label
-                </label>
-                <input
-                  type="text"
-                  value={state.badgeLabel}
-                  onChange={(e) => updateState({ badgeLabel: e.target.value })}
-                  placeholder="MEMBER REWARD"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-800 mb-1">
-                Guest Description
-              </label>
-              <textarea
-                rows={2}
-                value={state.description}
-                onChange={(e) => updateState({ description: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none resize-none"
-              />
-            </div>
 
             <div className="mt-4 pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-stone-700">
@@ -788,7 +791,8 @@ export function LoyaltyBurnStep1View() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <div>
                 <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Discount Rate ({state.discountMode === "percentage" ? "%" : currencySymbol})
+                  Discount Rate (
+                  {state.discountMode === "percentage" ? "%" : currencySymbol})
                 </label>
                 <input
                   type="number"
@@ -798,11 +802,18 @@ export function LoyaltyBurnStep1View() {
                   onChange={(e) =>
                     updateState({
                       discountValue:
-                        e.target.value === "" ? "" : Math.max(0, Number(e.target.value)),
+                        e.target.value === ""
+                          ? ""
+                          : Math.max(0, Number(e.target.value)),
                     })
                   }
                   className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-sm font-bold tabular-nums focus:bg-white focus:border-[#0c0a09] outline-none"
                 />
+                <p className="text-[11px] leading-snug text-stone-500 mt-1.5">
+                  {state.discountMode === "percentage"
+                    ? "Recommended: 15% - 25% for regular tier patrons."
+                    : `Fixed ${currencySymbol} credit subtracted directly from the subtotal.`}
+                </p>
               </div>
 
               {state.discountMode === "percentage" && (
@@ -831,17 +842,22 @@ export function LoyaltyBurnStep1View() {
                     onChange={(e) =>
                       updateState({
                         maxDiscountCap:
-                          e.target.value === "" ? "" : Math.max(0, Number(e.target.value)),
+                          e.target.value === ""
+                            ? ""
+                            : Math.max(0, Number(e.target.value)),
                       })
                     }
                     className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-sm font-bold tabular-nums focus:bg-white focus:border-[#0c0a09] outline-none disabled:opacity-45"
                   />
+                  <p className="text-[11px] leading-snug text-stone-500 mt-1.5">
+                    Stops excessive discount bleed on large party banquet bills.
+                  </p>
                 </div>
               )}
 
               <div>
                 <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Min F&amp;B Spend ({currencySymbol})
+                  Min Food &amp; Beverage Spend ({currencySymbol})
                 </label>
                 <input
                   type="number"
@@ -850,101 +866,29 @@ export function LoyaltyBurnStep1View() {
                   onChange={(e) =>
                     updateState({
                       minSpendAmount:
-                        e.target.value === "" ? "" : Math.max(0, Number(e.target.value)),
+                        e.target.value === ""
+                          ? ""
+                          : Math.max(0, Number(e.target.value)),
                     })
                   }
                   className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-sm font-bold tabular-nums focus:bg-white focus:border-[#0c0a09] outline-none"
                 />
+                <p className="text-[11px] leading-snug text-stone-500 mt-1.5">
+                  Condition applies pre-discount and excludes alcohol excise tax
+                  and GST charges.
+                </p>
               </div>
             </div>
           </section>
 
-          {/* Section 3: Identity & Wallet Theme */}
+          {/* Section 3: Bill Deduction Scope */}
           <section className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 sm:p-6">
             <div className="pb-3 mb-4 border-b border-stone-100">
               <span className="text-[10px] font-bold uppercase tracking-widest text-amber-800">
                 Section 03
               </span>
               <h2 className="font-serif text-lg sm:text-xl font-bold text-stone-950">
-                2. Campaign Title, Voucher Badge &amp; Theme
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Campaign Title *
-                </label>
-                <input
-                  type="text"
-                  value={state.title}
-                  onChange={(e) => updateState({ title: e.target.value })}
-                  placeholder="e.g. Executive Folio Privilege"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Voucher Badge
-                </label>
-                <input
-                  type="text"
-                  value={state.badgeLabel}
-                  onChange={(e) => updateState({ badgeLabel: e.target.value })}
-                  placeholder="VIP PRIVILEGE"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-800 mb-1">
-                Discount Terms &amp; Description
-              </label>
-              <textarea
-                rows={2}
-                value={state.description}
-                onChange={(e) => updateState({ description: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none resize-none"
-              />
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-stone-700">
-                VIP Pass Palette
-              </span>
-              <div className="flex items-center gap-2">
-                {PASS_THEME_KEYS.map((themeKey) => {
-                  const t = PASS_THEME_STYLES[themeKey];
-                  const active = state.passTheme === themeKey;
-                  return (
-                    <button
-                      key={themeKey}
-                      type="button"
-                      onClick={() => updateState({ passTheme: themeKey })}
-                      title={t.name}
-                      aria-label={t.name}
-                      className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                        active
-                          ? "border-amber-600 scale-110 ring-2 ring-amber-200"
-                          : "border-stone-200"
-                      }`}
-                      style={{ backgroundColor: t.swatch }}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-
-          {/* Section 4: Bill Deduction Scope */}
-          <section className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 sm:p-6">
-            <div className="pb-3 mb-4 border-b border-stone-100">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-amber-800">
-                Section 04
-              </span>
-              <h2 className="font-serif text-lg sm:text-xl font-bold text-stone-950">
-                3. Bill Deduction Scope
+                2. Bill Deduction Scope
               </h2>
             </div>
 
@@ -1045,8 +989,8 @@ export function LoyaltyBurnStep1View() {
               <div className="flex-1 text-xs text-amber-950">
                 <p className="font-bold">Alcohol State Excise Exclusion</p>
                 <p className="text-[11px] text-amber-900/80 mt-0.5 leading-relaxed">
-                  Hospitality excise compliance typically prohibits loyalty point
-                  discounts on spirits, beer, and wine folios.
+                  Hospitality excise compliance typically prohibits loyalty
+                  point discounts on spirits, beer, and wine folios.
                 </p>
               </div>
               <label className="flex items-center gap-1.5 text-[11px] font-bold text-amber-950 cursor-pointer shrink-0">
@@ -1074,6 +1018,7 @@ export function LoyaltyBurnStep1View() {
         currencySymbol={currencySymbol}
         catalogItems={catalogItems}
         orgId={activeOrg?._id}
+        currentStep={1}
       />
 
       <div className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5">
@@ -1107,12 +1052,18 @@ export function LoyaltyBurnStep1View() {
                     : `${selectedItems.length} POS items`}
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-1">
+              <div className="flex items-center justify-between py-1 border-b border-stone-100">
                 <dt className="text-stone-500">Visual Pass Asset</dt>
                 <dd className="font-semibold text-stone-900">
                   {state.visualAssetSource === "pos_item_photo"
                     ? "Live POS Photo"
-                    : "Custom Banner"}
+                    : "Uploaded Banner"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-1">
+                <dt className="text-stone-500">Points Valuation</dt>
+                <dd className="font-semibold text-amber-800">
+                  Configured in Step 3
                 </dd>
               </div>
             </>
@@ -1173,7 +1124,7 @@ export function LoyaltyBurnStep1View() {
         router.push("/marketplace/loyalty?tab=burning");
       }}
       onContinue={handleContinue}
-      primaryButtonLabel="Continue to Step 2: Points Cost"
+      primaryButtonLabel="Continue to Step 2: Reward Details"
       onStepNavigate={handleStepNavigate}
       leftColumn={leftColumn}
       rightColumn={rightColumn}

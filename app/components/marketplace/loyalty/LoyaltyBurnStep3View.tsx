@@ -1,66 +1,23 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { resolveOrganizationCurrency } from "@/lib/constants/countries";
 import {
-  BurnAudienceSegment,
   clearLoyaltyBurnWizardDraftStorage,
   useLoyaltyBurnWizard,
 } from "./LoyaltyBurnWizardContext";
 import {
   BurnPassPreviewCard,
   LoyaltyBurnWizardFrame,
+  computeCoveredMenuValue,
   useBurnMenuCatalog,
 } from "./LoyaltyBurnWizardChrome";
+import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 
-const AUDIENCE_OPTIONS: Array<{
-  id: BurnAudienceSegment;
-  title: string;
-  desc: string;
-  icon: string;
-}> = [
-  {
-    id: "all",
-    title: "All Guests",
-    desc: "Any diner with sufficient points balance can redeem this reward.",
-    icon: "groups",
-  },
-  {
-    id: "loyalty_members",
-    title: "Enrolled Loyalty Members",
-    desc: "Restricted to registered loyalty phone numbers verified at POS or QR.",
-    icon: "verified_user",
-  },
-  {
-    id: "first_time",
-    title: "New Customers Only",
-    desc: "Restricted to guests placing their first qualifying order at the venue.",
-    icon: "fiber_new",
-  },
-  {
-    id: "returning",
-    title: "Returning Guests",
-    desc: "Available to repeat diners who have completed prior orders.",
-    icon: "autorenew",
-  },
-  {
-    id: "vip_tiers",
-    title: "Specific Loyalty Tiers",
-    desc: "Reserve high-value privileges exclusively for selected VIP tiers.",
-    icon: "workspace_premium",
-  },
-  {
-    id: "selected_custom",
-    title: "Selected Guests (Private Invite)",
-    desc: "Hand-pick specific regular diners for targeted surprise perks.",
-    icon: "person_add",
-  },
-];
-
-const TIER_CHOICES = ["Bronze", "Silver", "Gold", "Platinum", "VIP"];
+const POINT_PRESETS = [500, 800, 1000, 1200, 1500, 2000];
 
 export function LoyaltyBurnStep3View() {
   const router = useRouter();
@@ -73,58 +30,37 @@ export function LoyaltyBurnStep3View() {
     () => resolveOrganizationCurrency(activeOrg).symbol || "₹",
     [activeOrg],
   );
+  const master = useLoyaltyMasterSettings(activeOrg?._id);
   const { items: catalogItems } = useBurnMenuCatalog(activeOrg?._id);
+  const pointsInputRef = useRef<HTMLInputElement | null>(null);
 
-  const storeCustomersRaw = useQuery(
-    (api.loyalty as any).listStoreCustomers,
-    activeOrg?._id ? { explicitOrgId: activeOrg._id } : "skip",
-  );
-  const storeCustomers: Array<{
-    phoneKey: string;
-    phone: string;
-    name: string;
-    pointsBalance: number;
-  }> = Array.isArray(storeCustomersRaw) ? storeCustomersRaw : [];
-
-  const [customerSearch, setCustomerSearch] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const filteredCustomers = useMemo(() => {
-    const q = customerSearch.trim().toLowerCase();
-    if (!q) return storeCustomers;
-    return storeCustomers.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q) ||
-        c.phoneKey.toLowerCase().includes(q),
-    );
-  }, [storeCustomers, customerSearch]);
+  const selectedItems = useMemo(
+    () => catalogItems.filter((i) => state.selectedItemIds.includes(i.id)),
+    [catalogItems, state.selectedItemIds],
+  );
 
-  const toggleTier = (tier: string) => {
-    const exists = state.allowedTiers.includes(tier);
-    updateState({
-      allowedTiers: exists
-        ? state.allowedTiers.filter((t) => t !== tier)
-        : [...state.allowedTiers, tier],
-    });
-  };
+  const pointsCost = Math.max(0, Number(state.pointsCost) || 0);
+  const pointsCashValue = master.pointsToCurrency(pointsCost);
 
-  const toggleCustomerPhone = (phoneKey: string) => {
-    const exists = state.selectedCustomerPhones.includes(phoneKey);
-    updateState({
-      selectedCustomerPhones: exists
-        ? state.selectedCustomerPhones.filter((p) => p !== phoneKey)
-        : [...state.selectedCustomerPhones, phoneKey],
-    });
-  };
+  const estimatedRetailBenefit = useMemo(
+    () => computeCoveredMenuValue(state, catalogItems, selectedItems).amount,
+    [state, catalogItems, selectedItems],
+  );
+
+  const valueMultiplier = useMemo(() => {
+    if (pointsCashValue <= 0 || estimatedRetailBenefit <= 0) return null;
+    return (estimatedRetailBenefit / pointsCashValue).toFixed(1);
+  }, [pointsCashValue, estimatedRetailBenefit]);
 
   const handleSaveDraft = async () => {
     setStatusNotice(null);
     const savedId = await saveDraftToBackend(3);
     setStatusNotice(
       savedId
-        ? "Tier access rules saved to draft."
+        ? "Points threshold & margin calibration saved."
         : "Saved locally (connect Convex session to persist remotely).",
     );
   };
@@ -137,15 +73,8 @@ export function LoyaltyBurnStep3View() {
 
   const handleContinue = async () => {
     setValidationError(null);
-    if (state.audienceSegment === "vip_tiers" && state.allowedTiers.length === 0) {
-      setValidationError("Select at least one Loyalty Tier.");
-      return;
-    }
-    if (
-      state.audienceSegment === "selected_custom" &&
-      state.selectedCustomerPhones.length === 0
-    ) {
-      setValidationError("Select at least one guest for a private reward.");
+    if (!Number.isFinite(pointsCost) || pointsCost <= 0) {
+      setValidationError("Points Required must be greater than 0.");
       return;
     }
     const savedId = await saveDraftToBackend(4);
@@ -173,130 +102,268 @@ export function LoyaltyBurnStep3View() {
         </div>
       )}
 
-      <section className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 sm:p-6">
-        <div className="pb-3 mb-4 border-b border-stone-100">
-          <span className="text-[10px] font-bold uppercase tracking-widest text-amber-800">
-            Audience Targeting
+      {/* Required Points Threshold (Screen 6 exact controls in PREST styling) */}
+      <section className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-stone-100">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-widest text-amber-800">
+              Valuation Model
+            </span>
+            <h2 className="font-serif text-lg sm:text-xl font-bold text-[#0c0a09]">
+              Required Points Threshold
+            </h2>
+          </div>
+          <span className="text-xs text-stone-500">
+            Customer balance deducted on redemption
           </span>
-          <h2 className="font-serif text-lg sm:text-xl font-bold text-stone-950">
-            Who Can Unlock &amp; Burn Points for This Reward?
-          </h2>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {AUDIENCE_OPTIONS.map((opt) => {
-            const active = state.audienceSegment === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => updateState({ audienceSegment: opt.id })}
-                className={`text-left rounded-xl p-4 border-2 transition-all cursor-pointer ${
-                  active
-                    ? "border-[#0c0a09] bg-[#faf2ee]"
-                    : "border-stone-200/80 bg-white hover:border-stone-300"
-                }`}
-              >
-                <div className="flex items-center gap-2.5 mb-1.5">
-                  <span className="material-symbols-outlined text-[20px] text-stone-800">
-                    {opt.icon}
-                  </span>
-                  <span className="font-serif text-base font-bold text-stone-950">
-                    {opt.title}
-                  </span>
-                </div>
-                <p className="text-xs text-stone-600 leading-relaxed">
-                  {opt.desc}
-                </p>
-              </button>
-            );
-          })}
-        </div>
+        {/* Main Points Display Box */}
+        <div className="rounded-xl bg-[#faf2ee] border border-[#e7e5e4] p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-lg bg-white border border-[#e7e5e4] shadow-xs flex items-center justify-center text-[#0c0a09]">
+              <span className="material-symbols-outlined text-[22px]">
+                stars
+              </span>
+            </div>
+            <input
+              ref={pointsInputRef}
+              id="burn-points-cost"
+              type="number"
+              min={1}
+              step={10}
+              aria-label="Points Required to Redeem"
+              value={pointsCost}
+              onChange={(e) =>
+                updateState({
+                  pointsCost: Math.max(1, Number(e.target.value) || 1),
+                })
+              }
+              className="w-32 px-3 py-2 rounded-xl border border-stone-300 bg-white text-2xl font-serif font-bold text-[#0c0a09] tabular-nums focus:border-[#0c0a09] outline-none"
+            />
+          </div>
 
-        {state.audienceSegment === "vip_tiers" && (
-          <div className="mt-5 pt-4 border-t border-stone-100">
-            <p className="text-xs font-bold text-stone-900 mb-2.5">
-              Select Eligible Loyalty Tiers
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {TIER_CHOICES.map((tier) => {
-                const active = state.allowedTiers.includes(tier);
-                return (
-                  <button
-                    key={tier}
-                    type="button"
-                    onClick={() => toggleTier(tier)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      active
-                        ? "bg-[#0c0a09] text-white border-[#0c0a09]"
-                        : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
-                    }`}
-                  >
-                    {tier}
-                  </button>
-                );
-              })}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                updateState({ pointsCost: Math.max(50, pointsCost - 50) })
+              }
+              className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold text-stone-800 hover:bg-stone-50 cursor-pointer"
+            >
+              -50
+            </button>
+            <button
+              type="button"
+              onClick={() => updateState({ pointsCost: pointsCost + 50 })}
+              className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold text-stone-800 hover:bg-stone-50 cursor-pointer"
+            >
+              +50
+            </button>
+            <div className="text-right pl-2">
+              <div className="text-base font-bold text-[#0c0a09] leading-tight">
+                PTS
+              </div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                ROYAL LOYALTY UNITS
+              </div>
             </div>
           </div>
-        )}
+        </div>
 
-        {state.audienceSegment === "selected_custom" && (
-          <div className="mt-5 pt-4 border-t border-stone-100 space-y-3">
-            <input
-              type="text"
-              value={customerSearch}
-              onChange={(e) => setCustomerSearch(e.target.value)}
-              placeholder="Search guest by name or phone..."
-              className="w-full px-3.5 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-xs sm:text-sm focus:bg-white focus:border-[#0c0a09] outline-none"
-            />
-            {filteredCustomers.length === 0 ? (
-              <p className="text-xs text-stone-500 py-3">
-                No store loyalty guests matched your filter.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto">
-                {filteredCustomers.map((c) => {
-                  const selected = state.selectedCustomerPhones.includes(c.phoneKey);
-                  return (
-                    <button
-                      key={c.phoneKey}
-                      type="button"
-                      onClick={() => toggleCustomerPhone(c.phoneKey)}
-                      className={`flex items-center justify-between rounded-xl px-3 py-2.5 border text-left cursor-pointer ${
-                        selected
-                          ? "border-[#0c0a09] bg-[#faf2ee]"
-                          : "border-stone-200 bg-white"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-stone-900 truncate">
-                          {c.name}
-                        </p>
-                        <p className="text-[11px] text-stone-500">
-                          {c.phone} · {c.pointsBalance.toLocaleString()} pts
-                        </p>
-                      </div>
-                      <span
-                        className={`w-4 h-4 rounded border flex items-center justify-center ${
-                          selected
-                            ? "bg-[#0c0a09] border-[#0c0a09] text-white"
-                            : "border-stone-300"
-                        }`}
-                      >
-                        {selected && (
-                          <span className="material-symbols-outlined text-[12px]">
-                            check
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+        {/* Range Slider */}
+        <div>
+          <input
+            type="range"
+            min={50}
+            max={5000}
+            step={25}
+            value={Math.min(5000, Math.max(50, pointsCost))}
+            onChange={(e) =>
+              updateState({ pointsCost: Number(e.target.value) || 50 })
+            }
+            aria-label="Points Calibration Slider"
+            className="w-full accent-[#0c0a09] cursor-pointer"
+          />
+          <div className="flex items-center justify-between text-[10px] text-stone-500 mt-1 tabular-nums">
+            <span>50 pts</span>
+            <span>1,000 pts</span>
+            <span>2,500 pts</span>
+            <span>5,000 pts</span>
           </div>
-        )}
+        </div>
+
+        {/* Quick Selection Presets */}
+        <div className="space-y-2">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+            Quick Selection Presets
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {POINT_PRESETS.map((preset) => {
+              const active = pointsCost === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => updateState({ pointsCost: preset })}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tabular-nums flex items-center gap-1 cursor-pointer transition-colors ${
+                    active
+                      ? "bg-[#0c0a09] text-white shadow-xs"
+                      : "bg-stone-100 text-stone-800 hover:bg-stone-200"
+                  }`}
+                >
+                  <span>{preset.toLocaleString()} pts</span>
+                  {active && (
+                    <span className="material-symbols-outlined text-[14px]">
+                      check
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                pointsInputRef.current?.focus();
+                pointsInputRef.current?.select();
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-stone-200 text-stone-700 hover:bg-stone-50 flex items-center gap-1 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[14px]">edit</span>
+              <span>Custom</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Economics Readout Matrix */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-stone-100">
+          <div className="rounded-xl border border-[#e7e5e4] p-3.5 bg-[#fcf8f6]">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+              Points Cash Value
+            </p>
+            <p className="text-lg font-serif font-bold text-[#0c0a09] mt-1 tabular-nums">
+              {currencySymbol}
+              {pointsCashValue.toFixed(0)}
+            </p>
+            <p className="text-[11px] text-stone-500 mt-0.5">
+              {master.formatRatioLabel(currencySymbol, {
+                unit: "pts",
+                decimals: 2,
+              })}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#e7e5e4] p-3.5 bg-[#fcf8f6]">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+              Regular Menu Benefit
+            </p>
+            <p className="text-lg font-serif font-bold text-[#0c0a09] mt-1 tabular-nums">
+              {estimatedRetailBenefit > 0
+                ? `${currencySymbol}${estimatedRetailBenefit.toLocaleString()}`
+                : "Flexible"}
+            </p>
+            <p className="text-[11px] text-stone-500 mt-0.5">
+              {state.rewardCategory === "discount_reward"
+                ? "Max folio deduction"
+                : "Summed catalog value"}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#e7e5e4] p-3.5 bg-[#fcf8f6]">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+              Value Multiplier
+            </p>
+            <p className="text-lg font-serif font-bold text-emerald-700 mt-1 tabular-nums">
+              {valueMultiplier ? `${valueMultiplier}x` : "Calibrated"}
+            </p>
+            <p className="text-[11px] text-stone-500 mt-0.5">
+              Perceived guest value
+            </p>
+          </div>
+        </div>
       </section>
+
+      {/* Kitchen Cost & Food Margin Card (Screen 6) */}
+      {state.rewardCategory === "item_redemption" && (
+        <section className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 sm:p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[18px] text-emerald-700">
+                  health_and_safety
+                </span>
+                <label
+                  htmlFor="burn-kitchen-cost"
+                  className="font-serif text-base sm:text-lg font-bold text-[#0c0a09]"
+                >
+                  Kitchen Cost &amp; Food Margin
+                </label>
+              </div>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Estimated food cost vs{" "}
+                {estimatedRetailBenefit > 0
+                  ? `${currencySymbol}${estimatedRetailBenefit.toLocaleString()} regular selling value`
+                  : "selected menu items"}
+                .
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-stone-500">
+                {currencySymbol}
+              </span>
+              <input
+                id="burn-kitchen-cost"
+                type="number"
+                min={0}
+                value={state.estimatedItemCost}
+                onChange={(e) =>
+                  updateState({
+                    estimatedItemCost:
+                      e.target.value === ""
+                        ? ""
+                        : Math.max(0, Number(e.target.value)),
+                  })
+                }
+                className="w-24 text-center px-3 py-2 rounded-xl border border-stone-200 bg-[#fcf8f6] text-sm font-bold tabular-nums focus:bg-white focus:border-[#0c0a09] outline-none"
+              />
+            </div>
+          </div>
+
+          {estimatedRetailBenefit > 0 &&
+            Number(state.estimatedItemCost) >= 0 &&
+            state.estimatedItemCost !== "" && (() => {
+              const costPct = Math.min(
+                100,
+                Math.max(
+                  0,
+                  Math.round(
+                    (Number(state.estimatedItemCost) / estimatedRetailBenefit) *
+                      100,
+                  ),
+                ),
+              );
+              const marginPct = Math.max(0, 100 - costPct);
+              return (
+                <div className="rounded-lg bg-[#faf2ee] p-3.5 border border-[#e7e5e4]">
+                  <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1.5 tabular-nums">
+                    <span>Cost: {costPct}%</span>
+                    <span className="text-[#0c0a09]">Margin: {marginPct}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-stone-200 overflow-hidden flex">
+                    <div
+                      className="bg-amber-600 h-full"
+                      style={{ width: `${costPct}%` }}
+                    />
+                    <div
+                      className="bg-[#0c0a09] h-full"
+                      style={{ width: `${marginPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+        </section>
+      )}
     </>
   );
 
@@ -307,26 +374,32 @@ export function LoyaltyBurnStep3View() {
         currencySymbol={currencySymbol}
         catalogItems={catalogItems}
         orgId={activeOrg?._id}
+        currentStep={3}
       />
 
-      <div className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 text-xs">
-        <h3 className="font-bold uppercase tracking-wider text-stone-500 mb-3">
-          Eligibility Summary
-        </h3>
-        <div className="flex items-center justify-between py-1.5 border-b border-stone-100">
-          <span className="text-stone-500">Audience Segment</span>
-          <span className="font-bold text-stone-900">
-            {AUDIENCE_OPTIONS.find((a) => a.id === state.audienceSegment)?.title}
+      <div className="bg-white rounded-xl border border-[#e7e5e4] shadow-xs p-5 text-xs space-y-2.5">
+        <div className="flex items-center justify-between pb-2 border-b border-stone-100">
+          <h3 className="font-bold uppercase tracking-wider text-stone-500">
+            Reward Summary
+          </h3>
+          <span className="font-bold px-2 py-0.5 rounded bg-[#0c0a09] text-white text-[10px]">
+            Step 3 of 6
           </span>
         </div>
-        {state.audienceSegment === "vip_tiers" && (
-          <div className="flex items-center justify-between py-1.5">
-            <span className="text-stone-500">Selected Tiers</span>
-            <span className="font-semibold text-stone-900">
-              {state.allowedTiers.join(", ") || "None"}
-            </span>
-          </div>
-        )}
+        <div className="flex items-center justify-between py-1 border-b border-stone-100">
+          <span className="text-stone-500">Points Required</span>
+          <span className="font-bold text-[#0c0a09] tabular-nums">
+            {pointsCost.toLocaleString()} Points
+          </span>
+        </div>
+        <div className="flex items-center justify-between py-1">
+          <span className="text-stone-500">Customer Benefit</span>
+          <span className="font-semibold text-stone-900">
+            {state.rewardCategory === "discount_reward"
+              ? `${currencySymbol}${estimatedRetailBenefit.toLocaleString()} savings`
+              : "Complimentary food/drink"}
+          </span>
+        </div>
       </div>
     </>
   );
@@ -334,14 +407,14 @@ export function LoyaltyBurnStep3View() {
   return (
     <LoyaltyBurnWizardFrame
       currentStep={3}
-      heading="Tier Access & Guest Eligibility"
-      subheading="Step 3: Control which loyalty segments or VIP tiers can claim this reward."
-      stepSubtitle="Step 3: Tier Access"
+      heading="How Many Points Are Needed?"
+      subheading="Step 3: Decide how many loyalty points customers must collect to claim this reward."
+      stepSubtitle="Step 3: Points Required"
       orgId={activeOrg?._id}
       currencySymbol={currencySymbol}
-      insightText="Exclusive VIP tier perks encourage guests to climb spend milestones while keeping acquisition offers open to all."
+      insightText="Safe hospitality margin protection: keep item food cost under 30% so high-perceived perks preserve gross margin."
       backHref={getStepUrl(2)}
-      backLabel="Back to Step 2"
+      backLabel="Back to Step 2: Details"
       isSaving={state.isSaving}
       onSaveDraft={handleSaveDraft}
       onCancel={() => {
@@ -349,7 +422,7 @@ export function LoyaltyBurnStep3View() {
         router.push("/marketplace/loyalty?tab=burning");
       }}
       onContinue={handleContinue}
-      primaryButtonLabel="Continue to Step 4: Limits"
+      primaryButtonLabel="Continue to Availability & Limits"
       onStepNavigate={handleStepNavigate}
       leftColumn={leftColumn}
       rightColumn={rightColumn}

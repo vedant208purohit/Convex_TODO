@@ -397,20 +397,23 @@ export function LoyaltyRuleStep5View() {
             </div>
           </div>
 
-          {/* Step 6 (Upcoming) */}
-          <div className="flex items-center gap-2 bg-stone-50 border border-stone-200/60 px-3 py-2 rounded-lg text-stone-400 opacity-60">
-            <div className="w-5 h-5 rounded-full bg-stone-200 text-stone-500 flex items-center justify-center text-xs font-medium shrink-0">
+          {/* Step 6 (Clickable) */}
+          <Link
+            href={getStepUrl(6)}
+            className="flex items-center gap-2 bg-stone-50 border border-stone-200/60 hover:bg-stone-100/70 px-3 py-2 rounded-lg text-stone-500 transition-colors cursor-pointer"
+          >
+            <div className="w-5 h-5 rounded-full bg-stone-200 text-stone-600 flex items-center justify-center text-xs font-medium shrink-0">
               6
             </div>
             <div className="min-w-0">
               <span className="block text-[9px] uppercase tracking-wider font-semibold">
                 Final Step
               </span>
-              <span className="block text-xs truncate font-medium text-stone-500">
+              <span className="block text-xs truncate font-medium text-stone-600">
                 Check &amp; Start
               </span>
             </div>
-          </div>
+          </Link>
         </div>
       </div>
 
@@ -1173,33 +1176,6 @@ export function LoyaltyRuleStep5View() {
               </div>
             </div>
 
-            {/* Global Expiry Callout */}
-            <div className="bg-[#faf2ee] p-3 rounded-lg border border-[#e7e5e4]/60 flex items-start gap-2">
-              <span className="material-symbols-outlined text-[#0c0a09] text-[16px] shrink-0 mt-0.5">
-                info
-              </span>
-              <p className="text-[11px] text-[#5e5e5e] leading-relaxed">
-                <strong className="text-[#0c0a09] font-medium">Note:</strong>{" "}
-                Global points expiration (90 days) applies to balances and is
-                managed in{" "}
-                <Link
-                  href="/marketplace/loyalty"
-                  className="text-[#0c0a09] underline font-medium"
-                >
-                  Loyalty Settings
-                </Link>
-                .
-              </p>
-            </div>
-
-            {/* Visual Decorative Card */}
-            <div className="relative rounded-xl overflow-hidden h-28 bg-[#0c0a09] mt-1 shadow-2xs border border-[#e7e5e4]">
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent flex items-end p-3.5">
-                <p className="text-[10px] uppercase font-bold tracking-wider text-white">
-                  PREST Fine Dine Guest Recognition
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       </div>

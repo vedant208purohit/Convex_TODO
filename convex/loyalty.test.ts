@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { evaluateLoyaltyRulePoints } from "./loyalty";
+import { clearMockSmsHistory, mockSmsHistory } from "./smsProvider";
 
 const modules = import.meta.glob("./**/*.*s");
 
@@ -4808,9 +4809,8 @@ describe(
         }),
       ).rejects.toThrow("Burn reward not found");
 
-      await t.run(
-        async (ctx) => {
-          await ctx.db.insert("loyalty_members", {
+      await t.run(async (ctx) => {
+        await ctx.db.insert("loyalty_members", {
           organizationId: orgA,
           phone: "9700001111",
           customerName: "Clamp Burn Diner",
@@ -4866,8 +4866,8 @@ describe(
 
       const now = Date.UTC(2026, 11, 10, 12, 0, 0);
 
-      const { rejectedOrderId, refundedOrderId, partialOrderId, rejectProcId } = await t.run(
-        async (ctx) => {
+      const { rejectedOrderId, refundedOrderId, partialOrderId, rejectProcId } =
+        await t.run(async (ctx) => {
           await ctx.db.insert("loyalty_members", {
             organizationId: orgId,
             phone: "9812345678",
@@ -4933,8 +4933,7 @@ describe(
             partialOrderId: o3,
             rejectProcId: rProc,
           };
-        },
-      );
+        });
 
       // 1. Burn 500 pts (₹150) on Order 1, then reject via updateOrderStatus
       await asAdmin.mutation(api.loyalty.recordLoyaltyCheckoutTransaction, {
@@ -5520,6 +5519,442 @@ describe(
       );
       expect(havanaToday.totalClaimed).toBe(1);
       expect(havanaToday.totalPointsBurned).toBe(300);
+    });
+
+    test("B10: getBurnRewardPerformance computes per-reward claims, unique guests, channel mix, daily series, & linked order ROI", async () => {
+      const { t, orgId, asAdmin } = await setupLoyaltyStore();
+
+      const rewardId = await asAdmin.mutation(api.loyalty.saveDraftBurnReward, {
+        explicitOrgId: orgId,
+        title: "Truffle Cold Brew",
+        rewardCategory: "item_redemption",
+        itemSelectionMode: "specific_item",
+        pointsCost: 250,
+        unlimitedClaims: false,
+        maxTotalClaims: 100,
+      });
+      await asAdmin.mutation(api.loyalty.activateBurnReward, {
+        explicitOrgId: orgId,
+        rewardId,
+      });
+
+      const baseTs = Date.UTC(2026, 11, 2, 10, 0, 0);
+      await t.run(async (ctx) => {
+        const tableId = await ctx.db.insert("organizationTables", {
+          organizationId: orgId,
+          tableNumber: "14",
+          capacity: 4,
+          status: "occupied",
+        } as any);
+        const qrOrderId = await ctx.db.insert("orders", {
+          organizationId: orgId,
+          orderNumber: "ORD-QR-14",
+          tokenNumber: "T14",
+          orderType: "DineIn",
+          orderSource: "QR",
+          orderStatusName: "Paid",
+          isCompleted: true,
+          isRejected: false,
+          isModify: false,
+          tableId,
+          subTotal: 80000,
+          taxTotal: 4000,
+          totalAmount: 84000,
+          paymentMode: "UPI",
+          paymentStatus: "Paid",
+          createdAt: baseTs,
+          updatedAt: baseTs,
+        } as any);
+        const posOrderId = await ctx.db.insert("orders", {
+          organizationId: orgId,
+          orderNumber: "ORD-POS-15",
+          tokenNumber: "T15",
+          orderType: "TakeAway",
+          orderSource: "POS",
+          orderStatusName: "Paid",
+          isCompleted: true,
+          isRejected: false,
+          isModify: false,
+          subTotal: 50000,
+          taxTotal: 2500,
+          totalAmount: 52500,
+          paymentMode: "Cash",
+          paymentStatus: "Paid",
+          createdAt: baseTs + 3600_000,
+          updatedAt: baseTs + 3600_000,
+        } as any);
+
+        await ctx.db.insert("loyalty_ledger", {
+          organizationId: orgId,
+          phone: "9811110001",
+          type: "burn",
+          points: 250,
+          currencyValue: 22000,
+          orderId: qrOrderId,
+          burnRewardId: rewardId,
+          burnRewardTitle: "Truffle Cold Brew",
+          burnCategory: "item_redemption",
+          balanceAfter: 500,
+          createdAt: baseTs,
+        });
+        await ctx.db.insert("loyalty_ledger", {
+          organizationId: orgId,
+          phone: "9811110002",
+          type: "burn",
+          points: 250,
+          currencyValue: 22000,
+          orderId: posOrderId,
+          burnRewardId: rewardId,
+          burnRewardTitle: "Truffle Cold Brew",
+          burnCategory: "item_redemption",
+          balanceAfter: 250,
+          createdAt: baseTs + 3600_000,
+        });
+      });
+
+      const perf = await asAdmin.query(api.loyalty.getBurnRewardPerformance, {
+        explicitOrgId: orgId,
+        rewardId,
+        range: "30d",
+        nowMs: baseTs + 7200_000,
+      });
+
+      expect(perf).not.toBeNull();
+      expect(perf!.metrics.totalClaims).toBe(2);
+      expect(perf!.metrics.allTimeClaims).toBe(2);
+      expect(perf!.metrics.uniqueCustomers).toBe(2);
+      expect(perf!.metrics.totalPointsBurned).toBe(500);
+      expect(perf!.metrics.totalReliefCurrencyValue).toBe(440);
+      expect(perf!.metrics.totalLinkedOrderSales).toBe(1365);
+      expect(perf!.metrics.avgOrderTotal).toBe(682.5);
+      expect(perf!.channelBreakdown).toEqual([
+        {
+          key: "qr",
+          label: "Table QR Self-Order",
+          claims: 1,
+          pointsBurned: 250,
+          percentage: 50,
+        },
+        {
+          key: "cashier",
+          label: "Cashier POS",
+          claims: 1,
+          pointsBurned: 250,
+          percentage: 50,
+        },
+      ]);
+      expect(perf!.dailySeries).toHaveLength(1);
+      expect(perf!.redemptions).toHaveLength(2);
+    });
+
+    test("B11: getMemberLoyaltyCheckoutDetails surfaces claimable burn rewards, locked pts gaps, shift windows, & alcohol excise exclusion", async () => {
+      const { t, orgId, asAdmin } = await setupLoyaltyStore();
+
+      await t.run(async (ctx) => {
+        await ctx.db.patch(orgId, { organizationTimeZone: "Asia/Kolkata" });
+        await ctx.db.insert("loyalty_members", {
+          organizationId: orgId,
+          phone: "9876543210",
+          customerName: "Rahul Patel",
+          tier: "Gold",
+          currentBalance: 1000,
+          totalEarned: 1500,
+          totalRedeemed: 500,
+          createdAt: Date.now() - 100_000,
+          updatedAt: Date.now() - 100_000,
+        });
+      });
+
+      // 1. Flat ₹150 Discount Voucher (600 pts, min spend ₹500)
+      const voucherRewardId = await asAdmin.mutation(
+        api.loyalty.saveDraftBurnReward,
+        {
+          explicitOrgId: orgId,
+          title: "₹150 Folio Discount Voucher",
+          rewardCategory: "discount_reward",
+          discountMode: "flat",
+          discountValue: 150,
+          minSpendAmount: 500,
+          discountScope: "entire_folio",
+          pointsCost: 600,
+          limits: {
+            excludeAlcohol: true,
+            claimChannels: { qr: true, cashier: true },
+            orderTypes: { dine_in: true, takeaway: true, delivery: false },
+            verificationModes: { qr_scan: true, manual_code: true, mobile_otp: true },
+          },
+        },
+      );
+      await asAdmin.mutation(api.loyalty.activateBurnReward, {
+        explicitOrgId: orgId,
+        rewardId: voucherRewardId,
+      });
+
+      // 2. Locked high-cost reward (1,200 pts -> user has 1,000 -> needs 200 more)
+      const lockedRewardId = await asAdmin.mutation(
+        api.loyalty.saveDraftBurnReward,
+        {
+          explicitOrgId: orgId,
+          title: "Handcrafted Heritage Wool Scarf",
+          rewardCategory: "item_redemption",
+          itemSelectionMode: "specific_item",
+          selectedItemIds: ["item-scarf"],
+          pointsCost: 1200,
+        },
+      );
+      await asAdmin.mutation(api.loyalty.activateBurnReward, {
+        explicitOrgId: orgId,
+        rewardId: lockedRewardId,
+      });
+
+      // 3. Happy-hour only reward (4:00 PM - 7:00 PM IST)
+      const happyHourId = await asAdmin.mutation(
+        api.loyalty.saveDraftBurnReward,
+        {
+          explicitOrgId: orgId,
+          title: "Happy Hour Mocktail",
+          rewardCategory: "discount_reward",
+          discountMode: "flat",
+          discountValue: 100,
+          minSpendAmount: 0,
+          pointsCost: 300,
+          limits: {
+            shiftMode: "time_window",
+            shiftStartTime: "04:00 PM",
+            shiftEndTime: "07:00 PM",
+            claimChannels: { qr: true, cashier: true },
+          },
+        },
+      );
+      await asAdmin.mutation(api.loyalty.activateBurnReward, {
+        explicitOrgId: orgId,
+        rewardId: happyHourId,
+      });
+
+      // Check at 5:30 PM IST (12:00 UTC) with ₹600 Liquor + ₹400 Food = ₹1,000
+      const insideShiftTs = Date.UTC(2026, 11, 2, 12, 0, 0);
+      const resInside = await asAdmin.query(
+        api.loyalty.getMemberLoyaltyCheckoutDetails,
+        {
+          explicitOrgId: orgId,
+          phone: "9876543210",
+          subtotalPaise: 100000,
+          orderType: "DineIn",
+          channel: "cashier",
+          nowMs: insideShiftTs,
+          cartItems: [
+            { itemId: "item-wine", categoryName: "Wine & Liquor", lineTotalPaise: 60000 },
+            { itemId: "item-rice", categoryName: "Mains", lineTotalPaise: 40000 },
+          ],
+        },
+      );
+
+      expect(resInside.isLoyaltyActive).toBe(true);
+      const voucherEval = resInside.burnRewards.find(
+        (r: any) => String(r.rewardId) === String(voucherRewardId),
+      );
+      const lockedEval = resInside.burnRewards.find(
+        (r: any) => String(r.rewardId) === String(lockedRewardId),
+      );
+      const happyEval = resInside.burnRewards.find(
+        (r: any) => String(r.rewardId) === String(happyHourId),
+      );
+
+      expect(voucherEval?.isClaimable).toBe(true);
+      expect(voucherEval?.estimatedDiscountRupees).toBe(150);
+      expect(voucherEval?.requiresOtp).toBe(true);
+      // Liquor excluded by excludeAlcohol -> non-alcohol eligible subtotal is ₹400
+      expect(happyEval?.isClaimable).toBe(true);
+      expect(happyEval?.estimatedDiscountRupees).toBe(100);
+      expect(lockedEval?.isClaimable).toBe(false);
+      expect(lockedEval?.pointsNeeded).toBe(200);
+      expect(lockedEval?.lockReason).toBe("Need 200 more pts");
+
+      // Outside Happy Hour (9:30 PM IST = 16:00 UTC) -> happyHour reward hidden
+      const outsideShiftTs = Date.UTC(2026, 11, 2, 16, 0, 0);
+      const resOutside = await asAdmin.query(
+        api.loyalty.getMemberLoyaltyCheckoutDetails,
+        {
+          explicitOrgId: orgId,
+          phone: "9876543210",
+          subtotalPaise: 100000,
+          orderType: "DineIn",
+          channel: "cashier",
+          nowMs: outsideShiftTs,
+        },
+      );
+      expect(
+        resOutside.burnRewards.some(
+          (r: any) => String(r.rewardId) === String(happyHourId),
+        ),
+      ).toBe(false);
+    });
+
+    test("B12: claimBurnRewardVoucher mints single-use code, enforces caps, avoids double-burn at checkout, & auto-pauses depleted cap", async () => {
+      const { t, orgId, asAdmin } = await setupLoyaltyStore();
+      const nowMs = Date.UTC(2026, 11, 2, 10, 0, 0);
+
+      await t.run(async (ctx) => {
+        await ctx.db.insert("loyalty_members", {
+          organizationId: orgId,
+          phone: "9899990001",
+          customerName: "Ananya Rao",
+          tier: "Silver",
+          currentBalance: 900,
+          totalEarned: 900,
+          totalRedeemed: 0,
+          createdAt: nowMs - 10_000,
+          updatedAt: nowMs - 10_000,
+        });
+      });
+
+      const rewardId = await asAdmin.mutation(api.loyalty.saveDraftBurnReward, {
+        explicitOrgId: orgId,
+        title: "Complimentary Cold Brew",
+        rewardCategory: "item_redemption",
+        itemSelectionMode: "specific_item",
+        selectedItemIds: ["coffee-1"],
+        pointsCost: 400,
+        unlimitedClaims: false,
+        maxTotalClaims: 1,
+        limits: {
+          perCustomerLimit: 1,
+          claimValidityDays: 7,
+          claimChannels: { qr: true, cashier: true },
+        },
+      });
+      await asAdmin.mutation(api.loyalty.activateBurnReward, {
+        explicitOrgId: orgId,
+        rewardId,
+      });
+
+      // 1. Pre-claim in pos-user "My Rewards"
+      const claimRes = await asAdmin.mutation(api.loyalty.claimBurnRewardVoucher, {
+        explicitOrgId: orgId,
+        rewardId,
+        phone: "9899990001",
+        customerName: "Ananya Rao",
+        channel: "qr",
+        nowMs,
+      });
+      expect(claimRes.success).toBe(true);
+      expect(claimRes.voucherCode).toMatch(/^RW[A-Z0-9]{4}$/);
+      expect(claimRes.pointsBurned).toBe(400);
+      expect(claimRes.newBalance).toBe(500);
+
+      // Capped reward (maxTotalClaims = 1) must auto-pause after 1st claim
+      const afterClaimDoc = await asAdmin.query(api.loyalty.getBurnRewardById, {
+        explicitOrgId: orgId,
+        rewardId,
+      });
+      expect(afterClaimDoc?.status).toBe("paused");
+      expect(afterClaimDoc?.totalClaimsUsed).toBe(1);
+
+      // 2. Verify code with "PREST-" prefix works cleanly
+      const verifyOk = await asAdmin.query(api.loyalty.verifyBurnVoucherCode, {
+        explicitOrgId: orgId,
+        voucherCode: `PREST-${claimRes.voucherCode}`,
+        phone: "9899990001",
+        nowMs: nowMs + 60_000,
+      });
+      expect(verifyOk.valid).toBe(true);
+      expect(verifyOk.voucher?.voucherId).toBe(claimRes.voucherId);
+
+      // Expired timestamp must fail
+      const verifyExpired = await asAdmin.query(api.loyalty.verifyBurnVoucherCode, {
+        explicitOrgId: orgId,
+        voucherCode: claimRes.voucherCode,
+        nowMs: claimRes.expiresAt + 1000,
+      });
+      expect(verifyExpired.valid).toBe(false);
+
+      // 3. Apply pre-claimed voucher at POS checkout (pointsRedeemed: 0 so no double deduction)
+      const orderId = await t.run(async (ctx) =>
+        ctx.db.insert("orders", {
+          organizationId: orgId,
+          orderNumber: "ORD-VOUCH-1",
+          tokenNumber: "V1",
+          orderType: "DineIn",
+          orderSource: "Cashier",
+          orderStatusName: "Paid",
+          isCompleted: true,
+          isRejected: false,
+          isModify: false,
+          subTotal: 100000,
+          taxTotal: 5000,
+          totalAmount: 105000,
+          paymentMode: "Cash",
+          paymentStatus: "Paid",
+          createdAt: nowMs + 120_000,
+          updatedAt: nowMs + 120_000,
+        } as any),
+      );
+
+      await asAdmin.mutation(api.loyalty.recordLoyaltyCheckoutTransaction, {
+        explicitOrgId: orgId,
+        orderId,
+        orderNumber: "ORD-VOUCH-1",
+        phone: "9899990001",
+        pointsRedeemed: 0,
+        discountAmountPaise: 18000,
+        pointsEarned: 0,
+        orderTotalPaise: 105000,
+        burnRewardId: rewardId,
+        burnRewardTitle: "Complimentary Cold Brew",
+        burnVoucherId: claimRes.voucherId,
+      });
+
+      const verifyUsed = await asAdmin.query(api.loyalty.verifyBurnVoucherCode, {
+        explicitOrgId: orgId,
+        voucherCode: claimRes.voucherCode,
+        nowMs: nowMs + 180_000,
+      });
+      expect(verifyUsed.valid).toBe(false);
+      expect(verifyUsed.reason).toBe("Voucher has already been redeemed.");
+
+      // 4. Hub summary query returns member balance + recent activity cleanly
+      const hub = await asAdmin.query(api.loyalty.listCustomerLoyaltyHubSummary, {
+        explicitOrgId: orgId,
+        phone: "9899990001",
+        nowMs: nowMs + 180_000,
+      });
+      expect(hub?.member.currentBalance).toBe(500);
+      expect(hub?.recentActivity.length).toBeGreaterThanOrEqual(1);
+    });
+
+    test("B13: Staff POS loyalty OTP sends 4-digit code via SMS provider, rejects bad code, & verifies valid code", async () => {
+      const { orgId, asAdmin } = await setupLoyaltyStore();
+      clearMockSmsHistory();
+
+      const sendRes = await asAdmin.action(api.customers.sendPosLoyaltyClaimOtp, {
+        explicitOrgId: orgId,
+        phone: "9812345678",
+        countryCode: "+91",
+      });
+      expect(sendRes.success).toBe(true);
+      expect(mockSmsHistory).toHaveLength(1);
+      const sentOtp = mockSmsHistory[0].otp;
+      expect(sentOtp).toMatch(/^\d{4}$/);
+
+      // Wrong code fails cleanly
+      await expect(
+        asAdmin.mutation(api.customers.verifyPosLoyaltyClaimOtp, {
+          explicitOrgId: orgId,
+          phone: "9812345678",
+          countryCode: "+91",
+          otp: sentOtp === "0000" ? "1111" : "0000",
+        }),
+      ).rejects.toThrow(/Invalid verification code/i);
+
+      // Valid code succeeds
+      const verifyRes = await asAdmin.mutation(api.customers.verifyPosLoyaltyClaimOtp, {
+        explicitOrgId: orgId,
+        phone: "9812345678",
+        countryCode: "+91",
+        otp: sentOtp,
+      });
+      expect(verifyRes.success).toBe(true);
+      expect(verifyRes.verificationId).toBe(sendRes.verificationId);
     });
   },
 );

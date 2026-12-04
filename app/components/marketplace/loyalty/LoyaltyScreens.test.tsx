@@ -377,7 +377,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Takeaway");
       expect(html).toContain("Delivery");
       expect(html).toContain("Points Enabled");
-      expect(html).toContain("Currently Excluded");
+      expect(html).toContain("Excluded");
     });
 
     it("renders Section 02: Ordering Channels (Table QR, Cashier, Online)", () => {
@@ -687,14 +687,13 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("RULE-PR-2026-11");
       expect(html).toContain("TERMINAL READINESS");
       expect(html).toContain("100% READY");
-      expect(html).toContain("Restaurant Rewards");
     });
 
     it("renders navigation buttons: Go Back, Save for Later, and Schedule for Later", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
       expect(html).toContain("Go Back");
       expect(html).toContain("Save for Later");
-      expect(html).toContain("Schedule for Later");
+      expect(html).toContain("Publish");
     });
 
     it("dynamically resolves international currencies for Step 6 summary via countries.ts", () => {

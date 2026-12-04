@@ -2255,6 +2255,8 @@ postpaidOrderRequests: defineTable({
     burnRewardId: v.optional(v.id("loyalty_burn_rewards")),
     burnRewardTitle: v.optional(v.string()),
     burnCategory: v.optional(v.string()),
+    burnVoucherId: v.optional(v.id("loyalty_burn_vouchers")),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
     balanceAfter: v.number(),
     notes: v.optional(v.string()),
     createdAt: v.number(),
@@ -2333,6 +2335,41 @@ postpaidOrderRequests: defineTable({
     .index("by_org", ["organizationId"])
     .index("by_org_and_status", ["organizationId", "status"])
     .index("by_status", ["status"]),
+
+  loyalty_burn_vouchers: defineTable({
+    organizationId: v.id("organizations"),
+    rewardId: v.id("loyalty_burn_rewards"),
+    phone: v.string(),
+    customerName: v.optional(v.string()),
+    voucherCode: v.string(),
+    rewardTitle: v.string(),
+    rewardCategory: v.union(
+      v.literal("item_redemption"),
+      v.literal("discount_reward")
+    ),
+    pointsBurned: v.number(),
+    benefitSummary: v.optional(v.string()),
+    claimChannel: v.union(v.literal("qr"), v.literal("cashier")),
+    status: v.union(
+      v.literal("claimed"),
+      v.literal("redeemed"),
+      v.literal("expired"),
+      v.literal("cancelled")
+    ),
+    claimedAt: v.number(),
+    expiresAt: v.number(),
+    redeemedAt: v.optional(v.number()),
+    redeemedOrderId: v.optional(v.id("orders")),
+    redeemedChannel: v.optional(v.union(v.literal("qr"), v.literal("cashier"))),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_org_and_code", ["organizationId", "voucherCode"])
+    .index("by_reward", ["rewardId"])
+    .index("by_order", ["redeemedOrderId"]),
 
 }, { schemaValidation: false });
 
