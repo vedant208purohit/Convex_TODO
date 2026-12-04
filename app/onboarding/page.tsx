@@ -569,12 +569,27 @@ export default function OnboardingPage() {
   const userEmail = user?.primaryEmailAddress?.emailAddress || "owner@restaurant.com";
   const userInitials = (user?.firstName ? user.firstName[0] : "P") + (user?.lastName ? user.lastName[0] : "S");
 
+  const isOwnerForActiveOrg = Boolean(
+    activeOrg?.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id
+  );
+  const areAllChecklistStepsDone = Boolean(
+    activeOrg?.onboardingCompleted === true ||
+      (Array.isArray(activeOrg?.onboardingChecklist) &&
+        [1, 2, 3, 4, 5, 6].every((id) =>
+          activeOrg.onboardingChecklist?.includes(id)
+        ))
+  );
+
   // Only show the loading spinner if the user already has a provisioned store
-  // and we are waiting for Convex auth + that store's data to load the Step 4 Launch Checklist.
-  // For new users without a store (activeOrganization is null), immediately render Step 1!
+  // and we are waiting for Convex auth + membership + permissions, OR while
+  // non-owners / completed-onboarding users are being redirected to their workspace.
   if (
-    Boolean(activeOrganization) &&
-    (isAuthLoading || !isAuthenticated || organizations === undefined)
+    (Boolean(activeOrganization) &&
+      (isAuthLoading || !isAuthenticated || organizations === undefined)) ||
+    (Boolean(activeOrg) &&
+      (currentMembership === undefined ||
+        !isOwnerForActiveOrg ||
+        areAllChecklistStepsDone))
   ) {
     return (
       <div className="min-h-screen w-full flex items-center justify-center bg-[#fbf7f4]">

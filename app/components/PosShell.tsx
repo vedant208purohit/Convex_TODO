@@ -8,6 +8,10 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useStoreResolution } from "../ConvexClientProvider";
 import {
+  AcceptanceStage,
+  executeInvitationAcceptance,
+} from "../lib/invitationAcceptance";
+import {
   buildEmployeePermissionProfile,
   canAccessRoute,
 } from "../../lib/rbac";
@@ -719,6 +723,8 @@ export function PosShell({
   const acceptInvitationMutation = useMutation(api.organizationUsers.acceptInvitation);
   const [isAccepting, setIsAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [acceptanceStage, setAcceptanceStage] = useState<AcceptanceStage>("invitation_verified");
+  const [storeActivatedPendingSync, setStoreActivatedPendingSync] = useState(false);
   const isDineInActive = activeOrg?.isDineIn !== false;
   const branchName = activeOrg?.name || (isMarketplacePage ? "The Grand Bistro HQ" : "Flagship Main Store");
 
@@ -793,36 +799,6 @@ export function PosShell({
       }
     }
   }, []);
-
-  // Auto-sync invitation acceptance when user arrives with ticket or pending invitation
-  useEffect(() => {
-    let isMounted = true;
-    if (isPendingInvitation && activeOrg?._id && !isAccepting && !acceptError) {
-      setIsAccepting(true);
-      acceptInvitationMutation({ organizationId: activeOrg._id })
-        .then(() => {
-          fetch("/api/staff/status", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ slug: activeOrg.slug, status: "active" }),
-          }).catch(() => {});
-        })
-        .catch((err: any) => {
-          if (isMounted) {
-            console.error("Auto-sync invitation error:", err);
-            setAcceptError(err?.message || "Failed to sync invitation. Please try again.");
-          }
-        })
-        .finally(() => {
-          if (isMounted) {
-            setIsAccepting(false);
-          }
-        });
-    }
-    return () => {
-      isMounted = false;
-    };
-  }, [isPendingInvitation, activeOrg?._id, acceptError, isAccepting]);
 
   if (!isMarketplacePage && organizations !== undefined && (organizations.length === 0 || currentMembership === null)) {
     if (organizations.length === 0) {
@@ -928,31 +904,15 @@ export function PosShell({
     );
   }
 
-  if (!isMarketplacePage && isPendingInvitation) {
-    if (hasTicket && !acceptError) {
-      return (
-        <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
-          <div className="w-full max-w-md rounded-2xl border border-amber-100 bg-white p-8 shadow-sm text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600">
-              <svg className="h-7 w-7 animate-spin text-amber-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-              </svg>
-            </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-3">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              Invitation Verified
-            </span>
-            <h2 className="text-xl font-bold text-stone-900">
-              Welcome to {branchName}
-            </h2>
-            <p className="mt-2 text-sm text-stone-600 leading-relaxed">
-              Activating your workspace and entering store...
-            </p>
-          </div>
-        </div>
-      );
-    }
+  if (!isMarketplacePage && (isPendingInvitation || storeActivatedPendingSync)) {
+    const stageLabel =
+      acceptanceStage === "activating_employee"
+        ? "Activating store membership..."
+        : acceptanceStage === "syncing_master_membership"
+        ? "Synchronizing central workspace..."
+        : acceptanceStage === "initializing_store" || acceptanceStage === "completed"
+        ? "Initializing workspace..."
+        : "Accept Invitation & Enter Store";
 
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
@@ -973,10 +933,17 @@ export function PosShell({
               />
             </svg>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 mb-3">
-            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-            Invitation Pending
-          </span>
+          {hasTicket ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-3">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              Invitation Verified
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 mb-3">
+              <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+              Invitation Pending
+            </span>
+          )}
           <h2 className="text-xl font-bold text-stone-900">
             Welcome to {branchName}
           </h2>
@@ -984,31 +951,70 @@ export function PosShell({
             You have been invited to join this store team. Please accept the invitation to access the point-of-sale system and start working.
           </p>
 
-          <div className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700 border border-red-200">
-            {acceptError}
-          </div>
+          {acceptError && (
+            <div className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700 border border-red-200">
+              {acceptError}
+            </div>
+          )}
 
           <div className="mt-6 flex flex-col gap-3">
             <button
               type="button"
               disabled={isAccepting}
               onClick={async () => {
-                if (!activeOrg) return;
+                if (!activeOrg || isAccepting) return;
                 setIsAccepting(true);
                 setAcceptError(null);
                 try {
-                  await acceptInvitationMutation({ organizationId: activeOrg._id });
-                } catch (err: any) {
-                  setAcceptError(
-                    err?.message || "Failed to accept invitation. Please try again."
-                  );
+                  const result = await executeInvitationAcceptance({
+                    organizationId: activeOrg._id,
+                    slug: activeOrg.slug,
+                    alreadyActiveInStore: storeActivatedPendingSync,
+                    onStageChange: setAcceptanceStage,
+                    acceptStoreInvitation: () =>
+                      acceptInvitationMutation({ organizationId: activeOrg._id }),
+                    syncMasterStatus: async (slug) => {
+                      const statusRes = await fetch("/api/staff/status", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ slug, status: "active" }),
+                        signal: AbortSignal.timeout(10000),
+                      });
+                      const statusData = await statusRes.json().catch(() => ({}));
+                      return {
+                        ok: statusRes.ok && Boolean(statusData?.success),
+                        error: statusData?.error,
+                      };
+                    },
+                    onCompleteNavigate: () => {
+                      setStoreActivatedPendingSync(false);
+                      if (typeof window !== "undefined") {
+                        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+                          const key = sessionStorage.key(i);
+                          if (key && key.startsWith("prest_session_store_chosen_")) {
+                            sessionStorage.removeItem(key);
+                          }
+                        }
+                        window.location.href = "/";
+                      }
+                    },
+                  });
+
+                  if (!result.ok) {
+                    if (result.storeActivated && !result.masterSynced) {
+                      setStoreActivatedPendingSync(true);
+                    }
+                    setAcceptError(
+                      result.error || "Failed to accept invitation. Please try again."
+                    );
+                  }
                 } finally {
                   setIsAccepting(false);
                 }
               }}
               className="w-full inline-flex items-center justify-center rounded-xl bg-stone-900 py-3 text-sm font-semibold text-white shadow hover:bg-stone-800 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {isAccepting ? "Activating account..." : "Accept Invitation & Enter Store"}
+              {isAccepting ? stageLabel : acceptError ? "Retry Activation" : "Accept Invitation & Enter Store"}
             </button>
             <button
               type="button"

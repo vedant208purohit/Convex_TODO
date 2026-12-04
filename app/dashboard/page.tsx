@@ -230,25 +230,36 @@ export default function DashboardPage() {
     }
   }, [organizations, currentMembership, router]);
 
+  const {
+    isLoading: permissionsLoading,
+    profile: permissionProfile,
+    isAdmin: isDashboardAdmin,
+    canView: canViewDashboardModule,
+    canUpdate: canUpdateDashboard,
+  } = usePermissions();
+  const canViewDashboard = Boolean(
+    !permissionsLoading &&
+      permissionProfile !== null &&
+      (isDashboardAdmin || canViewDashboardModule("dashboard"))
+  );
+  const canEditDashboard = canUpdateDashboard("dashboard");
+
   const dashboardData = useQuery(
     api.dashboards.getDashboard,
-    activeOrg ? { organizationId: activeOrg._id } : "skip"
+    activeOrg && canViewDashboard ? { organizationId: activeOrg._id } : "skip"
   );
 
   const draftData = useQuery(
     api.dashboards.getDraft,
-    dashboardData?.dashboard
+    dashboardData?.dashboard && canViewDashboard
       ? { dashboardId: dashboardData.dashboard._id }
       : "skip"
   );
 
   const userPrefs = useQuery(
     api.dashboards.getUserPreferences,
-    activeOrg ? { organizationId: activeOrg._id } : "skip"
+    activeOrg && canViewDashboard ? { organizationId: activeOrg._id } : "skip"
   );
-
-  const { canUpdate: canUpdateDashboard } = usePermissions();
-  const canEditDashboard = canUpdateDashboard("dashboard");
 
   // Mutations
   const initializeDefaultTemplatesMutation = useMutation(api.dashboards.initializeDefaultTemplates);

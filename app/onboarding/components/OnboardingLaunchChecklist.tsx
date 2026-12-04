@@ -4,8 +4,45 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Id } from "../../../convex/_generated/dataModel";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery, useConvexAuth } from "convex/react";
 import { api } from "../../../convex/_generated/api";
+import { usePermissions } from "../../lib/usePermissions";
+import {
+  EmployeePermissionProfile,
+  checkCrudPermission,
+} from "../../../lib/rbac";
+
+export function getChecklistQueryPermissions(
+  profile: EmployeePermissionProfile | null
+) {
+  if (!profile) {
+    return {
+      canQueryMenus: false,
+      canQueryTables: false,
+      canQueryStations: false,
+      canQueryMembers: false,
+      canQueryPaymentModes: false,
+      canQueryTaxComponents: false,
+    };
+  }
+  const isAdmin = Boolean(profile.isAdmin);
+  const canView = (mod: string) => checkCrudPermission(profile, mod, "read");
+  return {
+    canQueryMenus: isAdmin || canView("menu"),
+    canQueryTables:
+      isAdmin ||
+      canView("settings") ||
+      canView("orders") ||
+      canView("captain") ||
+      canView("cashier") ||
+      canView("waiter"),
+    canQueryStations: isAdmin || canView("kds") || canView("settings"),
+    canQueryMembers: isAdmin || canView("settings"),
+    canQueryPaymentModes:
+      isAdmin || canView("settings") || canView("cashier") || canView("orders"),
+    canQueryTaxComponents: isAdmin || canView("settings"),
+  };
+}
 
 interface OnboardingLaunchChecklistProps {
   organizationId?: Id<"organizations">;
@@ -21,38 +58,61 @@ export function OnboardingLaunchChecklist({
   userFullName,
 }: OnboardingLaunchChecklistProps) {
   const router = useRouter();
+  const { isAuthenticated } = useConvexAuth();
+  const { isLoading: permissionsLoading, profile } = usePermissions();
   const updateChecklistMutation = useMutation(
     api.organizations.updateOnboardingChecklist,
   );
 
   // Read stored checklist state from organization
-  const orgData = useQuery(api.organizations.list);
+  const orgData = useQuery(
+    api.organizations.list,
+    isAuthenticated ? {} : "skip",
+  );
   const currentOrg =
     orgData?.find((o) => o && o._id === organizationId) ||
     (orgData && orgData[0]);
   const effectiveOrgId = organizationId || currentOrg?._id;
 
-  // Queries to auto-detect setup readiness
+  const permissionsReady = Boolean(
+    isAuthenticated && !permissionsLoading && profile !== null && effectiveOrgId
+  );
+  const queryPerms = getChecklistQueryPermissions(profile);
+
+  // Permission-aware queries to auto-detect setup readiness
   const menus = useQuery(
     api.menu.listMenus,
-    effectiveOrgId ? { organizationId: effectiveOrgId } : "skip",
+    permissionsReady && queryPerms.canQueryMenus && effectiveOrgId
+      ? { organizationId: effectiveOrgId }
+      : "skip",
   );
-  const tables = useQuery(api.organizationTables.list, {});
+  const tables = useQuery(
+    api.organizationTables.list,
+    permissionsReady && queryPerms.canQueryTables ? {} : "skip",
+  );
   const stations = useQuery(
     api.stations.list,
-    effectiveOrgId ? { organizationId: effectiveOrgId, includeSummary: false } : "skip"
+    permissionsReady && queryPerms.canQueryStations && effectiveOrgId
+      ? { organizationId: effectiveOrgId, includeSummary: false }
+      : "skip",
   );
   const members = useQuery(
     api.organizationUsers.list,
-    effectiveOrgId ? { organizationId: effectiveOrgId } : "skip",
+    permissionsReady && queryPerms.canQueryMembers && effectiveOrgId
+      ? { organizationId: effectiveOrgId }
+      : "skip",
   );
   const paymentModes = useQuery(
     api.paymentModes.list,
-    effectiveOrgId ? { organizationId: effectiveOrgId } : "skip",
+    permissionsReady && queryPerms.canQueryPaymentModes && effectiveOrgId
+      ? { organizationId: effectiveOrgId }
+      : "skip",
   );
   const taxComponents = useQuery(
     api.taxation.listTaxComponents,
-    effectiveOrgId ? { organizationId: effectiveOrgId } : "skip",
+    permissionsReady && queryPerms.canQueryTaxComponents && effectiveOrgId
+      ? { organizationId: effectiveOrgId }
+      : "skip",
   );
 
   const [isBannerVisible, setIsBannerVisible] = useState(true);
@@ -136,7 +196,7 @@ export function OnboardingLaunchChecklist({
     : 0;
   const totalTablesCount = tables ? tables.length : 18;
 
-  const CHECKLIST_ITEMS = [
+  const ALL_CHECKLIST_ITEMS = [
     {
       id: 1,
       title: "1. Add your menu",
@@ -146,6 +206,7 @@ export function OnboardingLaunchChecklist({
         "Input signature appetizers, tasting mains, cellar wines, and artisan cocktails.",
       buttonLabel: "Add Menu Items",
       targetHref: "/menu",
+      enabled: queryPerms.canQueryMenus,
     },
     {
       id: 2,
@@ -156,6 +217,7 @@ export function OnboardingLaunchChecklist({
         "Set standard state/local sales tax rate and beverage surcharges.",
       buttonLabel: "Review Taxes",
       targetHref: "/settings?tab=organization&subTab=taxation",
+      enabled: queryPerms.canQueryTaxComponents,
     },
     {
       id: 3,
@@ -166,6 +228,7 @@ export function OnboardingLaunchChecklist({
         "Pair Bluetooth contactless readers, chip terminals, and tip gratuity parameters.",
       buttonLabel: "Set Up Payments",
       targetHref: "/settings?tab=payment",
+      enabled: queryPerms.canQueryPaymentModes,
     },
     {
       id: 4,
@@ -176,6 +239,7 @@ export function OnboardingLaunchChecklist({
         "Map dining room booths, bar stools, patio sections, and cover numbers.",
       buttonLabel: "Floorplan Editor",
       targetHref: "/settings?tab=tables",
+      enabled: queryPerms.canQueryTables,
     },
     {
       id: 5,
@@ -186,6 +250,7 @@ export function OnboardingLaunchChecklist({
         "Assign hot dishes to the grill line, cold plates to garde-manger, and cocktails to the service bar.",
       buttonLabel: "Route KDS",
       targetHref: "/kds",
+      enabled: queryPerms.canQueryStations,
     },
     {
       id: 6,
@@ -196,14 +261,16 @@ export function OnboardingLaunchChecklist({
         "Invite shift managers, head chefs, servers, and sommeliers with custom PIN passes.",
       buttonLabel: "Invite Staff",
       targetHref: "/settings?tab=staff",
+      enabled: queryPerms.canQueryMembers,
     },
   ];
 
-  const totalChecklist = CHECKLIST_ITEMS.length;
+  const CHECKLIST_ITEMS = ALL_CHECKLIST_ITEMS.filter((item) => item.enabled);
+  const totalChecklist = CHECKLIST_ITEMS.length || 1;
   const doneCount = CHECKLIST_ITEMS.filter((item) =>
     isItemCompleted(item.id),
   ).length;
-  const percent = Math.round((doneCount / totalChecklist) * 100);
+  const percent = CHECKLIST_ITEMS.length > 0 ? Math.round((doneCount / totalChecklist) * 100) : 0;
 
   // Formatted date
   const todayStr = new Intl.DateTimeFormat("en-US", {

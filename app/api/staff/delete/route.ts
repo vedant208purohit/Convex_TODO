@@ -38,7 +38,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { id, defaultClerkId, email } = body || {};
+    const { id, defaultClerkId, email, storeSlug, storeOrganizationId } = body || {};
 
     if (!id || typeof id !== "string") {
       return NextResponse.json(
@@ -80,7 +80,18 @@ export async function POST(req: Request) {
               "x-bridge-signature": resolveSignature,
               "x-bridge-timestamp": resolveTimestamp.toString(),
             },
-            body: JSON.stringify({ defaultClerkId: userId }),
+            body: JSON.stringify({
+              defaultClerkId: userId,
+              slug:
+                typeof storeSlug === "string" && storeSlug.trim()
+                  ? storeSlug.trim()
+                  : undefined,
+              organizationId:
+                typeof storeOrganizationId === "string" &&
+                storeOrganizationId.trim()
+                  ? storeOrganizationId.trim()
+                  : undefined,
+            }),
             cache: "no-store",
           }
         );
@@ -194,7 +205,10 @@ export async function POST(req: Request) {
       );
     }
 
-    // 5. Forward deprovisioning to Master bridge if BRIDGE_SECRET is configured
+    // 5. Forward deprovisioning to Master bridge (with direct Master Convex fallback)
+    let masterSynced = false;
+    let masterError: string | null = null;
+
     if (bridgeSecret) {
       const bridgeUrl = `${masterBaseUrl.replace(/\/$/, "")}/api/bridge/staff/delete`;
       const timestamp = Date.now();
@@ -217,34 +231,62 @@ export async function POST(req: Request) {
             defaultClerkId: defaultClerkId?.trim(),
             email: email?.trim(),
           }),
+          signal: AbortSignal.timeout(8000),
           cache: "no-store",
         });
 
-        if (!bridgeRes.ok) {
-          console.warn("[Master Bridge Staff Delete Warn] Status:", bridgeRes.status);
+        const bridgeData = await bridgeRes.json().catch(() => ({}));
+        if (bridgeRes.ok && bridgeData?.success) {
+          masterSynced = true;
+        } else {
+          masterError = bridgeData?.error || `HTTP ${bridgeRes.status}`;
+          console.warn("[Master Bridge Staff Delete Warn]", masterError);
         }
-
-        // Also ensure store-specific membership status is marked inactive in Master
-        const statusUrl = `${masterBaseUrl.replace(/\/$/, "")}/api/bridge/staff/status`;
-        await fetch(statusUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-bridge-signature": signature,
-            "x-bridge-timestamp": timestamp.toString(),
-          },
-          body: JSON.stringify({
-            slug: adminContext.slug,
-            defaultClerkId: defaultClerkId?.trim(),
-            email: email?.trim(),
-            status: "inactive",
-            markDeleted: true,
-          }),
-          cache: "no-store",
-        }).catch(() => {});
-      } catch (bridgeErr) {
+      } catch (bridgeErr: any) {
+        masterError = bridgeErr?.message || "Master bridge unreachable";
         console.warn("[Master Bridge Staff Delete Error]", bridgeErr);
       }
+    }
+
+    if (!masterSynced) {
+      const masterConvexUrl =
+        process.env.MASTER_CONVEX_URL ||
+        process.env.NEXT_PUBLIC_MASTER_CONVEX_URL;
+      const provisioningSecret =
+        process.env.PROVISIONING_SECRET || "defx-pos-provisioning-secret-dev";
+
+      if (masterConvexUrl) {
+        try {
+          const masterClient = new ConvexHttpClient(masterConvexUrl);
+          const delResult: any = await masterClient.mutation(
+            "users:deleteMembershipForBridge" as any,
+            {
+              secret: provisioningSecret,
+              slug: adminContext.slug,
+              defaultClerkId: defaultClerkId?.trim() || undefined,
+              email: email?.trim() || undefined,
+            }
+          );
+          if (delResult?.success) {
+            masterSynced = true;
+          }
+        } catch (convexErr: any) {
+          masterError = convexErr?.message || masterError;
+        }
+      }
+    }
+
+    if (!masterSynced) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            masterError ||
+            "Employee removed from store, but Master membership deletion failed. Please retry.",
+          code: "MASTER_DELETE_SYNC_FAILED",
+        },
+        { status: 502 }
+      );
     }
 
     log.info("Employee removed successfully", {

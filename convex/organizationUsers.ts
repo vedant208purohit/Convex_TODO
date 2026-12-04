@@ -1048,11 +1048,15 @@ export const remove = mutation({
   },
   handler: async (ctx, args) => {
     const member = await ctx.db.get(args.id);
-    if (!member || member.deletedAt !== undefined) {
+    if (!member) {
       throw new Error("Organization user not found");
     }
 
     const { identity } = await requireAdmin(ctx, member.organizationId);
+
+    if (member.deletedAt !== undefined) {
+      return { success: true, alreadyDeleted: true };
+    }
 
     // 1. Self-Removal Prevention
     if (member.userId === identity.subject) {
@@ -1241,6 +1245,20 @@ export const acceptInvitation = mutation({
       throw new Error("This store invitation has been revoked.");
     }
 
+    if (
+      member.email &&
+      identity.email &&
+      member.email.trim().toLowerCase() !== identity.email.trim().toLowerCase()
+    ) {
+      throw new Error(
+        "This invitation was issued for a different email address."
+      );
+    }
+
+    if (member.status === "active" && member.userId === identity.subject) {
+      return { success: true, status: "active", alreadyAccepted: true };
+    }
+
     const now = Date.now();
     await ctx.db.patch(member._id, {
       status: "active",
@@ -1248,7 +1266,7 @@ export const acceptInvitation = mutation({
       updatedAt: now,
     });
 
-    return { success: true, status: "active" };
+    return { success: true, status: "active", alreadyAccepted: false };
   },
 });
 

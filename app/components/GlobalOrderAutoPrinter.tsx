@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { useQuery } from "convex/react";
+import { useQuery, useConvexAuth } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import { usePermissions } from "../lib/usePermissions";
 import {
   generateDefxKotPlainString,
   generateWorkstationRunnerSlipPlainString,
@@ -21,13 +22,28 @@ export default function GlobalOrderAutoPrinter() {
     pathname.startsWith("/sign-in") ||
     pathname.startsWith("/sign-up");
 
+  const { isAuthenticated } = useConvexAuth();
+  const { isLoading: permissionsLoading, profile, isAdmin, canView } = usePermissions();
+
   const organizations = useQuery(
     api.organizations.list,
-    isExcludedRoute ? "skip" : undefined
+    !isExcludedRoute && isAuthenticated ? {} : "skip"
   );
   const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
 
-  const shouldCheckPrinters = Boolean(activeOrg && !isExcludedRoute);
+  const permissionsReady = Boolean(
+    isAuthenticated && !permissionsLoading && profile !== null && activeOrg && !isExcludedRoute
+  );
+  const canViewOrdersOrKitchen =
+    isAdmin ||
+    canView("orders") ||
+    canView("kds") ||
+    canView("workstation") ||
+    canView("captain") ||
+    canView("cashier") ||
+    canView("waiter");
+
+  const shouldCheckPrinters = Boolean(permissionsReady && canViewOrdersOrKitchen);
 
   const printers = useQuery(
     api.organizationPrinters.list,
