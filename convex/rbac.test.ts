@@ -19,6 +19,7 @@ import {
 } from "../lib/rbac";
 import { getPermissionDeniedTooltip } from "../app/lib/usePermissions";
 import { computeTooltipPosition } from "../app/components/GlobalTooltip";
+import { getChecklistQueryPermissions } from "../app/onboarding/components/OnboardingLaunchChecklist";
 
 const modules = import.meta.glob("./**/*.*s");
 
@@ -769,5 +770,132 @@ describe("Comprehensive RBAC & Permission Matrix Tests", () => {
     expect(getPermissionDeniedTooltip("update")).toBe(
       "You don't have permission to edit."
     );
+  });
+
+  test("13. OnboardingLaunchChecklist skips protected queries when permissions are loading or denied (Cashier, Waiter, Chef, Worker, Admin)", () => {
+    // Unresolved / loading permissions -> all protected queries skipped
+    expect(getChecklistQueryPermissions(null)).toEqual({
+      canQueryMenus: false,
+      canQueryTables: false,
+      canQueryStations: false,
+      canQueryMembers: false,
+      canQueryPaymentModes: false,
+      canQueryTaxComponents: false,
+    });
+
+    // Cashier (Menu View: No, Orders View: Yes)
+    const cashierProfile = buildEmployeePermissionProfile({
+      userType: ["cashier", ...ROLE_MODULE_MAPPING.cashier],
+      userPermission: ROLE_DEFAULT_CRUD_MATRIX.cashier,
+      isOwner: false,
+    });
+    const cashierQueries = getChecklistQueryPermissions(cashierProfile);
+    expect(cashierQueries.canQueryMenus).toBe(false);
+    expect(cashierQueries.canQueryMembers).toBe(false);
+    expect(cashierQueries.canQueryTaxComponents).toBe(false);
+    expect(cashierQueries.canQueryStations).toBe(false);
+    expect(cashierQueries.canQueryPaymentModes).toBe(true);
+    expect(cashierQueries.canQueryTables).toBe(true);
+
+    // Waiter -> skips Menu, Stations, Members, Tax
+    const waiterProfile = buildEmployeePermissionProfile({
+      userType: ["waiter", ...ROLE_MODULE_MAPPING.waiter],
+      userPermission: ROLE_DEFAULT_CRUD_MATRIX.waiter,
+      isOwner: false,
+    });
+    const waiterQueries = getChecklistQueryPermissions(waiterProfile);
+    expect(waiterQueries.canQueryMenus).toBe(false);
+    expect(waiterQueries.canQueryStations).toBe(false);
+    expect(waiterQueries.canQueryMembers).toBe(false);
+    expect(waiterQueries.canQueryTaxComponents).toBe(false);
+    expect(getEmployeeLandingPage(waiterProfile)).toBe("/orders");
+
+    // Chef -> KDS stations allowed, Menu/Members/Tax skipped
+    const chefProfile = buildEmployeePermissionProfile({
+      userType: ["chef", ...ROLE_MODULE_MAPPING.chef],
+      userPermission: ROLE_DEFAULT_CRUD_MATRIX.chef,
+      isOwner: false,
+    });
+    const chefQueries = getChecklistQueryPermissions(chefProfile);
+    expect(chefQueries.canQueryMenus).toBe(false);
+    expect(chefQueries.canQueryStations).toBe(true);
+    expect(chefQueries.canQueryMembers).toBe(false);
+    expect(chefQueries.canQueryTaxComponents).toBe(false);
+    expect(getEmployeeLandingPage(chefProfile)).toBe("/kds");
+
+    // Worker -> Workstation landing, Menu/Stations/Members/Tax skipped
+    const workerProfile = buildEmployeePermissionProfile({
+      userType: ["worker", ...ROLE_MODULE_MAPPING.worker],
+      userPermission: ROLE_DEFAULT_CRUD_MATRIX.worker,
+      isOwner: false,
+    });
+    const workerQueries = getChecklistQueryPermissions(workerProfile);
+    expect(workerQueries.canQueryMenus).toBe(false);
+    expect(workerQueries.canQueryStations).toBe(true);
+    expect(workerQueries.canQueryMembers).toBe(false);
+    expect(workerQueries.canQueryTaxComponents).toBe(false);
+    expect(getEmployeeLandingPage(workerProfile)).toBe("/workstation");
+
+    // Admin -> all checklist queries permitted
+    const adminProfile = buildEmployeePermissionProfile({
+      userType: ["admin"],
+      userPermission: ROLE_DEFAULT_CRUD_MATRIX.admin,
+      isOwner: true,
+    });
+    expect(getChecklistQueryPermissions(adminProfile)).toEqual({
+      canQueryMenus: true,
+      canQueryTables: true,
+      canQueryStations: true,
+      canQueryMembers: true,
+      canQueryPaymentModes: true,
+      canQueryTaxComponents: true,
+    });
+  });
+
+  test("14. Backend menu.listMenus still enforces Menu View permission across Store A (Cashier) and Store B (Admin)", async () => {
+    const t = convexTest(schema, modules);
+    const adminClerk = "user_multistore_owner";
+    const empClerk = "user_multistore_emp";
+
+    const storeA = await t.mutation(api.organizations.create, {
+      name: "Store A",
+      ownerClerkId: adminClerk,
+    });
+    const storeB = await t.mutation(api.organizations.create, {
+      name: "Store B",
+      ownerClerkId: adminClerk,
+    });
+
+    const asOwner = t.withIdentity({ subject: adminClerk });
+    const asEmployee = t.withIdentity({ subject: empClerk });
+
+    // Store A: Cashier (no menu permission)
+    await asOwner.mutation(api.organizationUsers.create, {
+      organizationId: storeA,
+      userId: empClerk,
+      status: "active",
+      userType: ["cashier", ...ROLE_MODULE_MAPPING.cashier],
+      userPermission: ROLE_DEFAULT_CRUD_MATRIX.cashier,
+    });
+
+    // Store B: Admin (full menu permission)
+    await asOwner.mutation(api.organizationUsers.create, {
+      organizationId: storeB,
+      userId: empClerk,
+      status: "active",
+      userType: ["admin"],
+      userPermission: ROLE_DEFAULT_CRUD_MATRIX.admin,
+    });
+
+    // Store A Cashier is rejected by backend requirePermission
+    await expect(
+      asEmployee.query(api.menu.listMenus, { organizationId: storeA })
+    ).rejects.toThrow("Forbidden. You do not have view permission for menu.");
+
+    // Store B Admin is allowed
+    const storeBMenus = await asEmployee.query(api.menu.listMenus, {
+      organizationId: storeB,
+    });
+    expect(Array.isArray(storeBMenus)).toBe(true);
   });
 });
