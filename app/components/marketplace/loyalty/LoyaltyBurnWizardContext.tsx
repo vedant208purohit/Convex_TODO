@@ -15,9 +15,7 @@ import { api } from "@/convex/_generated/api";
 
 export type BurnRewardCategory = "item_redemption" | "discount_reward";
 export type BurnItemSelectionMode =
-  | "specific_item"
-  | "from_category"
-  | "multi_choice_bundle";
+  "specific_item" | "from_category" | "multi_choice_bundle";
 export type BurnVisualAssetSource = "pos_item_photo" | "custom_banner";
 export type BurnDiscountMode = "percentage" | "flat";
 export type BurnDiscountScope = "entire_folio" | "specific_categories";
@@ -101,6 +99,10 @@ export interface LoyaltyBurnWizardState {
   timezone: string;
   availableDaysScope: BurnAvailableDaysScope;
   availableDays: string[];
+  shiftMode: "all_day" | "time_window";
+  shiftStartTime: string;
+  shiftEndTime: string;
+  totalClaimsUsed: number;
 
   // Meta
   currentStep: number;
@@ -170,6 +172,10 @@ export const INITIAL_BURN_WIZARD_STATE: LoyaltyBurnWizardState = {
   timezone: "Asia/Kolkata",
   availableDaysScope: "all",
   availableDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  shiftMode: "all_day",
+  shiftStartTime: "04:00 PM",
+  shiftEndTime: "07:00 PM",
+  totalClaimsUsed: 0,
 
   currentStep: 1,
   isSaving: false,
@@ -213,7 +219,10 @@ export function parseScheduleTimestamp(
   return Number.isFinite(ts) ? ts : undefined;
 }
 
-export function formatTimestampToDateInput(ts: number | undefined, fallback: string): string {
+export function formatTimestampToDateInput(
+  ts: number | undefined,
+  fallback: string,
+): string {
   if (typeof ts !== "number" || !Number.isFinite(ts)) return fallback;
   const dt = new Date(ts);
   const y = dt.getFullYear();
@@ -230,7 +239,10 @@ export function buildSaveDraftBurnPayload(
   },
 ) {
   const isDiscount = state.rewardCategory === "discount_reward";
-  const targetStep = Math.min(6, Math.max(1, options?.stepNumber ?? state.currentStep));
+  const targetStep = Math.min(
+    6,
+    Math.max(1, options?.stepNumber ?? state.currentStep),
+  );
   const numericPoints = Math.max(
     1,
     Number.isFinite(Number(state.pointsCost)) ? Number(state.pointsCost) : 250,
@@ -261,7 +273,8 @@ export function buildSaveDraftBurnPayload(
       ? {
           discountMode: state.discountMode,
           discountValue: numericDiscountValue,
-          hasMaxCap: state.discountMode === "percentage" ? state.hasMaxCap : false,
+          hasMaxCap:
+            state.discountMode === "percentage" ? state.hasMaxCap : false,
           maxDiscountCap:
             state.discountMode === "percentage" && state.hasMaxCap
               ? numericMaxCap
@@ -316,6 +329,9 @@ export function buildSaveDraftBurnPayload(
       verificationModes: state.verificationModes,
       availableDaysScope: state.availableDaysScope,
       availableDays: state.availableDays,
+      shiftMode: state.shiftMode,
+      shiftStartTime: state.shiftStartTime,
+      shiftEndTime: state.shiftEndTime,
       scheduleMode: state.scheduleMode,
       startDate: state.startDate,
       endDate: state.endDate,
@@ -361,7 +377,9 @@ export function mergeBurnDocIntoState(
     passTheme: doc.passTheme ?? prev.passTheme,
     rewardCategory: doc.rewardCategory ?? prev.rewardCategory,
     itemSelectionMode: doc.itemSelectionMode ?? prev.itemSelectionMode,
-    selectedItemIds: Array.isArray(doc.selectedItemIds) ? doc.selectedItemIds : [],
+    selectedItemIds: Array.isArray(doc.selectedItemIds)
+      ? doc.selectedItemIds
+      : [],
     selectedCategoryNames: Array.isArray(doc.selectedCategoryNames)
       ? doc.selectedCategoryNames
       : [],
@@ -407,8 +425,7 @@ export function mergeBurnDocIntoState(
       typeof doc.maxTotalClaims === "number"
         ? doc.maxTotalClaims
         : prev.maxTotalClaims,
-    resetCadence:
-      (doc.resetCadence as BurnResetCadence) ?? prev.resetCadence,
+    resetCadence: (doc.resetCadence as BurnResetCadence) ?? prev.resetCadence,
     perCustomerLimit: lim.perCustomerLimit ?? prev.perCustomerLimit,
     perOrderLimit: lim.perOrderLimit ?? prev.perOrderLimit,
     excludeAlcohol:
@@ -427,6 +444,13 @@ export function mergeBurnDocIntoState(
     availableDays: Array.isArray(lim.availableDays)
       ? lim.availableDays
       : prev.availableDays,
+    shiftMode: lim.shiftMode === "time_window" ? "time_window" : "all_day",
+    shiftStartTime: lim.shiftStartTime ?? prev.shiftStartTime,
+    shiftEndTime: lim.shiftEndTime ?? prev.shiftEndTime,
+    totalClaimsUsed:
+      typeof doc.totalClaimsUsed === "number"
+        ? doc.totalClaimsUsed
+        : prev.totalClaimsUsed,
     scheduleMode: lim.scheduleMode ?? (hasStartTs ? "scheduled" : "immediate"),
     startDate: formatTimestampToDateInput(
       doc.scheduledStartAt,
@@ -473,7 +497,10 @@ export function LoyaltyBurnWizardProvider({
       return INITIAL_BURN_WIZARD_STATE;
     }
     if (activeRewardFromDb) {
-      return mergeBurnDocIntoState(INITIAL_BURN_WIZARD_STATE, activeRewardFromDb);
+      return mergeBurnDocIntoState(
+        INITIAL_BURN_WIZARD_STATE,
+        activeRewardFromDb,
+      );
     }
     if (typeof window !== "undefined") {
       try {
@@ -532,24 +559,29 @@ export function LoyaltyBurnWizardProvider({
     }
   }, [state]);
 
-  const updateState = useCallback((updates: Partial<LoyaltyBurnWizardState>) => {
-    setState((prev) => {
-      const next = { ...prev, ...updates };
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.setItem(BURN_LOCAL_STORAGE_KEY, JSON.stringify(next));
-        } catch {}
-      }
-      return next;
-    });
-  }, []);
+  const updateState = useCallback(
+    (updates: Partial<LoyaltyBurnWizardState>) => {
+      setState((prev) => {
+        const next = { ...prev, ...updates };
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(BURN_LOCAL_STORAGE_KEY, JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const getStepUrl = useCallback(
     (step: number, overrideRewardId?: string | null) => {
       const targetId =
         overrideRewardId !== undefined
           ? overrideRewardId
-          : (rewardIdParam && rewardIdParam.length > 10 ? rewardIdParam : null) ||
+          : (rewardIdParam && rewardIdParam.length > 10
+              ? rewardIdParam
+              : null) ||
             activeRewardIdRef.current ||
             activeRewardId;
       return targetId && targetId.length > 10
@@ -622,7 +654,12 @@ export function LoyaltyBurnWizardProvider({
     } finally {
       setState((prev) => ({ ...prev, isActivating: false }));
     }
-  }, [activateBurnMutation, activeRewardId, saveDraftToBackend, state.pointsCost]);
+  }, [
+    activateBurnMutation,
+    activeRewardId,
+    saveDraftToBackend,
+    state.pointsCost,
+  ]);
 
   const resetState = useCallback(() => {
     activeRewardIdRef.current = null;
@@ -655,7 +692,8 @@ export function useLoyaltyBurnWizard() {
     return {
       state: INITIAL_BURN_WIZARD_STATE,
       activeRewardId: null,
-      getStepUrl: (step: number) => `/marketplace/loyalty/rewards/create?step=${step}`,
+      getStepUrl: (step: number) =>
+        `/marketplace/loyalty/rewards/create?step=${step}`,
       updateState: () => {},
       saveDraftToBackend: async () => null,
       activateBurnToBackend: async () => ({ success: false }),

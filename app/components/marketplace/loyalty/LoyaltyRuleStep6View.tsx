@@ -905,11 +905,7 @@ export function LoyaltyRuleStep6View() {
                   verified
                 </span>
                 <span>
-                  {isActivating
-                    ? "Activating..."
-                    : scheduleType === "immediate"
-                      ? "Activate Rule Now"
-                      : "Schedule for Later"}
+                  {isActivating ? "Publishing..." : "Publish"}
                 </span>
               </button>
             </div>
@@ -992,32 +988,6 @@ export function LoyaltyRuleStep6View() {
                 QR menus on start date.
               </p>
             </div>
-
-            {/* Decorative Image */}
-            <div className="relative rounded-xl overflow-hidden h-28 bg-[#0c0a09] border border-[#e7e5e4]">
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent flex items-end p-3.5">
-                <span className="text-[10px] uppercase font-bold tracking-wider text-white">
-                  Restaurant Rewards
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Tips Card */}
-          <div className="p-3.5 rounded-xl bg-white shadow-xs border border-[#e7e5e4] flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-[#0c0a09] text-[18px] shrink-0 mt-0.5">
-              info
-            </span>
-            <p className="text-[11px] text-[#5e5e5e] leading-relaxed">
-              Need to make changes later? You can edit this offer anytime under{" "}
-              <Link
-                href="/marketplace/loyalty"
-                className="text-[#0c0a09] font-bold underline"
-              >
-                Loyalty &gt; Scheduled Offers
-              </Link>
-              .
-            </p>
           </div>
         </div>
       </div>

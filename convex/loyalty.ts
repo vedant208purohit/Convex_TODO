@@ -1363,10 +1363,651 @@ async function collectRuleAndCustomerLedgerUsage(
   };
 }
 
+function normalizeVoucherCode(raw: string): string {
+  return (raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/^PREST[-_\s]*/i, "")
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+function isAlcoholBurnCategory(catName?: string): boolean {
+  const n = (catName || "").toLowerCase();
+  return (
+    n.includes("alcohol") ||
+    n.includes("bar") ||
+    n.includes("liquor") ||
+    n.includes("wine") ||
+    n.includes("beer") ||
+    n.includes("cocktail") ||
+    n.includes("spirits")
+  );
+}
+
+function isBurnRewardInScheduleAndShift(
+  reward: Doc<"loyalty_burn_rewards">,
+  nowMs: number,
+  orgTz?: string
+): boolean {
+  const lim = (reward.limits as Record<string, any>) || {};
+  const tz = resolveIanaTimeZone(lim.timezone, orgTz);
+  const clock = getLocalClockParts(nowMs, tz);
+
+  if (Array.isArray(lim.availableDays) && lim.availableDays.length > 0) {
+    const allowedDays = lim.availableDays.map((d: string) =>
+      String(d).toLowerCase().slice(0, 3)
+    );
+    if (!allowedDays.includes(clock.weekday)) {
+      return false;
+    }
+  }
+
+  if (lim.shiftMode === "time_window") {
+    const startMin = parseClockMinutes(lim.shiftStartTime);
+    const endMin = parseClockMinutes(lim.shiftEndTime);
+    if (startMin !== null && endMin !== null) {
+      if (startMin <= endMin) {
+        if (clock.minutesOfDay < startMin || clock.minutesOfDay > endMin) {
+          return false;
+        }
+      } else {
+        if (clock.minutesOfDay < startMin && clock.minutesOfDay > endMin) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
+function isBurnRewardChannelAndOrderEligible(
+  reward: Doc<"loyalty_burn_rewards">,
+  channel?: "cashier" | "qr" | "online",
+  orderType?: string
+): boolean {
+  const lim = (reward.limits as Record<string, any>) || {};
+  if (channel && lim.claimChannels) {
+    const isQrOrOnline = channel === "qr" || channel === "online";
+    if (isQrOrOnline && lim.claimChannels.qr === false) return false;
+    if (channel === "cashier" && lim.claimChannels.cashier === false) return false;
+  }
+
+  if (orderType && lim.orderTypes) {
+    const normalized = orderType.toLowerCase();
+    if (normalized.includes("dine") && lim.orderTypes.dine_in === false) return false;
+    if (
+      (normalized.includes("take") || normalized.includes("pickup")) &&
+      lim.orderTypes.takeaway === false
+    ) {
+      return false;
+    }
+    if (normalized.includes("deliver") && lim.orderTypes.delivery === false) return false;
+  }
+
+  return true;
+}
+
+function isBurnRewardAudienceEligible(
+  reward: Doc<"loyalty_burn_rewards">,
+  params: {
+    cleanPhone: string;
+    memberTier?: string | null;
+    hasPriorEarnedOrders: boolean;
+    allowGuestPreview?: boolean;
+  }
+): boolean {
+  const segment = reward.audienceSegment || "all";
+  const lim = (reward.limits as Record<string, any>) || {};
+  if (segment === "all" || segment === "loyalty_members") {
+    return params.allowGuestPreview ? true : Boolean(params.cleanPhone);
+  }
+  if (!params.cleanPhone) return false;
+  if (segment === "first_time") {
+    return !params.hasPriorEarnedOrders;
+  }
+  if (segment === "returning") {
+    return params.hasPriorEarnedOrders;
+  }
+  if (segment === "vip_tiers") {
+    const allowed = Array.isArray(lim.allowedTiers)
+      ? lim.allowedTiers.map((t: string) => String(t).toLowerCase())
+      : [];
+    const memberTierLower = (params.memberTier || "").toLowerCase();
+    return Boolean(memberTierLower && allowed.includes(memberTierLower));
+  }
+  if (segment === "selected_custom") {
+    const phones = Array.isArray(lim.selectedCustomerPhones)
+      ? lim.selectedCustomerPhones.map((p: string) => normalizePhoneKey(String(p)))
+      : [];
+    return phones.includes(params.cleanPhone);
+  }
+  return true;
+}
+
+function getCadencePeriodStartMs(
+  cadence: string | undefined,
+  nowMs: number,
+  tz: string
+): number {
+  if (!cadence || cadence === "never") return 0;
+  const parts = getZonedDateParts(nowMs, tz);
+  if (cadence === "daily") {
+    return resolveZonedMidnightMs(parts.year, parts.month, parts.day, tz);
+  }
+  if (cadence === "weekly") {
+    const localMid = resolveZonedMidnightMs(parts.year, parts.month, parts.day, tz);
+    return localMid - 6 * 24 * 60 * 60 * 1000;
+  }
+  if (cadence === "monthly") {
+    return resolveZonedMidnightMs(parts.year, parts.month, 1, tz);
+  }
+  return 0;
+}
+
+async function computeBurnRewardCartBenefit(
+  ctx: QueryCtx | MutationCtx,
+  reward: Doc<"loyalty_burn_rewards">,
+  params: {
+    subtotalRupees: number;
+    resolvedCartItems?: Array<{
+      itemId: string;
+      categoryName?: string;
+      lineTotalPaise: number;
+    }>;
+  }
+): Promise<{
+  estimatedDiscountRupees: number;
+  estimatedDiscountPaise: number;
+  isCartSatisfied: boolean;
+  cartHint?: string;
+}> {
+  const lim = (reward.limits as Record<string, any>) || {};
+  const excludeAlcohol = lim.excludeAlcohol !== false;
+  const items = params.resolvedCartItems || [];
+  const hasCartSnapshot = items.length > 0;
+
+  if (reward.rewardCategory === "discount_reward") {
+    const minSpend = Math.max(0, Number(reward.minSpendAmount) || 0);
+    if (params.subtotalRupees > 0 && params.subtotalRupees < minSpend) {
+      return {
+        estimatedDiscountRupees: 0,
+        estimatedDiscountPaise: 0,
+        isCartSatisfied: false,
+        cartHint: `Min spend ₹${minSpend.toLocaleString()} required`,
+      };
+    }
+
+    let eligibleRupees = params.subtotalRupees;
+    if (hasCartSnapshot) {
+      const catWhitelist = Array.isArray(reward.eligibleCategories)
+        ? reward.eligibleCategories.map((c) => c.trim().toLowerCase())
+        : [];
+      const matchingItems = items.filter((it) => {
+        if (excludeAlcohol && isAlcoholBurnCategory(it.categoryName)) return false;
+        if (reward.discountScope === "specific_categories" && catWhitelist.length > 0) {
+          return catWhitelist.includes((it.categoryName || "").trim().toLowerCase());
+        }
+        return true;
+      });
+      eligibleRupees =
+        matchingItems.reduce((s, it) => s + Math.max(0, it.lineTotalPaise), 0) / 100;
+      if (eligibleRupees <= 0) {
+        return {
+          estimatedDiscountRupees: 0,
+          estimatedDiscountPaise: 0,
+          isCartSatisfied: false,
+          cartHint: "No eligible non-excluded items in cart",
+        };
+      }
+    }
+
+    let rawDiscount = 0;
+    if (reward.discountMode === "flat") {
+      rawDiscount = Math.min(eligibleRupees, Math.max(0, Number(reward.discountValue) || 0));
+    } else {
+      const pct = Math.max(0, Math.min(100, Number(reward.discountValue) || 0));
+      rawDiscount = (eligibleRupees * pct) / 100;
+      if (reward.hasMaxCap && Number(reward.maxDiscountCap) > 0) {
+        rawDiscount = Math.min(rawDiscount, Number(reward.maxDiscountCap));
+      }
+      rawDiscount = Math.min(rawDiscount, eligibleRupees);
+    }
+
+    const rounded = Math.round(rawDiscount * 100) / 100;
+    return {
+      estimatedDiscountRupees: rounded,
+      estimatedDiscountPaise: Math.round(rounded * 100),
+      isCartSatisfied: true,
+    };
+  }
+
+  // Item Redemption
+  const selectedIds = Array.isArray(reward.selectedItemIds) ? reward.selectedItemIds : [];
+  const selectedCats = Array.isArray(reward.selectedCategoryNames)
+    ? reward.selectedCategoryNames.map((c) => c.trim().toLowerCase())
+    : [];
+
+  if (hasCartSnapshot) {
+    const qualifying = items.filter((it) => {
+      if (excludeAlcohol && isAlcoholBurnCategory(it.categoryName)) return false;
+      if (reward.itemSelectionMode === "from_category") {
+        return selectedCats.includes((it.categoryName || "").trim().toLowerCase());
+      }
+      return selectedIds.includes(String(it.itemId));
+    });
+
+    if (qualifying.length > 0) {
+      const pickCount =
+        reward.itemSelectionMode === "multi_choice_bundle"
+          ? Math.max(1, Number(reward.bundlePickCount) || 1)
+          : 1;
+      const sortedPaise = qualifying
+        .map((q) => Math.max(0, q.lineTotalPaise))
+        .sort((a, b) => b - a);
+      const discPaise = sortedPaise
+        .slice(0, pickCount)
+        .reduce((sum, p) => sum + p, 0);
+      return {
+        estimatedDiscountRupees: Math.round((discPaise / 100) * 100) / 100,
+        estimatedDiscountPaise: discPaise,
+        isCartSatisfied: true,
+      };
+    }
+
+    // Still resolve menu item base value so Cashier / Customer knows how much the item saves
+    let fallbackPaise = 0;
+    for (const idStr of selectedIds) {
+      try {
+        const doc: any = await ctx.db.get(idStr as any);
+        if (doc?.price !== undefined) {
+          const unitRupees = Number(doc.price) || 0;
+          fallbackPaise = Math.max(fallbackPaise, Math.round(unitRupees * 100));
+        }
+      } catch {}
+    }
+    return {
+      estimatedDiscountRupees: Math.round((fallbackPaise / 100) * 100) / 100,
+      estimatedDiscountPaise: fallbackPaise,
+      isCartSatisfied: false,
+      cartHint: "Add eligible item to cart to apply",
+    };
+  }
+
+  let catalogPaise = 0;
+  for (const idStr of selectedIds) {
+    try {
+      const doc: any = await ctx.db.get(idStr as any);
+      if (doc?.price !== undefined) {
+        const unitRupees = Number(doc.price) || 0;
+        catalogPaise = Math.max(catalogPaise, Math.round(unitRupees * 100));
+      }
+    } catch {}
+  }
+  return {
+    estimatedDiscountRupees: Math.round((catalogPaise / 100) * 100) / 100,
+    estimatedDiscountPaise: catalogPaise,
+    isCartSatisfied: true,
+  };
+}
+
+function generateSecureVoucherCode(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let suffix = "";
+  for (let i = 0; i < 4; i++) {
+    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return `RW${suffix}`;
+}
+
+function computeVoucherExpiryMs(
+  claimValidityDays: number | string | undefined,
+  nowMs: number,
+  orgTz: string
+): number {
+  const tz = resolveIanaTimeZone(undefined, orgTz);
+  if (claimValidityDays === "same_day") {
+    const p = getZonedDateParts(nowMs, tz);
+    return resolveZonedMidnightMs(p.year, p.month, p.day, tz) + 24 * 60 * 60 * 1000 - 1;
+  }
+  const days = Math.max(1, Number(claimValidityDays) || 7);
+  return nowMs + days * 24 * 60 * 60 * 1000;
+}
+
+async function autoPauseBurnRewardIfDepleted(
+  ctx: MutationCtx,
+  orgId: Id<"organizations">,
+  rewardId: Id<"loyalty_burn_rewards">,
+  nowMs: number
+) {
+  const reward = await ctx.db.get(rewardId);
+  if (
+    !reward ||
+    String(reward.organizationId) !== String(orgId) ||
+    reward.status !== "active" ||
+    reward.unlimitedClaims !== false ||
+    !reward.maxTotalClaims ||
+    reward.maxTotalClaims <= 0
+  ) {
+    return;
+  }
+
+  const vouchers = await ctx.db
+    .query("loyalty_burn_vouchers")
+    .withIndex("by_reward", (q) => q.eq("rewardId", rewardId))
+    .collect();
+  const voucherClaimsCount = vouchers.filter(
+    (v) => v.status === "claimed" || v.status === "redeemed"
+  ).length;
+
+  const ledgerEntries = await ctx.db
+    .query("loyalty_ledger")
+    .withIndex("by_burn_reward", (q) => q.eq("burnRewardId", rewardId))
+    .collect();
+  const netBurns = await computeNetBurnEntries(ctx, ledgerEntries);
+  const unvoucheredBurnsCount = netBurns.filter(
+    (b) => b.entry.burnVoucherId === undefined
+  ).length;
+
+  if (voucherClaimsCount + unvoucheredBurnsCount >= reward.maxTotalClaims) {
+    await ctx.db.patch(rewardId, {
+      status: "paused",
+      updatedAt: nowMs,
+    });
+  }
+}
+
+async function countBurnRewardClaimsAndCustomerUsage(
+  ctx: QueryCtx | MutationCtx,
+  orgId: Id<"organizations">,
+  reward: Doc<"loyalty_burn_rewards">,
+  cleanPhone: string,
+  nowMs: number,
+  orgTz: string
+): Promise<{
+  totalRewardClaims: number;
+  customerPeriodClaims: number;
+}> {
+  const vouchers = await ctx.db
+    .query("loyalty_burn_vouchers")
+    .withIndex("by_reward", (q) => q.eq("rewardId", reward._id))
+    .collect();
+  const activeVouchers = vouchers.filter(
+    (v) => v.status === "claimed" || v.status === "redeemed"
+  );
+
+  const ledgerEntries = await ctx.db
+    .query("loyalty_ledger")
+    .withIndex("by_burn_reward", (q) => q.eq("burnRewardId", reward._id))
+    .collect();
+  const netBurns = await computeNetBurnEntries(ctx, ledgerEntries);
+  const unvoucheredBurns = netBurns.filter((b) => b.entry.burnVoucherId === undefined);
+
+  const totalRewardClaims = activeVouchers.length + unvoucheredBurns.length;
+
+  const periodStartMs = getCadencePeriodStartMs(reward.resetCadence, nowMs, orgTz);
+  let customerPeriodClaims = 0;
+  for (const v of activeVouchers) {
+    if (
+      normalizePhoneKey(v.phone) === cleanPhone &&
+      v.claimedAt >= periodStartMs &&
+      v.claimedAt <= nowMs
+    ) {
+      customerPeriodClaims += 1;
+    }
+  }
+  for (const b of unvoucheredBurns) {
+    if (
+      normalizePhoneKey(b.entry.phone) === cleanPhone &&
+      b.entry.createdAt >= periodStartMs &&
+      b.entry.createdAt <= nowMs
+    ) {
+      customerPeriodClaims += 1;
+    }
+  }
+
+  return { totalRewardClaims, customerPeriodClaims };
+}
+
+async function evaluateOrgBurnRewardsForMember(
+  ctx: QueryCtx | MutationCtx,
+  params: {
+    orgId: Id<"organizations">;
+    orgTz?: string;
+    cleanPhone: string;
+    allowGuestPreview?: boolean;
+    memberDoc: Doc<"loyalty_members"> | null;
+    hasPriorEarnedOrders: boolean;
+    currentBalance: number;
+    subtotalRupees: number;
+    channel?: "cashier" | "qr" | "online";
+    orderType?: string;
+    resolvedCartItems?: Array<{
+      itemId: string;
+      categoryName?: string;
+      lineTotalPaise: number;
+    }>;
+    nowMs: number;
+  }
+) {
+  const tz = resolveIanaTimeZone(undefined, params.orgTz);
+  const [allBurnRewards, memberVouchersRaw] = await Promise.all([
+    ctx.db
+      .query("loyalty_burn_rewards")
+      .withIndex("by_org", (q) => q.eq("organizationId", params.orgId))
+      .collect(),
+    params.cleanPhone
+      ? ctx.db
+          .query("loyalty_burn_vouchers")
+          .withIndex("by_org_and_phone", (q) =>
+            q.eq("organizationId", params.orgId).eq("phone", params.cleanPhone)
+          )
+          .collect()
+      : Promise.resolve([]),
+  ]);
+
+  const activeBurnRewards = allBurnRewards.filter(
+    (r) => resolveEffectiveBurnRewardStatus(r, params.nowMs) === "active"
+  );
+
+  const evaluatedRewards: Array<{
+    rewardId: Id<"loyalty_burn_rewards">;
+    title: string;
+    description: string;
+    badgeLabel?: string;
+    passTheme: string;
+    rewardCategory: "item_redemption" | "discount_reward";
+    itemSelectionMode?: string;
+    pointsCost: number;
+    pointsNeeded: number;
+    isClaimable: boolean;
+    lockReason?: string;
+    isCartSatisfied: boolean;
+    cartHint?: string;
+    estimatedDiscountRupees: number;
+    estimatedDiscountPaise: number;
+    requiresOtp: boolean;
+    excludeAlcohol: boolean;
+    allowStackingWithEarn: boolean;
+    claimValidityDays: number | "same_day";
+    customAssetUrl?: string;
+  }> = [];
+
+  for (const reward of activeBurnRewards) {
+    if (
+      !isBurnRewardChannelAndOrderEligible(reward, params.channel, params.orderType)
+    ) {
+      continue;
+    }
+    if (!isBurnRewardInScheduleAndShift(reward, params.nowMs, tz)) {
+      continue;
+    }
+    if (
+      !isBurnRewardAudienceEligible(reward, {
+        cleanPhone: params.cleanPhone,
+        memberTier: params.memberDoc?.tier,
+        hasPriorEarnedOrders: params.hasPriorEarnedOrders,
+        allowGuestPreview: params.allowGuestPreview,
+      })
+    ) {
+      continue;
+    }
+
+    const lim = (reward.limits as Record<string, any>) || {};
+    const { totalRewardClaims, customerPeriodClaims } =
+      await countBurnRewardClaimsAndCustomerUsage(
+        ctx,
+        params.orgId,
+        reward,
+        params.cleanPhone,
+        params.nowMs,
+        tz
+      );
+
+    if (
+      reward.unlimitedClaims === false &&
+      typeof reward.maxTotalClaims === "number" &&
+      totalRewardClaims >= reward.maxTotalClaims
+    ) {
+      continue;
+    }
+
+    const perCust = lim.perCustomerLimit;
+    if (
+      perCust !== undefined &&
+      perCust !== "unlimited" &&
+      Number(perCust) > 0 &&
+      customerPeriodClaims >= Number(perCust)
+    ) {
+      continue;
+    }
+
+    const pointsCost = Math.max(1, Number(reward.pointsCost) || 1);
+    const pointsNeeded = Math.max(0, pointsCost - params.currentBalance);
+    const benefit = await computeBurnRewardCartBenefit(ctx, reward, {
+      subtotalRupees: params.subtotalRupees,
+      resolvedCartItems: params.resolvedCartItems,
+    });
+
+    let isClaimable = pointsNeeded === 0 && benefit.isCartSatisfied;
+    let lockReason: string | undefined;
+    if (pointsNeeded > 0) {
+      isClaimable = false;
+      lockReason = `Need ${pointsNeeded.toLocaleString()} more pts`;
+    } else if (!benefit.isCartSatisfied) {
+      isClaimable = false;
+      lockReason = benefit.cartHint;
+    }
+
+    evaluatedRewards.push({
+      rewardId: reward._id,
+      title: reward.title,
+      description: reward.description || "",
+      badgeLabel: reward.badgeLabel,
+      passTheme: reward.passTheme || "noir",
+      rewardCategory: reward.rewardCategory,
+      itemSelectionMode: reward.itemSelectionMode,
+      pointsCost,
+      pointsNeeded,
+      isClaimable,
+      lockReason,
+      isCartSatisfied: benefit.isCartSatisfied,
+      cartHint: benefit.cartHint,
+      estimatedDiscountRupees: benefit.estimatedDiscountRupees,
+      estimatedDiscountPaise: benefit.estimatedDiscountPaise,
+      requiresOtp: lim.verificationModes?.mobile_otp !== false,
+      excludeAlcohol: lim.excludeAlcohol !== false,
+      allowStackingWithEarn: lim.allowStackingWithEarn !== false,
+      claimValidityDays: lim.claimValidityDays ?? 7,
+      customAssetUrl: reward.customAssetUrl,
+    });
+  }
+
+  evaluatedRewards.sort((a, b) => {
+    if (a.isClaimable !== b.isClaimable) return a.isClaimable ? -1 : 1;
+    return a.pointsCost - b.pointsCost;
+  });
+
+  const rewardById = new Map(allBurnRewards.map((r) => [String(r._id), r]));
+  const claimedVouchers: Array<{
+    voucherId: Id<"loyalty_burn_vouchers">;
+    voucherCode: string;
+    rewardId: Id<"loyalty_burn_rewards">;
+    rewardTitle: string;
+    rewardCategory: "item_redemption" | "discount_reward";
+    pointsBurned: number;
+    estimatedDiscountRupees: number;
+    estimatedDiscountPaise: number;
+    isCartSatisfied: boolean;
+    cartHint?: string;
+    expiresAt: number;
+    claimChannel: "qr" | "cashier";
+  }> = [];
+
+  for (const v of memberVouchersRaw) {
+    if (v.status !== "claimed" || v.expiresAt < params.nowMs) continue;
+    const reward = rewardById.get(String(v.rewardId));
+    if (!reward) continue;
+    const benefit = await computeBurnRewardCartBenefit(ctx, reward, {
+      subtotalRupees: params.subtotalRupees,
+      resolvedCartItems: params.resolvedCartItems,
+    });
+    claimedVouchers.push({
+      voucherId: v._id,
+      voucherCode: v.voucherCode,
+      rewardId: v.rewardId,
+      rewardTitle: v.rewardTitle,
+      rewardCategory: v.rewardCategory,
+      pointsBurned: v.pointsBurned,
+      estimatedDiscountRupees: benefit.estimatedDiscountRupees,
+      estimatedDiscountPaise: benefit.estimatedDiscountPaise,
+      isCartSatisfied: benefit.isCartSatisfied,
+      cartHint: benefit.cartHint,
+      expiresAt: v.expiresAt,
+      claimChannel: v.claimChannel,
+    });
+  }
+
+  return {
+    activeBurnRewardsCount: activeBurnRewards.length,
+    burnRewards: evaluatedRewards,
+    claimedVouchers,
+  };
+}
+
+type OrderChannelType =
+  | "DineIn"
+  | "TakeAway"
+  | "ScheduledPickup"
+  | "Delivery"
+  | "ScheduledDelivery"
+  | "POS";
+
+function isChannelEnabled(
+  configSettings: any,
+  orderType?: OrderChannelType
+): boolean {
+  const channels = configSettings?.channels;
+  if (!channels) return true;
+  switch (orderType) {
+    case "DineIn":
+      return channels.tableQr !== false;
+    case "TakeAway":
+    case "ScheduledPickup":
+      return channels.takeaway !== false;
+    case "Delivery":
+    case "ScheduledDelivery":
+      return channels.delivery !== false;
+    case "POS":
+    default:
+      return channels.pos !== false;
+  }
+}
+
 export const getMemberLoyaltyCheckoutDetails = query({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
-    phone: v.string(),
+    phone: v.optional(v.string()),
     subtotalPaise: v.number(),
     orderType: v.optional(v.string()),
     channel: v.optional(v.union(v.literal("cashier"), v.literal("qr"), v.literal("online"))),
@@ -1376,6 +2017,7 @@ export const getMemberLoyaltyCheckoutDetails = query({
     serviceChargePaise: v.optional(v.number()),
     packagingFeePaise: v.optional(v.number()),
     hasDiscountApplied: v.optional(v.boolean()),
+    nowMs: v.optional(v.number()),
     cartItems: v.optional(
       v.array(
         v.object({
@@ -1388,9 +2030,21 @@ export const getMemberLoyaltyCheckoutDetails = query({
   },
   handler: async (ctx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
-    const cleanPhone = normalizePhoneKey(args.phone);
-    if (!cleanPhone || cleanPhone.length < 7) {
-      return { isLoyaltyActive: false, reason: "Invalid phone number" };
+    const rawPhone = (args.phone || "").trim();
+    const cleanPhone = rawPhone ? normalizePhoneKey(rawPhone) : "";
+    const hasValidPhone = cleanPhone.length >= 7;
+    const effectiveChannel =
+      args.channel ||
+      (args.orderType === "DineIn"
+        ? "qr"
+        : args.orderType === "TakeAway" ||
+            args.orderType === "ScheduledPickup" ||
+            args.orderType === "Delivery" ||
+            args.orderType === "ScheduledDelivery"
+          ? "online"
+          : "cashier");
+    if (!hasValidPhone && effectiveChannel === "cashier") {
+      return { isLoyaltyActive: false, hasValidPhone: false, reason: "Invalid phone number" };
     }
 
     // 1. Check if Loyalty App is installed and active
@@ -1413,17 +2067,23 @@ export const getMemberLoyaltyCheckoutDetails = query({
       return { isLoyaltyActive: false, reason: "Loyalty program not active" };
     }
 
-    // 1.5 Strict POS Cashier & Active Offer Gating:
-    // Show loyalty in Cashier ONLY if Rewards is installed, Cart/POS redemption is enabled, POS channel is enabled & >=1 earning rule is active
+    // 1.5 Strict POS Cashier & Per-Order-Channel Gating
     const configSettings = installation?.configuration?.loyaltyRedemptionSettings;
     if (configSettings?.allowRedemptionInCart === false) {
       return { isLoyaltyActive: false, reason: "Points redemption in cart & POS is disabled" };
     }
-    if (configSettings?.channels?.pos === false) {
-      return { isLoyaltyActive: false, reason: "Loyalty disabled for POS cashier" };
+    const effectiveOrderChannel: OrderChannelType =
+      (args.orderType as OrderChannelType) ||
+      (effectiveChannel === "qr"
+        ? "DineIn"
+        : effectiveChannel === "online"
+          ? "TakeAway"
+          : "POS");
+    if (!isChannelEnabled(configSettings, effectiveOrderChannel)) {
+      return { isLoyaltyActive: false, reason: "Loyalty disabled for this ordering channel" };
     }
 
-    const nowMs = Date.now();
+    const nowMs = args.nowMs ?? Date.now();
     const orgTz = (org as any)?.organizationTimeZone;
     const allOrgRules = await ctx.db
       .query("loyalty_rules")
@@ -1435,24 +2095,62 @@ export const getMemberLoyaltyCheckoutDetails = query({
       (r) => resolveEffectiveRuleStatus(r, nowMs, orgTz) === "active"
     );
 
-    if (activeRulesRaw.length === 0) {
-      return { isLoyaltyActive: false, reason: "No active loyalty earning offers" };
-    }
+    const resolvedCartItems = await resolveCartItemsCategories(ctx, args.cartItems);
 
-    // Evaluate all active rules and sum points from every qualifying offer (stacking allowed)
+    // 2. Fetch member balance (new members / guests start at 0 points)
+    const memberDoc = hasValidPhone
+      ? await ctx.db
+          .query("loyalty_members")
+          .withIndex("by_org_and_phone", (q) =>
+            q.eq("organizationId", org._id).eq("phone", cleanPhone)
+          )
+          .first()
+      : null;
+
+    const currentBalance = memberDoc ? memberDoc.currentBalance : 0;
+
+    // Pre-check earning rules & active burn rewards
     const activeRules = [...activeRulesRaw].sort(
       (a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0),
     );
+    const usage = hasValidPhone
+      ? await collectRuleAndCustomerLedgerUsage(
+          ctx,
+          org._id,
+          activeRules,
+          cleanPhone,
+          nowMs,
+          orgTz
+        )
+      : {
+          hasPriorEarnedLedger: false,
+          ruleOrderCounts: new Map<string, number>(),
+          rulePointsSums: new Map<string, number>(),
+          custRuleTotalCounts: new Map<string, number>(),
+          custRuleTodayCounts: new Map<string, number>(),
+        };
 
-    // 2. Fetch member balance (new members start at 0 points)
-    const memberDoc = await ctx.db
-      .query("loyalty_members")
-      .withIndex("by_org_and_phone", (q) =>
-        q.eq("organizationId", org._id).eq("phone", cleanPhone)
-      )
-      .first();
+    const subtotalRupees = args.subtotalPaise / 100;
 
-    const currentBalance = memberDoc ? memberDoc.currentBalance : 0;
+    const orgBurnEval = await evaluateOrgBurnRewardsForMember(ctx, {
+      orgId: org._id,
+      orgTz,
+      cleanPhone,
+      allowGuestPreview: !hasValidPhone,
+      memberDoc,
+      hasPriorEarnedOrders:
+        usage.hasPriorEarnedLedger || Boolean(memberDoc && memberDoc.totalEarned > 0),
+      currentBalance,
+      subtotalRupees,
+      channel: effectiveChannel,
+      orderType: args.orderType,
+      resolvedCartItems,
+      nowMs,
+    });
+
+    if (activeRulesRaw.length === 0 && orgBurnEval.activeBurnRewardsCount === 0) {
+      return { isLoyaltyActive: false, reason: "No active loyalty earning offers" };
+    }
 
     // 3. Resolve Redemption Policy (Section 5 minSpend removed — order value rules live in Steps 1-6)
     const pointsAmount = configSettings?.ratio?.pointsAmount || 10;
@@ -1469,8 +2167,6 @@ export const getMemberLoyaltyCheckoutDetails = query({
       { min: 5000, max: 999999, percent: 35 },
     ];
     const flatPercent = configSettings?.orderCap?.flatPercent || 20;
-
-    const subtotalRupees = args.subtotalPaise / 100;
 
     let maxPercent = flatPercent;
     if (orderCapMode === "tiered") {
@@ -1493,10 +2189,12 @@ export const getMemberLoyaltyCheckoutDetails = query({
     }
 
     const hasEnoughPoints = currentBalance >= minPointsThreshold;
-    const isEligible = hasEnoughPoints && subtotalRupees > 0;
+    const isEligible = hasValidPhone && hasEnoughPoints && subtotalRupees > 0;
 
     let reasonIfNotEligible = "";
-    if (!hasEnoughPoints) {
+    if (!hasValidPhone) {
+      reasonIfNotEligible = "Verify mobile number to redeem points";
+    } else if (!hasEnoughPoints) {
       reasonIfNotEligible = `Minimum ${minPointsThreshold} points required to redeem`;
     }
 
@@ -1514,16 +2212,6 @@ export const getMemberLoyaltyCheckoutDetails = query({
       : 0;
 
     // 4. Calculate Points to Earn on this order (strictly evaluating Steps 1-5 rules)
-    const effectiveChannel = args.channel || "cashier";
-    const resolvedCartItems = await resolveCartItemsCategories(ctx, args.cartItems);
-    const usage = await collectRuleAndCustomerLedgerUsage(
-      ctx,
-      org._id,
-      activeRules,
-      cleanPhone,
-      nowMs,
-      orgTz
-    );
 
     const needsOrderHistoryCheck = activeRules.some(
       (r) => r?.customerSegment === "first_time" || r?.customerSegment === "returning"
@@ -1653,7 +2341,7 @@ export const getMemberLoyaltyCheckoutDetails = query({
 
     // Resolve customer display name cleanly from loyalty_members or customers table
     let resolvedCustomerName = memberDoc?.customerName || "";
-    if (!resolvedCustomerName || resolvedCustomerName === "Valued Diner") {
+    if (hasValidPhone && (!resolvedCustomerName || resolvedCustomerName === "Valued Diner")) {
       const custMatches = await ctx.db
         .query("customers")
         .withIndex("by_phone", (q) => q.eq("phone", cleanPhone))
@@ -1688,11 +2376,12 @@ export const getMemberLoyaltyCheckoutDetails = query({
 
     return {
       isLoyaltyActive: true,
+      hasValidPhone,
       programName,
       currencyName,
       member: {
         phone: cleanPhone,
-        customerName: resolvedCustomerName || "Valued Diner",
+        customerName: resolvedCustomerName || (hasValidPhone ? "Valued Diner" : "Guest"),
         currentBalance,
         tier: memberDoc?.tier || null,
       },
@@ -1707,6 +2396,7 @@ export const getMemberLoyaltyCheckoutDetails = query({
         minSpendAmount: 0,
         rupeeCeiling,
         maxDiscountPercent: maxPercent,
+        allowWithGiftCards: Boolean(configSettings?.allowWithGiftCards ?? false),
         maxRedeemablePoints,
         maxRedeemableDiscountRupees: Math.round(maxRedeemableDiscount * 100) / 100,
         maxRedeemableDiscountPaise: Math.round(maxRedeemableDiscount * 100),
@@ -1719,6 +2409,8 @@ export const getMemberLoyaltyCheckoutDetails = query({
         earnedBreakdown,
         nextTier,
       },
+      burnRewards: orgBurnEval.burnRewards,
+      claimedVouchers: orgBurnEval.claimedVouchers,
     };
   },
 });
@@ -1739,6 +2431,8 @@ export const recordLoyaltyCheckoutTransaction = mutation({
     burnRewardId: v.optional(v.id("loyalty_burn_rewards")),
     burnRewardTitle: v.optional(v.string()),
     burnCategory: v.optional(v.string()),
+    burnVoucherId: v.optional(v.id("loyalty_burn_vouchers")),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
     earnedBreakdown: v.optional(
       v.array(
         v.object({
@@ -1883,6 +2577,27 @@ export const recordLoyaltyCheckoutTransaction = mutation({
       });
     }
 
+    let redeemedVoucherId: Id<"loyalty_burn_vouchers"> | undefined = args.burnVoucherId;
+
+    if (args.burnVoucherId) {
+      const preClaimedVoucher = await ctx.db.get(args.burnVoucherId);
+      if (
+        preClaimedVoucher &&
+        String(preClaimedVoucher.organizationId) === String(org._id) &&
+        preClaimedVoucher.status === "claimed" &&
+        preClaimedVoucher.expiresAt >= now
+      ) {
+        await ctx.db.patch(preClaimedVoucher._id, {
+          status: "redeemed",
+          redeemedAt: now,
+          redeemedOrderId: args.orderId,
+          redeemedChannel: args.burnCategory === "qr" ? "qr" : "cashier",
+          otpVerificationId: args.otpVerificationId ?? preClaimedVoucher.otpVerificationId,
+          updatedAt: now,
+        });
+      }
+    }
+
     // 2. Ledger entries
     if (actualRedeemed > 0) {
       const burnRewardDoc = args.burnRewardId ? await ctx.db.get(args.burnRewardId) : null;
@@ -1894,6 +2609,29 @@ export const recordLoyaltyCheckoutTransaction = mutation({
       const resolvedBurnCategory =
         args.burnCategory?.trim() ||
         (validBurnReward ? deriveBurnCategoryFromReward(validBurnReward).key : undefined);
+
+      if (validBurnReward && !args.burnVoucherId) {
+        redeemedVoucherId = await ctx.db.insert("loyalty_burn_vouchers", {
+          organizationId: org._id,
+          rewardId: validBurnReward._id,
+          phone: cleanPhone,
+          customerName: args.customerName,
+          voucherCode: generateSecureVoucherCode(),
+          rewardTitle: resolvedBurnTitle || validBurnReward.title,
+          rewardCategory: validBurnReward.rewardCategory,
+          pointsBurned: actualRedeemed,
+          claimChannel: args.burnCategory === "qr" ? "qr" : "cashier",
+          status: "redeemed",
+          claimedAt: now,
+          expiresAt: now,
+          redeemedAt: now,
+          redeemedOrderId: args.orderId,
+          redeemedChannel: args.burnCategory === "qr" ? "qr" : "cashier",
+          otpVerificationId: args.otpVerificationId,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
 
       await ctx.db.insert("loyalty_ledger", {
         organizationId: org._id,
@@ -1907,12 +2645,18 @@ export const recordLoyaltyCheckoutTransaction = mutation({
         burnRewardId: validBurnReward?._id,
         burnRewardTitle: resolvedBurnTitle,
         burnCategory: resolvedBurnCategory,
+        burnVoucherId: redeemedVoucherId,
+        otpVerificationId: args.otpVerificationId,
         balanceAfter: startingBalance - actualRedeemed,
         notes: resolvedBurnTitle
           ? `Redeemed ${actualRedeemed} pts for "${resolvedBurnTitle}" at POS checkout for order ${args.orderNumber || ""}`
           : `Redeemed ${actualRedeemed} pts at POS checkout for order ${args.orderNumber || ""}`,
         createdAt: now,
       });
+
+      if (validBurnReward) {
+        await autoPauseBurnRewardIfDepleted(ctx, org._id, validBurnReward._id, now);
+      }
     }
 
     if (immediateEarnEntries.length > 0) {
@@ -3141,7 +3885,7 @@ type NetBurnLedgerEntry = {
 };
 
 async function computeNetBurnEntries(
-  ctx: QueryCtx,
+  ctx: QueryCtx | MutationCtx,
   ledgerEntries: Doc<"loyalty_ledger">[],
   orderCache: Map<string, Doc<"orders"> | null> = new Map()
 ): Promise<NetBurnLedgerEntry[]> {
@@ -3394,14 +4138,28 @@ export const getBurnRewardById = query({
     explicitOrgId: v.optional(v.id("organizations")),
     rewardId: v.id("loyalty_burn_rewards"),
   },
-  returns: v.union(burnRewardDocValidator, v.null()),
+  returns: v.union(
+    v.object({
+      ...burnRewardDocFields,
+      totalClaimsUsed: v.optional(v.number()),
+    }),
+    v.null()
+  ),
   handler: async (ctx: QueryCtx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
     const doc = await ctx.db.get(args.rewardId);
     if (!doc || String(doc.organizationId) !== String(org._id)) {
       return null;
     }
-    return doc;
+    const ledgerEntries = await ctx.db
+      .query("loyalty_ledger")
+      .withIndex("by_burn_reward", (q) => q.eq("burnRewardId", args.rewardId))
+      .collect();
+    const netBurns = await computeNetBurnEntries(ctx, ledgerEntries);
+    return {
+      ...doc,
+      totalClaimsUsed: netBurns.length,
+    };
   },
 });
 
@@ -3829,6 +4587,190 @@ export const archiveBurnReward = mutation({
   },
 });
 
+function resolveOrgBurnPointRatio(
+  installation: Doc<"marketplaceInstallations"> | null,
+  program: Doc<"loyalty_programs"> | null
+): number {
+  const ratioCfg = installation?.configuration?.loyaltyRedemptionSettings?.ratio;
+  const ratioPts =
+    Number(ratioCfg?.pointsAmount) > 0
+      ? Number(ratioCfg.pointsAmount)
+      : program?.redeemRatePoints && program.redeemRatePoints > 0
+        ? program.redeemRatePoints
+        : 10;
+  const ratioVal =
+    Number(ratioCfg?.currencyValue) > 0
+      ? Number(ratioCfg.currencyValue)
+      : program?.redeemValueRupees && program.redeemValueRupees > 0
+        ? program.redeemValueRupees
+        : 1;
+  return ratioPts > 0 ? ratioVal / ratioPts : 0.1;
+}
+
+type EnrichedBurnRedemption = {
+  id: string;
+  rewardId?: string;
+  rewardTitle: string;
+  categoryLabel: string;
+  pointsBurned: number;
+  currencyValue: number;
+  customerLabel: string;
+  customerPhone: string;
+  sourceLabel: string;
+  channelKey: "qr" | "cashier";
+  orderNumber: string;
+  orderTotal: number;
+  createdAt: number;
+};
+
+async function enrichBurnRedemptions(
+  ctx: QueryCtx,
+  sourceBurns: NetBurnLedgerEntry[],
+  opts: {
+    rewardById: Map<string, Doc<"loyalty_burn_rewards">>;
+    memberByPhone: Map<string, Doc<"loyalty_members">>;
+    pointRatio: number;
+    orderCache: Map<string, Doc<"orders"> | null>;
+  }
+): Promise<EnrichedBurnRedemption[]> {
+  const tableCache = new Map<string, Doc<"organizationTables"> | null>();
+  const customerNameCache = new Map<string, string>();
+
+  const isUsableCustomerName = (raw?: string | null): string => {
+    const trimmed = (raw || "").trim();
+    if (!trimmed) return "";
+    const lower = trimmed.toLowerCase();
+    if (lower === "guest" || lower === "valued diner" || lower === "valued guest") {
+      return "";
+    }
+    return trimmed;
+  };
+
+  return Promise.all(
+    sourceBurns.map(async ({ entry, netPoints, netCurrencyValuePaise }) => {
+      let orderDoc: Doc<"orders"> | null = null;
+      if (entry.orderId) {
+        const orderKey = String(entry.orderId);
+        if (opts.orderCache.has(orderKey)) {
+          orderDoc = opts.orderCache.get(orderKey) ?? null;
+        } else {
+          orderDoc = await ctx.db.get(entry.orderId);
+          opts.orderCache.set(orderKey, orderDoc);
+        }
+      }
+
+      let tableDoc: Doc<"organizationTables"> | null = null;
+      if (orderDoc?.tableId) {
+        const tableKey = String(orderDoc.tableId);
+        if (tableCache.has(tableKey)) {
+          tableDoc = tableCache.get(tableKey) ?? null;
+        } else {
+          tableDoc = await ctx.db.get(orderDoc.tableId);
+          tableCache.set(tableKey, tableDoc);
+        }
+      }
+
+      const reward = entry.burnRewardId
+        ? opts.rewardById.get(String(entry.burnRewardId))
+        : undefined;
+      const catMeta = resolveBurnCategoryMeta(entry, reward);
+      const rewardTitle =
+        entry.burnRewardTitle?.trim() ||
+        reward?.title ||
+        "Points Bill Redemption";
+
+      const entryCurrencyValue =
+        Math.round(
+          (typeof netCurrencyValuePaise === "number"
+            ? netCurrencyValuePaise / 100
+            : netPoints * opts.pointRatio) * 100
+        ) / 100;
+
+      const phoneKey = normalizePhoneKey(entry.phone || orderDoc?.customerPhone || "");
+      const member = phoneKey ? opts.memberByPhone.get(phoneKey) : undefined;
+      let resolvedName =
+        isUsableCustomerName(member?.customerName) ||
+        isUsableCustomerName(orderDoc?.customerName);
+
+      if (!resolvedName && orderDoc?.customerId) {
+        const custDoc = await ctx.db.get(orderDoc.customerId);
+        if (custDoc && custDoc.deletedAt === undefined) {
+          resolvedName = isUsableCustomerName(
+            `${custDoc.firstName || ""} ${custDoc.lastName || ""}`
+          );
+        }
+      }
+
+      if (!resolvedName && phoneKey) {
+        if (customerNameCache.has(phoneKey)) {
+          resolvedName = customerNameCache.get(phoneKey) || "";
+        } else {
+          const candidatePhones = Array.from(
+            new Set([phoneKey, `+91${phoneKey}`, `91${phoneKey}`, entry.phone.trim()])
+          ).filter(Boolean);
+          let foundName = "";
+          for (const candidate of candidatePhones) {
+            const cust = await ctx.db
+              .query("customers")
+              .withIndex("by_phone", (q) => q.eq("phone", candidate))
+              .first();
+            if (cust && cust.deletedAt === undefined) {
+              foundName = isUsableCustomerName(
+                `${cust.firstName || ""} ${cust.lastName || ""}`
+              );
+              if (foundName) break;
+            }
+          }
+          customerNameCache.set(phoneKey, foundName);
+          resolvedName = foundName;
+        }
+      }
+
+      const customerLabel = resolvedName
+        ? member?.tier
+          ? `${resolvedName} (${member.tier})`
+          : resolvedName
+        : phoneKey.length >= 4
+          ? `Guest ••••${phoneKey.slice(-4)}`
+          : "Guest";
+
+      const rawSource = String(orderDoc?.orderSource || "").toLowerCase();
+      const channelKey: "qr" | "cashier" =
+        rawSource.includes("qr") || orderDoc?.qrId !== undefined ? "qr" : "cashier";
+
+      let sourceLabel = "POS Checkout";
+      if (orderDoc) {
+        const orderSuffix = orderDoc.orderNumber ? ` • #${orderDoc.orderNumber}` : "";
+        if (tableDoc?.tableNumber) {
+          sourceLabel = `Table #${tableDoc.tableNumber}${orderSuffix}`;
+        } else {
+          const channelLabel = orderDoc.orderSource || orderDoc.orderType || "POS";
+          sourceLabel = `${channelLabel}${orderSuffix}`;
+        }
+      }
+
+      return {
+        id: String(entry._id),
+        ...(entry.burnRewardId ? { rewardId: String(entry.burnRewardId) } : {}),
+        rewardTitle,
+        categoryLabel: catMeta.label,
+        pointsBurned: netPoints,
+        currencyValue: entryCurrencyValue,
+        customerLabel,
+        customerPhone: entry.phone || orderDoc?.customerPhone || "",
+        sourceLabel,
+        channelKey,
+        orderNumber: orderDoc?.orderNumber || "",
+        orderTotal:
+          typeof orderDoc?.totalAmount === "number"
+            ? Math.round((orderDoc.totalAmount / 100) * 100) / 100
+            : 0,
+        createdAt: entry.createdAt,
+      };
+    })
+  );
+}
+
 export const getBurnDashboardMetrics = query({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
@@ -3963,20 +4905,7 @@ export const getBurnDashboardMetrics = query({
     const totalRewardsCount =
       activeCount + scheduledCount + draftCount + pausedCount + endedCount;
 
-    const ratioCfg = installation?.configuration?.loyaltyRedemptionSettings?.ratio;
-    const ratioPts =
-      Number(ratioCfg?.pointsAmount) > 0
-        ? Number(ratioCfg.pointsAmount)
-        : program?.redeemRatePoints && program.redeemRatePoints > 0
-          ? program.redeemRatePoints
-          : 10;
-    const ratioVal =
-      Number(ratioCfg?.currencyValue) > 0
-        ? Number(ratioCfg.currencyValue)
-        : program?.redeemValueRupees && program.redeemValueRupees > 0
-          ? program.redeemValueRupees
-          : 1;
-    const pointRatio = ratioPts > 0 ? ratioVal / ratioPts : 0.1;
+    const pointRatio = resolveOrgBurnPointRatio(installation, program);
 
     const orderCache = new Map<string, Doc<"orders"> | null>();
     const allNetBurns = await computeNetBurnEntries(ctx, ledgerEntries, orderCache);
@@ -4073,131 +5002,23 @@ export const getBurnDashboardMetrics = query({
       )
       .slice(0, 20);
 
-    const tableCache = new Map<string, Doc<"organizationTables"> | null>();
-    const customerNameCache = new Map<string, string>();
-
-    const isUsableCustomerName = (raw?: string | null): string => {
-      const trimmed = (raw || "").trim();
-      if (!trimmed) return "";
-      const lower = trimmed.toLowerCase();
-      if (lower === "guest" || lower === "valued diner" || lower === "valued guest") {
-        return "";
-      }
-      return trimmed;
-    };
-
-    const recentRedemptions = await Promise.all(
-      recentSourceBurns.map(async ({ entry, netPoints, netCurrencyValuePaise }) => {
-        let orderDoc: Doc<"orders"> | null = null;
-        if (entry.orderId) {
-          const orderKey = String(entry.orderId);
-          if (orderCache.has(orderKey)) {
-            orderDoc = orderCache.get(orderKey) ?? null;
-          } else {
-            orderDoc = await ctx.db.get(entry.orderId);
-            orderCache.set(orderKey, orderDoc);
-          }
-        }
-
-        let tableDoc: Doc<"organizationTables"> | null = null;
-        if (orderDoc?.tableId) {
-          const tableKey = String(orderDoc.tableId);
-          if (tableCache.has(tableKey)) {
-            tableDoc = tableCache.get(tableKey) ?? null;
-          } else {
-            tableDoc = await ctx.db.get(orderDoc.tableId);
-            tableCache.set(tableKey, tableDoc);
-          }
-        }
-
-        const reward = entry.burnRewardId
-          ? rewardById.get(String(entry.burnRewardId))
-          : undefined;
-        const catMeta = resolveBurnCategoryMeta(entry, reward);
-        const rewardTitle =
-          entry.burnRewardTitle?.trim() ||
-          reward?.title ||
-          "Points Bill Redemption";
-
-        const entryCurrencyValue =
-          Math.round(
-            (typeof netCurrencyValuePaise === "number"
-              ? netCurrencyValuePaise / 100
-              : netPoints * pointRatio) * 100
-          ) / 100;
-
-        const phoneKey = normalizePhoneKey(entry.phone || orderDoc?.customerPhone || "");
-        const member = phoneKey ? memberByPhone.get(phoneKey) : undefined;
-        let resolvedName =
-          isUsableCustomerName(member?.customerName) ||
-          isUsableCustomerName(orderDoc?.customerName);
-
-        if (!resolvedName && orderDoc?.customerId) {
-          const custDoc = await ctx.db.get(orderDoc.customerId);
-          if (custDoc && custDoc.deletedAt === undefined) {
-            resolvedName = isUsableCustomerName(
-              `${custDoc.firstName || ""} ${custDoc.lastName || ""}`
-            );
-          }
-        }
-
-        if (!resolvedName && phoneKey) {
-          if (customerNameCache.has(phoneKey)) {
-            resolvedName = customerNameCache.get(phoneKey) || "";
-          } else {
-            const candidatePhones = Array.from(
-              new Set([phoneKey, `+91${phoneKey}`, `91${phoneKey}`, entry.phone.trim()])
-            ).filter(Boolean);
-            let foundName = "";
-            for (const candidate of candidatePhones) {
-              const cust = await ctx.db
-                .query("customers")
-                .withIndex("by_phone", (q) => q.eq("phone", candidate))
-                .first();
-              if (cust && cust.deletedAt === undefined) {
-                foundName = isUsableCustomerName(
-                  `${cust.firstName || ""} ${cust.lastName || ""}`
-                );
-                if (foundName) break;
-              }
-            }
-            customerNameCache.set(phoneKey, foundName);
-            resolvedName = foundName;
-          }
-        }
-
-        const customerLabel = resolvedName
-          ? member?.tier
-            ? `${resolvedName} (${member.tier})`
-            : resolvedName
-          : phoneKey.length >= 4
-            ? `Guest ••••${phoneKey.slice(-4)}`
-            : "Guest";
-
-        let sourceLabel = "POS Checkout";
-        if (orderDoc) {
-          const orderSuffix = orderDoc.orderNumber ? ` • #${orderDoc.orderNumber}` : "";
-          if (tableDoc?.tableNumber) {
-            sourceLabel = `Table #${tableDoc.tableNumber}${orderSuffix}`;
-          } else {
-            const channelLabel = orderDoc.orderSource || orderDoc.orderType || "POS";
-            sourceLabel = `${channelLabel}${orderSuffix}`;
-          }
-        }
-
-        return {
-          id: String(entry._id),
-          ...(entry.burnRewardId ? { rewardId: String(entry.burnRewardId) } : {}),
-          rewardTitle,
-          categoryLabel: catMeta.label,
-          pointsBurned: netPoints,
-          currencyValue: entryCurrencyValue,
-          customerLabel,
-          sourceLabel,
-          createdAt: entry.createdAt,
-        };
-      })
-    );
+    const enrichedRecent = await enrichBurnRedemptions(ctx, recentSourceBurns, {
+      rewardById,
+      memberByPhone,
+      pointRatio,
+      orderCache,
+    });
+    const recentRedemptions = enrichedRecent.map((item) => ({
+      id: item.id,
+      ...(item.rewardId ? { rewardId: item.rewardId } : {}),
+      rewardTitle: item.rewardTitle,
+      categoryLabel: item.categoryLabel,
+      pointsBurned: item.pointsBurned,
+      currencyValue: item.currencyValue,
+      customerLabel: item.customerLabel,
+      sourceLabel: item.sourceLabel,
+      createdAt: item.createdAt,
+    }));
 
     return {
       activeCount,
@@ -4218,6 +5039,707 @@ export const getBurnDashboardMetrics = query({
     };
   },
 });
+
+export const resolveBurnAssetUploadUrl = mutation({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+    storageId: v.id("_storage"),
+  },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx: MutationCtx, args) => {
+    await resolveStoreOrganization(ctx, args.explicitOrgId);
+    return await ctx.storage.getUrl(args.storageId);
+  },
+});
+
+export const getBurnRewardPerformance = query({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+    rewardId: v.id("loyalty_burn_rewards"),
+    range: v.optional(
+      v.union(
+        v.literal("today"),
+        v.literal("7d"),
+        v.literal("30d"),
+        v.literal("total")
+      )
+    ),
+    nowMs: v.optional(v.number()),
+  },
+  returns: v.union(
+    v.object({
+      reward: burnRewardDocValidator,
+      pointRatio: v.number(),
+      metrics: v.object({
+        totalClaims: v.number(),
+        allTimeClaims: v.number(),
+        uniqueCustomers: v.number(),
+        totalPointsBurned: v.number(),
+        totalReliefCurrencyValue: v.number(),
+        totalLinkedOrderSales: v.number(),
+        avgOrderTotal: v.number(),
+        avgDailyClaims: v.number(),
+      }),
+      channelBreakdown: v.array(
+        v.object({
+          key: v.string(),
+          label: v.string(),
+          claims: v.number(),
+          pointsBurned: v.number(),
+          percentage: v.number(),
+        })
+      ),
+      dailySeries: v.array(
+        v.object({
+          date: v.string(),
+          claims: v.number(),
+          pointsBurned: v.number(),
+        })
+      ),
+      redemptions: v.array(
+        v.object({
+          id: v.string(),
+          rewardTitle: v.string(),
+          categoryLabel: v.string(),
+          pointsBurned: v.number(),
+          currencyValue: v.number(),
+          customerLabel: v.string(),
+          customerPhone: v.string(),
+          sourceLabel: v.string(),
+          channelKey: v.string(),
+          orderNumber: v.string(),
+          orderTotal: v.number(),
+          createdAt: v.number(),
+        })
+      ),
+    }),
+    v.null()
+  ),
+  handler: async (ctx: QueryCtx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
+    const rewardDoc = await ctx.db.get(args.rewardId);
+    if (!rewardDoc || String(rewardDoc.organizationId) !== String(org._id)) {
+      return null;
+    }
+
+    const nowMs = args.nowMs ?? Date.now();
+    const range = args.range ?? "30d";
+    const orgTz = resolveIanaTimeZone(undefined, org.organizationTimeZone);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const zonedNow = getZonedDateParts(nowMs, orgTz);
+
+    let windowStartMs = 0;
+    let windowDays = 30;
+    if (range === "today") {
+      windowStartMs = resolveZonedMidnightMs(zonedNow.year, zonedNow.month, zonedNow.day, orgTz);
+      windowDays = 1;
+    } else if (range === "7d") {
+      windowStartMs = nowMs - 7 * DAY_MS;
+      windowDays = 7;
+    } else if (range === "30d") {
+      windowStartMs = nowMs - 30 * DAY_MS;
+      windowDays = 30;
+    } else {
+      windowStartMs = 0;
+      windowDays = Math.max(1, Math.ceil((nowMs - rewardDoc.createdAt) / DAY_MS));
+    }
+
+    const [allRewards, ledgerEntries, members, installation, program] = await Promise.all([
+      ctx.db
+        .query("loyalty_burn_rewards")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db
+        .query("loyalty_ledger")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db
+        .query("loyalty_members")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db
+        .query("marketplaceInstallations")
+        .withIndex("by_org_and_app", (q) =>
+          q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+        )
+        .first(),
+      ctx.db
+        .query("loyalty_programs")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .first(),
+    ]);
+
+    const pointRatio = resolveOrgBurnPointRatio(installation, program);
+    const orderCache = new Map<string, Doc<"orders"> | null>();
+    const allNetBurns = await computeNetBurnEntries(ctx, ledgerEntries, orderCache);
+
+    const targetIdStr = String(rewardDoc._id);
+    const normTitle = rewardDoc.title.trim().toLowerCase();
+    const isNewestOwnerOfTitle = !allRewards.some(
+      (other) =>
+        other.status !== "archived" &&
+        String(other._id) !== targetIdStr &&
+        other.title.trim().toLowerCase() === normTitle &&
+        (other.createdAt > rewardDoc.createdAt ||
+          (other.createdAt === rewardDoc.createdAt &&
+            other._creationTime > rewardDoc._creationTime))
+    );
+
+    const rewardBurnsAllTime = allNetBurns.filter(({ entry }) => {
+      if (entry.burnRewardId !== undefined) {
+        return String(entry.burnRewardId) === targetIdStr;
+      }
+      return (
+        isNewestOwnerOfTitle &&
+        Boolean(normTitle) &&
+        (entry.burnRewardTitle || "").trim().toLowerCase() === normTitle
+      );
+    });
+
+    const filteredBurns = rewardBurnsAllTime
+      .filter(({ entry }) => entry.createdAt >= windowStartMs && entry.createdAt <= nowMs)
+      .sort(
+        (a, b) =>
+          b.entry.createdAt - a.entry.createdAt ||
+          b.entry._creationTime - a.entry._creationTime
+      );
+
+    const rewardById = new Map<string, Doc<"loyalty_burn_rewards">>();
+    rewardById.set(targetIdStr, rewardDoc);
+    const memberByPhone = new Map<string, Doc<"loyalty_members">>();
+    for (const m of members) {
+      memberByPhone.set(normalizePhoneKey(m.phone), m);
+    }
+
+    const enriched = await enrichBurnRedemptions(ctx, filteredBurns, {
+      rewardById,
+      memberByPhone,
+      pointRatio,
+      orderCache,
+    });
+
+    const uniquePhoneSet = new Set<string>();
+    let totalPointsBurned = 0;
+    let totalReliefRaw = 0;
+    let totalOrderSalesRaw = 0;
+    let ordersWithTotalCount = 0;
+    let qrClaims = 0;
+    let qrPoints = 0;
+    let cashierClaims = 0;
+    let cashierPoints = 0;
+    const dailyBuckets = new Map<string, { claims: number; pointsBurned: number }>();
+
+    for (const row of enriched) {
+      totalPointsBurned += row.pointsBurned;
+      totalReliefRaw += row.currencyValue;
+      const pk = normalizePhoneKey(row.customerPhone);
+      if (pk) uniquePhoneSet.add(pk);
+      if (row.orderTotal > 0) {
+        totalOrderSalesRaw += row.orderTotal;
+        ordersWithTotalCount += 1;
+      }
+      if (row.channelKey === "qr") {
+        qrClaims += 1;
+        qrPoints += row.pointsBurned;
+      } else {
+        cashierClaims += 1;
+        cashierPoints += row.pointsBurned;
+      }
+
+      const dp = getZonedDateParts(row.createdAt, orgTz);
+      const dayStr = `${dp.year}-${String(dp.month).padStart(2, "0")}-${String(dp.day).padStart(2, "0")}`;
+      const prev = dailyBuckets.get(dayStr) ?? { claims: 0, pointsBurned: 0 };
+      prev.claims += 1;
+      prev.pointsBurned += row.pointsBurned;
+      dailyBuckets.set(dayStr, prev);
+    }
+
+    const totalClaims = enriched.length;
+    const channelBreakdown = [
+      {
+        key: "qr",
+        label: "Table QR Self-Order",
+        claims: qrClaims,
+        pointsBurned: qrPoints,
+        percentage: totalClaims > 0 ? Math.round((qrClaims / totalClaims) * 1000) / 10 : 0,
+      },
+      {
+        key: "cashier",
+        label: "Cashier POS",
+        claims: cashierClaims,
+        pointsBurned: cashierPoints,
+        percentage: totalClaims > 0 ? Math.round((cashierClaims / totalClaims) * 1000) / 10 : 0,
+      },
+    ];
+
+    const dailySeries = Array.from(dailyBuckets.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, vals]) => ({
+        date,
+        claims: vals.claims,
+        pointsBurned: vals.pointsBurned,
+      }));
+
+    return {
+      reward: {
+        ...rewardDoc,
+        status: resolveEffectiveBurnRewardStatus(rewardDoc, nowMs),
+      },
+      pointRatio,
+      metrics: {
+        totalClaims,
+        allTimeClaims: rewardBurnsAllTime.length,
+        uniqueCustomers: uniquePhoneSet.size,
+        totalPointsBurned,
+        totalReliefCurrencyValue: Math.round(totalReliefRaw * 100) / 100,
+        totalLinkedOrderSales: Math.round(totalOrderSalesRaw * 100) / 100,
+        avgOrderTotal:
+          ordersWithTotalCount > 0
+            ? Math.round((totalOrderSalesRaw / ordersWithTotalCount) * 100) / 100
+            : 0,
+        avgDailyClaims:
+          totalClaims > 0 ? Math.round((totalClaims / windowDays) * 10) / 10 : 0,
+      },
+      channelBreakdown,
+      dailySeries,
+      redemptions: enriched.slice(0, 50).map((r) => ({
+        id: r.id,
+        rewardTitle: r.rewardTitle,
+        categoryLabel: r.categoryLabel,
+        pointsBurned: r.pointsBurned,
+        currencyValue: r.currencyValue,
+        customerLabel: r.customerLabel,
+        customerPhone: r.customerPhone,
+        sourceLabel: r.sourceLabel,
+        channelKey: r.channelKey,
+        orderNumber: r.orderNumber,
+        orderTotal: r.orderTotal,
+        createdAt: r.createdAt,
+      })),
+    };
+  },
+});
+
+export const claimBurnRewardVoucher = mutation({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+    rewardId: v.id("loyalty_burn_rewards"),
+    phone: v.string(),
+    customerName: v.optional(v.string()),
+    channel: v.union(v.literal("qr"), v.literal("cashier")),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
+    nowMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
+    const cleanPhone = normalizePhoneKey(args.phone);
+    if (!cleanPhone || cleanPhone.length < 7) {
+      throw new Error("Valid customer phone number is required to claim reward.");
+    }
+
+    const nowMs = args.nowMs ?? Date.now();
+    const orgTz = resolveIanaTimeZone(undefined, (org as any)?.organizationTimeZone);
+
+    if (args.otpVerificationId) {
+      const otpDoc = await ctx.db.get(args.otpVerificationId);
+      if (
+        !otpDoc ||
+        otpDoc.verifiedAt === undefined ||
+        normalizePhoneKey(otpDoc.phone) !== cleanPhone
+      ) {
+        throw new Error("OTP verification record is invalid or unverified.");
+      }
+    }
+
+    const reward = await ctx.db.get(args.rewardId);
+    if (!reward || String(reward.organizationId) !== String(org._id)) {
+      throw new Error("Reward not found.");
+    }
+    if (resolveEffectiveBurnRewardStatus(reward, nowMs) !== "active") {
+      throw new Error("This reward is no longer active.");
+    }
+    if (!isBurnRewardChannelAndOrderEligible(reward, args.channel, undefined)) {
+      throw new Error(`This reward cannot be claimed via ${args.channel}.`);
+    }
+    if (!isBurnRewardInScheduleAndShift(reward, nowMs, orgTz)) {
+      throw new Error("This reward is outside its valid day or dining shift window.");
+    }
+
+    const memberDoc = await ctx.db
+      .query("loyalty_members")
+      .withIndex("by_org_and_phone", (q) =>
+        q.eq("organizationId", org._id).eq("phone", cleanPhone)
+      )
+      .first();
+
+    const usage = await collectRuleAndCustomerLedgerUsage(
+      ctx,
+      org._id,
+      [],
+      cleanPhone,
+      nowMs,
+      orgTz
+    );
+
+    if (
+      !isBurnRewardAudienceEligible(reward, {
+        cleanPhone,
+        memberTier: memberDoc?.tier,
+        hasPriorEarnedOrders:
+          usage.hasPriorEarnedLedger || Boolean(memberDoc && memberDoc.totalEarned > 0),
+      })
+    ) {
+      throw new Error("Guest does not meet audience eligibility for this reward.");
+    }
+
+    const lim = (reward.limits as Record<string, any>) || {};
+    const { totalRewardClaims, customerPeriodClaims } =
+      await countBurnRewardClaimsAndCustomerUsage(
+        ctx,
+        org._id,
+        reward,
+        cleanPhone,
+        nowMs,
+        orgTz
+      );
+
+    if (
+      reward.unlimitedClaims === false &&
+      typeof reward.maxTotalClaims === "number" &&
+      totalRewardClaims >= reward.maxTotalClaims
+    ) {
+      throw new Error("Reward supply limit has been reached.");
+    }
+
+    const perCust = lim.perCustomerLimit;
+    if (
+      perCust !== undefined &&
+      perCust !== "unlimited" &&
+      Number(perCust) > 0 &&
+      customerPeriodClaims >= Number(perCust)
+    ) {
+      throw new Error("Customer claim limit reached for this reward.");
+    }
+
+    const pointsCost = Math.max(1, Math.floor(Number(reward.pointsCost) || 0));
+    const startingBalance = memberDoc ? memberDoc.currentBalance : 0;
+    if (startingBalance < pointsCost) {
+      throw new Error(
+        `Insufficient points balance. Needs ${pointsCost} pts, available ${startingBalance} pts.`
+      );
+    }
+
+    let voucherCode = generateSecureVoucherCode();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const conflict = await ctx.db
+        .query("loyalty_burn_vouchers")
+        .withIndex("by_org_and_code", (q) =>
+          q.eq("organizationId", org._id).eq("voucherCode", voucherCode)
+        )
+        .first();
+      if (!conflict) break;
+      voucherCode = generateSecureVoucherCode();
+    }
+
+    const expiresAt = computeVoucherExpiryMs(lim.claimValidityDays, nowMs, orgTz);
+    const newBalance = startingBalance - pointsCost;
+
+    if (memberDoc) {
+      await ctx.db.patch(memberDoc._id, {
+        customerName: args.customerName || memberDoc.customerName,
+        currentBalance: newBalance,
+        totalRedeemed: memberDoc.totalRedeemed + pointsCost,
+        updatedAt: nowMs,
+      });
+    }
+
+    const [installation, program] = await Promise.all([
+      ctx.db
+        .query("marketplaceInstallations")
+        .withIndex("by_org_and_app", (q) =>
+          q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+        )
+        .first(),
+      ctx.db
+        .query("loyalty_programs")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .first(),
+    ]);
+    const pointRatio = resolveOrgBurnPointRatio(installation, program);
+    const benefit = await computeBurnRewardCartBenefit(ctx, reward, {
+      subtotalRupees: 0,
+    });
+    const reliefPaise =
+      benefit.estimatedDiscountPaise > 0
+        ? benefit.estimatedDiscountPaise
+        : Math.round(pointsCost * pointRatio * 100);
+
+    const voucherId = await ctx.db.insert("loyalty_burn_vouchers", {
+      organizationId: org._id,
+      rewardId: reward._id,
+      phone: cleanPhone,
+      customerName: args.customerName || memberDoc?.customerName,
+      voucherCode,
+      rewardTitle: reward.title,
+      rewardCategory: reward.rewardCategory,
+      pointsBurned: pointsCost,
+      claimChannel: args.channel,
+      status: "claimed",
+      claimedAt: nowMs,
+      expiresAt,
+      otpVerificationId: args.otpVerificationId,
+      createdAt: nowMs,
+      updatedAt: nowMs,
+    });
+
+    await ctx.db.insert("loyalty_ledger", {
+      organizationId: org._id,
+      phone: cleanPhone,
+      type: "burn",
+      points: pointsCost,
+      currencyValue: reliefPaise,
+      burnRewardId: reward._id,
+      burnRewardTitle: reward.title,
+      burnCategory: deriveBurnCategoryFromReward(reward).key,
+      burnVoucherId: voucherId,
+      otpVerificationId: args.otpVerificationId,
+      balanceAfter: newBalance,
+      notes: `Claimed "${reward.title}" voucher (${voucherCode}) using ${pointsCost} pts`,
+      createdAt: nowMs,
+    });
+
+    await autoPauseBurnRewardIfDepleted(ctx, org._id, reward._id, nowMs);
+
+    return {
+      success: true,
+      voucherId,
+      voucherCode,
+      rewardId: reward._id,
+      rewardTitle: reward.title,
+      pointsBurned: pointsCost,
+      expiresAt,
+      newBalance,
+    };
+  },
+});
+
+export const verifyBurnVoucherCode = query({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+    voucherCode: v.string(),
+    phone: v.optional(v.string()),
+    subtotalPaise: v.optional(v.number()),
+    nowMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
+    const cleanCode = normalizeVoucherCode(args.voucherCode);
+    if (!cleanCode) {
+      return { valid: false, reason: "Enter a voucher code." };
+    }
+    const nowMs = args.nowMs ?? Date.now();
+
+    const voucher = await ctx.db
+      .query("loyalty_burn_vouchers")
+      .withIndex("by_org_and_code", (q) =>
+        q.eq("organizationId", org._id).eq("voucherCode", cleanCode)
+      )
+      .first();
+
+    if (!voucher) {
+      return { valid: false, reason: "Voucher code not found." };
+    }
+    if (args.phone && normalizePhoneKey(args.phone) !== normalizePhoneKey(voucher.phone)) {
+      return { valid: false, reason: "Voucher belongs to another mobile number." };
+    }
+    if (voucher.status === "redeemed") {
+      return { valid: false, reason: "Voucher has already been redeemed." };
+    }
+    if (voucher.status === "cancelled") {
+      return { valid: false, reason: "Voucher has been cancelled." };
+    }
+    if (voucher.status === "expired" || nowMs > voucher.expiresAt) {
+      return { valid: false, reason: "Voucher has expired." };
+    }
+
+    const reward = await ctx.db.get(voucher.rewardId);
+    const benefit = reward
+      ? await computeBurnRewardCartBenefit(ctx, reward, {
+          subtotalRupees: (args.subtotalPaise ?? 0) / 100,
+        })
+      : {
+          estimatedDiscountRupees: 0,
+          estimatedDiscountPaise: 0,
+          isCartSatisfied: true,
+        };
+
+    return {
+      valid: true,
+      voucher: {
+        voucherId: voucher._id,
+        voucherCode: voucher.voucherCode,
+        rewardId: voucher.rewardId,
+        rewardTitle: voucher.rewardTitle,
+        rewardCategory: voucher.rewardCategory,
+        phone: voucher.phone,
+        customerName: voucher.customerName,
+        pointsBurned: voucher.pointsBurned,
+        expiresAt: voucher.expiresAt,
+        estimatedDiscountRupees: benefit.estimatedDiscountRupees,
+        estimatedDiscountPaise: benefit.estimatedDiscountPaise,
+      },
+    };
+  },
+});
+
+export const listCustomerLoyaltyHubSummary = query({
+  args: {
+    explicitOrgId: v.optional(v.id("organizations")),
+    phone: v.optional(v.string()),
+    nowMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
+    const cleanPhone = args.phone ? normalizePhoneKey(args.phone) : "";
+    const hasValidPhone = cleanPhone.length >= 7;
+
+    const nowMs = args.nowMs ?? Date.now();
+    const orgTz = resolveIanaTimeZone(undefined, (org as any)?.organizationTimeZone);
+
+    const [installation, program, memberDoc, allRules, ledgerEntries] =
+      await Promise.all([
+        ctx.db
+          .query("marketplaceInstallations")
+          .withIndex("by_org_and_app", (q) =>
+            q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+          )
+          .first(),
+        ctx.db
+          .query("loyalty_programs")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .first(),
+        hasValidPhone
+          ? ctx.db
+              .query("loyalty_members")
+              .withIndex("by_org_and_phone", (q) =>
+                q.eq("organizationId", org._id).eq("phone", cleanPhone)
+              )
+              .first()
+          : Promise.resolve(null),
+        ctx.db
+          .query("loyalty_rules")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .order("desc")
+          .collect(),
+        hasValidPhone
+          ? ctx.db
+              .query("loyalty_ledger")
+              .withIndex("by_org_and_phone", (q) =>
+                q.eq("organizationId", org._id).eq("phone", cleanPhone)
+              )
+              .order("desc")
+              .take(50)
+          : Promise.resolve([]),
+      ]);
+
+    const isInstalled = Boolean(
+      installation &&
+        installation.status !== "uninstalled" &&
+        (installation.status === "installed" ||
+          installation.status === "active" ||
+          installation.status === "live")
+    );
+
+    const pointRatio = resolveOrgBurnPointRatio(installation, program);
+    const configSettings = installation?.configuration?.loyaltyRedemptionSettings;
+    const pointsAmount = configSettings?.ratio?.pointsAmount || 10;
+    const currencyValue = configSettings?.ratio?.currencyValue || 1;
+    const currentBalance = memberDoc ? memberDoc.currentBalance : 0;
+
+    const activeRules = allRules
+      .filter((r) => resolveEffectiveRuleStatus(r, nowMs, orgTz) === "active")
+      .map((r) => ({
+        ruleId: r._id,
+        ruleName: r.ruleName,
+        description: r.description || "",
+        actionType: r.actionType,
+        actionConfig: r.actionConfig,
+      }));
+
+    const isLoyaltyActive = isInstalled && activeRules.length > 0;
+
+    const hasPriorEarnedOrders =
+      Boolean(memberDoc && memberDoc.totalEarned > 0) ||
+      ledgerEntries.some((e) => e.type === "earn" && e.points > 0);
+
+    const burnEval = await evaluateOrgBurnRewardsForMember(ctx, {
+      orgId: org._id,
+      orgTz,
+      cleanPhone,
+      allowGuestPreview: !hasValidPhone,
+      memberDoc,
+      hasPriorEarnedOrders,
+      currentBalance,
+      subtotalRupees: 0,
+      channel: "qr",
+      nowMs,
+    });
+
+    const maxDiscountPercent =
+      configSettings?.orderCap?.mode === "flat" &&
+      typeof configSettings?.orderCap?.flatPercent === "number"
+        ? configSettings.orderCap.flatPercent
+        : typeof program?.maxDiscountPercent === "number"
+          ? program.maxDiscountPercent
+          : null;
+
+    return {
+      isLoyaltyActive,
+      hasValidPhone,
+      organizationName: org.name,
+      programName: configSettings?.programName || program?.programName || "Royal Rewards",
+      currencyName:
+        (configSettings?.currencyName || program?.currencyName || "Royal Points").trim() ||
+        "Royal Points",
+      pointsAmount,
+      currencyValue,
+      pointRatio,
+      minPointsThreshold: configSettings?.minPointsThreshold || 100,
+      maxDiscountPercent,
+      pointsExpiryDays:
+        typeof program?.pointsExpiryDays === "number" ? program.pointsExpiryDays : null,
+      birthdayBonus:
+        typeof program?.birthdayBonus === "number" ? program.birthdayBonus : null,
+      allowWithGiftCards: Boolean(configSettings?.allowWithGiftCards ?? false),
+      member: {
+        phone: cleanPhone,
+        customerName: memberDoc?.customerName || "Guest",
+        tier: memberDoc?.tier || null,
+        currentBalance,
+        pointsValueRupees: Math.round(currentBalance * pointRatio * 100) / 100,
+        totalEarned: memberDoc?.totalEarned || 0,
+        totalRedeemed: memberDoc?.totalRedeemed || 0,
+      },
+      activeBonusOffers: activeRules,
+      burnRewards: burnEval.burnRewards,
+      claimedVouchers: burnEval.claimedVouchers,
+      recentActivity: ledgerEntries.slice(0, 50).map((e) => ({
+        id: String(e._id),
+        type: e.type,
+        points: e.points,
+        currencyValue: e.currencyValue ?? null,
+        balanceAfter: e.balanceAfter,
+        title: e.burnRewardTitle || e.ruleName || e.notes || e.type,
+        ruleName: e.ruleName || null,
+        burnRewardTitle: e.burnRewardTitle || null,
+        orderId: e.orderId ? String(e.orderId) : null,
+        notes: e.notes || "",
+        createdAt: e.createdAt,
+      })),
+    };
+  },
+});
+
 
 
 

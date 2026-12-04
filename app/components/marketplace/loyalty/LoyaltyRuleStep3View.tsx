@@ -443,16 +443,8 @@ export function LoyaltyRuleStep3View() {
 
   // Toggle order types
   const handleToggleOrderType = (type: OrderType) => {
-    if (type === "delivery") return; // Delivery is disabled for points rules
     setOrderTypes((prev) => ({ ...prev, [type]: !prev[type] }));
   };
-
-  // Ensure delivery stays disabled
-  useEffect(() => {
-    if (orderTypes.delivery) {
-      setOrderTypes((prev) => ({ ...prev, delivery: false }));
-    }
-  }, [orderTypes.delivery]);
 
   // Toggle channels
   const handleToggleChannel = (channel: OrderingChannel) => {
@@ -884,44 +876,42 @@ export function LoyaltyRuleStep3View() {
                 </div>
               </label>
 
-              {/* Delivery Card (Disabled) */}
+              {/* Delivery */}
               <div
-                className="relative flex flex-col justify-between p-4 rounded-xl select-none bg-stone-100/70 border border-stone-200/60 opacity-60 cursor-not-allowed"
-                title="Delivery orders are currently disabled for loyalty points rules"
+                onClick={() => handleToggleOrderType("delivery")}
+                className={`p-4 rounded-xl border-2 cursor-pointer transition-all flex flex-col justify-between min-h-[155px] ${
+                  orderTypes.delivery
+                    ? "bg-[#faf2ee]/60 border-[#0c0a09] shadow-xs"
+                    : "bg-[#faf2ee]/20 border-[#e7e5e4] hover:border-stone-400"
+                }`}
               >
                 <div className="flex items-start justify-between">
-                  <div className="w-9 h-9 rounded-lg bg-stone-200/70 flex items-center justify-center text-stone-400 shadow-2xs border border-stone-300/40">
-                    <span className="material-symbols-outlined text-[20px]">
+                  <div className="w-8 h-8 rounded-lg bg-white border border-[#e7e5e4] shadow-2xs flex items-center justify-center text-[#0c0a09]">
+                    <span className="material-symbols-outlined text-[18px]">
                       moped
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[9px] uppercase tracking-wider bg-stone-200 text-stone-600 px-1.5 py-0.5 rounded font-bold">
-                      Disabled
-                    </span>
-                    <input
-                      type="checkbox"
-                      disabled
-                      checked={false}
-                      onChange={() => {}}
-                      className="w-4 h-4 text-stone-400 rounded cursor-not-allowed opacity-40 focus:ring-0 mt-0.5"
-                    />
-                  </div>
+                  <input
+                    type="checkbox"
+                    checked={orderTypes.delivery}
+                    onChange={() => {}}
+                    className="w-4 h-4 text-[#0c0a09] border-stone-300 rounded focus:ring-0 mt-0.5 cursor-pointer"
+                  />
                 </div>
                 <div className="mt-4">
-                  <span className="text-xs sm:text-sm font-bold text-stone-600 block">
+                  <span className="text-xs sm:text-sm font-bold text-[#0c0a09] block">
                     Delivery
                   </span>
-                  <span className="text-[11px] sm:text-xs text-stone-400 mt-0.5 block leading-relaxed">
+                  <span className="text-[11px] sm:text-xs text-[#5e5e5e] mt-0.5 block leading-relaxed">
                     Direct restaurant delivery and doorstep orders
                   </span>
                 </div>
-                <div className="mt-3 pt-1 flex items-center gap-1 text-stone-500">
+                <div className="mt-3 pt-1 flex items-center gap-1 text-[#005137]">
                   <span className="material-symbols-outlined text-[14px]">
-                    block
+                    {orderTypes.delivery ? "check_circle" : "radio_button_unchecked"}
                   </span>
                   <span className="text-[9.5px] uppercase font-bold tracking-wider">
-                    Currently Excluded
+                    {orderTypes.delivery ? "Points Enabled" : "Excluded"}
                   </span>
                 </div>
               </div>
@@ -1076,8 +1066,8 @@ export function LoyaltyRuleStep3View() {
                   3. Which Restaurant Branches?
                 </h2>
                 <p className="text-xs sm:text-sm text-stone-500 mt-0.5">
-                  Multi-branch targeting is coming soon. Offers currently apply to
-                  your active store automatically.
+                  Multi-branch targeting is coming soon. Offers currently apply
+                  to your active store automatically.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1820,24 +1810,30 @@ export function LoyaltyRuleStep3View() {
                   <span>Exclude Taxes (GST/VAT)</span>
                 </label>
 
-                <label className="flex items-center gap-2 text-xs font-semibold text-[#0c0a09] cursor-pointer select-none">
+                <label className="flex items-center gap-2 text-xs font-semibold text-stone-400 cursor-not-allowed select-none">
                   <input
                     type="checkbox"
                     checked={excludeServiceCharges}
-                    onChange={(e) => setExcludeServiceCharges(e.target.checked)}
-                    className="w-4 h-4 text-[#0c0a09] rounded"
+                    disabled
+                    className="w-4 h-4 text-[#0c0a09] rounded opacity-50 cursor-not-allowed"
                   />
                   <span>Exclude Service Charges</span>
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                    Coming Soon
+                  </span>
                 </label>
 
-                <label className="flex items-center gap-2 text-xs font-semibold text-[#0c0a09] cursor-pointer select-none">
+                <label className="flex items-center gap-2 text-xs font-semibold text-stone-400 cursor-not-allowed select-none">
                   <input
                     type="checkbox"
                     checked={excludePackagingFees}
-                    onChange={(e) => setExcludePackagingFees(e.target.checked)}
-                    className="w-4 h-4 text-[#0c0a09] rounded"
+                    disabled
+                    className="w-4 h-4 text-[#0c0a09] rounded opacity-50 cursor-not-allowed"
                   />
                   <span>Exclude Packaging Fees</span>
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                    Coming Soon
+                  </span>
                 </label>
               </div>
             </div>

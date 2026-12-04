@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
   BurnPassTheme,
@@ -117,6 +117,22 @@ export function isAlcoholCategoryName(catName: string): boolean {
   );
 }
 
+function resolveMenuCatalogImageUrl(ci: any, itm: any): string | undefined {
+  const candidates = [
+    ci?.item_image_url,
+    ci?.item_image_url?.original,
+    itm?.item_image_url,
+    itm?.imageUrl,
+    itm?.image_url,
+  ];
+  for (const val of candidates) {
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
 export function useBurnMenuCatalog(organizationId: string | undefined) {
   const menuData = useQuery(
     api.menu.getOrganizationMenu,
@@ -159,12 +175,7 @@ export function useBurnMenuCatalog(organizationId: string | undefined) {
               category: catName,
               price: rawPrice,
               icon: getBurnCategoryIcon(catName),
-              imageUrl:
-                typeof itm.imageUrl === "string" && itm.imageUrl.trim()
-                  ? itm.imageUrl
-                  : typeof itm.image_url === "string" && itm.image_url.trim()
-                    ? itm.image_url
-                    : undefined,
+              imageUrl: resolveMenuCatalogImageUrl(ci, itm),
             });
           }
         }
@@ -172,19 +183,16 @@ export function useBurnMenuCatalog(organizationId: string | undefined) {
 
       const items = Array.from(itemsMap.values());
       return {
-        isLiveMenu: true,
-        items: items.length > 0 ? items : FALLBACK_BURN_MENU_ITEMS,
-        categories:
-          categories.length > 0
-            ? categories
-            : buildFallbackCategories(FALLBACK_BURN_MENU_ITEMS),
+        isLiveMenu: items.length > 0,
+        items,
+        categories,
       };
     }
 
     return {
       isLiveMenu: false,
-      items: FALLBACK_BURN_MENU_ITEMS,
-      categories: buildFallbackCategories(FALLBACK_BURN_MENU_ITEMS),
+      items: [] as BurnMenuItemOption[],
+      categories: [] as BurnCategoryOption[],
     };
   }, [menuData]);
 }
@@ -205,11 +213,11 @@ function buildFallbackCategories(
 
 export const BURN_WIZARD_STEPS = [
   { step: 1, code: "Step 01", label: "Reward Type" },
-  { step: 2, code: "Step 02", label: "Points Cost" },
-  { step: 3, code: "Step 03", label: "Tier Access" },
-  { step: 4, code: "Step 04", label: "Limits & Rules" },
-  { step: 5, code: "Step 05", label: "Dates & Validity" },
-  { step: 6, code: "Step 06", label: "Check & Launch" },
+  { step: 2, code: "Step 02", label: "Reward Details" },
+  { step: 3, code: "Step 03", label: "Points Required" },
+  { step: 4, code: "Step 04", label: "Availability" },
+  { step: 5, code: "Step 05", label: "Redemption" },
+  { step: 6, code: "Step 06", label: "Publish" },
 ] as const;
 
 export const PASS_THEME_STYLES: Record<
@@ -257,11 +265,77 @@ export const PASS_THEME_STYLES: Record<
   },
 };
 
+export function computeCoveredMenuValue(
+  state: Pick<
+    LoyaltyBurnWizardState,
+    | "rewardCategory"
+    | "itemSelectionMode"
+    | "bundlePickCount"
+    | "selectedCategoryNames"
+    | "discountMode"
+    | "discountValue"
+    | "hasMaxCap"
+    | "maxDiscountCap"
+    | "minSpendAmount"
+  >,
+  catalogItems: BurnMenuItemOption[],
+  selectedItems: BurnMenuItemOption[],
+): { amount: number; isRange: boolean } {
+  if (state.rewardCategory === "discount_reward") {
+    if (state.discountMode === "flat") {
+      return { amount: Number(state.discountValue) || 0, isRange: false };
+    }
+    if (state.hasMaxCap && Number(state.maxDiscountCap) > 0) {
+      return { amount: Number(state.maxDiscountCap), isRange: true };
+    }
+    const minSpend = Number(state.minSpendAmount) || 500;
+    return {
+      amount: Math.round((minSpend * (Number(state.discountValue) || 0)) / 100),
+      isRange: true,
+    };
+  }
+
+  if (state.itemSelectionMode === "from_category") {
+    const pool = catalogItems.filter((i) =>
+      state.selectedCategoryNames.includes(i.category),
+    );
+    if (pool.length === 0) return { amount: 0, isRange: true };
+    return {
+      amount: Math.max(...pool.map((i) => i.price || 0)),
+      isRange: pool.length > 1,
+    };
+  }
+
+  if (state.itemSelectionMode === "multi_choice_bundle") {
+    if (selectedItems.length === 0) return { amount: 0, isRange: true };
+    const pickCount = Math.max(1, Number(state.bundlePickCount) || 1);
+    const sorted = [...selectedItems]
+      .map((i) => i.price || 0)
+      .sort((a, b) => b - a);
+    const sumTop = sorted
+      .slice(0, pickCount)
+      .reduce((sum, p) => sum + p, 0);
+    return {
+      amount: Math.round(sumTop * 100) / 100,
+      isRange: selectedItems.length > pickCount,
+    };
+  }
+
+  // specific_item: sum all checked items together (1 item = exact price, 2+ items = combined total)
+  if (selectedItems.length === 0) return { amount: 0, isRange: false };
+  const total = selectedItems.reduce((sum, i) => sum + (i.price || 0), 0);
+  return {
+    amount: Math.round(total * 100) / 100,
+    isRange: false,
+  };
+}
+
 interface BurnPassPreviewCardProps {
   state: LoyaltyBurnWizardState;
   currencySymbol: string;
   catalogItems: BurnMenuItemOption[];
   orgId?: string;
+  currentStep?: number;
 }
 
 export function BurnPassPreviewCard({
@@ -269,10 +343,13 @@ export function BurnPassPreviewCard({
   currencySymbol,
   catalogItems,
   orgId,
+  currentStep = 2,
 }: BurnPassPreviewCardProps) {
   const master = useLoyaltyMasterSettings(orgId);
   const theme = PASS_THEME_STYLES[state.passTheme] || PASS_THEME_STYLES.noir;
   const isDiscount = state.rewardCategory === "discount_reward";
+  const isStep1 = currentStep === 1;
+  const isPointsConfiguredStep = currentStep >= 3;
 
   const selectedItems = useMemo(
     () => catalogItems.filter((i) => state.selectedItemIds.includes(i.id)),
@@ -287,16 +364,27 @@ export function BurnPassPreviewCard({
         : `${currencySymbol}${val.toLocaleString()} OFF`;
     }
     if (state.itemSelectionMode === "multi_choice_bundle") {
-      return `Pick Any ${state.bundlePickCount || 2} Free`;
+      return `Pick Any ${state.bundlePickCount || 1} Free`;
     }
     if (state.itemSelectionMode === "from_category") {
-      return state.selectedCategoryNames.length > 0
-        ? `Complimentary ${state.selectedCategoryNames[0]}`
-        : "Complimentary Category Pick";
+      if (state.selectedCategoryNames.length === 1) {
+        return `Any Item · ${state.selectedCategoryNames[0]}`;
+      }
+      if (state.selectedCategoryNames.length > 1) {
+        return `${state.selectedCategoryNames.slice(0, 2).join(" + ")}${state.selectedCategoryNames.length > 2 ? ` +${state.selectedCategoryNames.length - 2}` : ""}`;
+      }
+      return "Select Category";
     }
-    return selectedItems.length > 0
-      ? selectedItems[0].name
-      : "Complimentary Signature Item";
+    if (selectedItems.length === 1) {
+      return selectedItems[0].name;
+    }
+    if (selectedItems.length === 2) {
+      return `${selectedItems[0].name} or ${selectedItems[1].name}`;
+    }
+    if (selectedItems.length > 2) {
+      return `${selectedItems[0].name}, ${selectedItems[1].name} +${selectedItems.length - 2} more`;
+    }
+    return "Select Signature Item";
   }, [
     isDiscount,
     state.discountValue,
@@ -308,14 +396,147 @@ export function BurnPassPreviewCard({
     currencySymbol,
   ]);
 
+  const coveredMenuValue = useMemo(
+    () => computeCoveredMenuValue(state, catalogItems, selectedItems),
+    [state, catalogItems, selectedItems],
+  );
+  const maxCoveredItemPrice = coveredMenuValue.amount;
+
+  const mediaSlides = useMemo<Array<{ url: string; label: string }>>(() => {
+    if (isDiscount) return [];
+    if (state.visualAssetSource === "custom_banner") {
+      return state.customAssetUrl.trim()
+        ? [
+            {
+              url: state.customAssetUrl.trim(),
+              label: state.title.trim() || "Custom Banner",
+            },
+          ]
+        : [];
+    }
+    const sourceItems =
+      state.itemSelectionMode === "from_category"
+        ? catalogItems.filter((i) =>
+            state.selectedCategoryNames.includes(i.category),
+          )
+        : selectedItems;
+    return sourceItems
+      .filter((i) => Boolean(i.imageUrl))
+      .map((i) => ({ url: i.imageUrl!, label: i.name }));
+  }, [
+    isDiscount,
+    state.visualAssetSource,
+    state.customAssetUrl,
+    state.title,
+    state.itemSelectionMode,
+    state.selectedCategoryNames,
+    catalogItems,
+    selectedItems,
+  ]);
+
+  const [slideIdx, setSlideIdx] = useState(0);
+
+  useEffect(() => {
+    setSlideIdx(0);
+  }, [mediaSlides.length]);
+
+  useEffect(() => {
+    if (mediaSlides.length <= 1) return;
+    const timer = setInterval(() => {
+      setSlideIdx((prev) => (prev + 1) % mediaSlides.length);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [mediaSlides.length]);
+
+  const activeSlide =
+    mediaSlides.length > 0
+      ? mediaSlides[slideIdx % mediaSlides.length]
+      : undefined;
+
   const pointsValueCurrency = master.pointsToCurrency(state.pointsCost || 0);
-  const firstItemWithImage = selectedItems.find((i) => i.imageUrl);
-  const previewBannerUrl =
-    !isDiscount && state.visualAssetSource === "custom_banner" && state.customAssetUrl.trim()
-      ? state.customAssetUrl.trim()
-      : !isDiscount && firstItemWithImage?.imageUrl
-        ? firstItemWithImage.imageUrl
-        : undefined;
+
+  const discountValNum = Math.max(0, Number(state.discountValue) || 0);
+  const discountCapNum =
+    state.discountMode === "percentage" &&
+    state.hasMaxCap &&
+    Number(state.maxDiscountCap) > 0
+      ? Number(state.maxDiscountCap)
+      : 0;
+  const discountMinSpendNum = Math.max(0, Number(state.minSpendAmount) || 0);
+
+  const discountScopeLabel =
+    state.discountScope === "specific_categories" &&
+    state.eligibleCategories.length > 0
+      ? `${state.eligibleCategories.slice(0, 2).join(", ").toUpperCase()} SAVINGS`
+      : "DINE-IN FOLIO SAVINGS";
+
+  const autoDiscountTitle =
+    state.discountMode === "percentage"
+      ? `${discountValNum}% Off Dining Bill${discountCapNum > 0 ? ` (Up to ${currencySymbol}${discountCapNum.toLocaleString()})` : ""}`
+      : `${currencySymbol}${discountValNum.toLocaleString()} Off Dining Bill`;
+
+  const autoDiscountDesc = (() => {
+    const offStr =
+      state.discountMode === "percentage"
+        ? `${discountValNum}% off`
+        : `${currencySymbol}${discountValNum.toLocaleString()} off`;
+    const scopeStr =
+      state.discountScope === "specific_categories" &&
+      state.eligibleCategories.length > 0
+        ? `eligible ${state.eligibleCategories.join(", ")} items`
+        : "your total food and beverage bill";
+    const minStr =
+      discountMinSpendNum > 0
+        ? ` on bills above ${currencySymbol}${discountMinSpendNum.toLocaleString()}`
+        : "";
+    return `Redeem your ${master.currencyName} to enjoy ${offStr} ${scopeStr}${minStr}.`;
+  })();
+
+  const isDefaultItemTitle =
+    !state.title.trim() ||
+    state.title.trim() === "Free Cold Coffee" ||
+    state.title.trim() === "Artisan Signature Reward";
+  const isDefaultDescription =
+    !state.description.trim() ||
+    state.description.trim().startsWith(
+      "Redeem your loyalty points for a curated dining privilege",
+    );
+
+  const discountPreviewTitle =
+    isStep1 || isDefaultItemTitle ? autoDiscountTitle : state.title.trim();
+  const discountPreviewDesc =
+    isStep1 || isDefaultDescription ? autoDiscountDesc : state.description.trim();
+
+  const cardHeadline = useMemo(() => {
+    if (isDiscount) return heroValueText;
+    if (!isStep1 && state.title.trim()) return state.title.trim();
+    if (state.itemSelectionMode === "multi_choice_bundle") {
+      return `Pick Any ${state.bundlePickCount || 1} Signature Treat`;
+    }
+    if (state.itemSelectionMode === "from_category") {
+      if (state.selectedCategoryNames.length === 1) {
+        return `Free ${state.selectedCategoryNames[0]} Dish`;
+      }
+      if (state.selectedCategoryNames.length > 1) {
+        return `Free Choice Across ${state.selectedCategoryNames.length} Categories`;
+      }
+      return "Select Menu Category";
+    }
+    if (selectedItems.length === 1) return selectedItems[0].name;
+    if (selectedItems.length > 1) {
+      return `${selectedItems.length} Eligible Menu Dishes`;
+    }
+    return "Select Signature Item";
+  }, [
+    isDiscount,
+    isStep1,
+    heroValueText,
+    state.title,
+    state.itemSelectionMode,
+    state.bundlePickCount,
+    state.selectedCategoryNames,
+    selectedItems,
+  ]);
 
   return (
     <div className="bg-white rounded-xl shadow-xs border border-[#e7e5e4] p-5">
@@ -328,64 +549,168 @@ export function BurnPassPreviewCard({
             Live Diner Wallet Pass
           </h3>
         </div>
-        <span className="text-[10px] font-bold text-stone-600 uppercase tracking-wider bg-stone-100 px-2 py-0.5 rounded">
+        <span className="text-[10px] font-bold text-stone-600 uppercase tracking-wider bg-stone-100 px-2 py-0.5 rounded whitespace-nowrap">
           {isDiscount ? "DISCOUNT" : "ITEM"}
         </span>
       </div>
 
       <div
-        className={`relative rounded-xl p-4 sm:p-5 shadow-sm overflow-hidden border ${theme.cardBg} ${theme.border}`}
+        className={`relative rounded-xl p-4 sm:p-5 shadow-md overflow-hidden border ${theme.cardBg} ${theme.border}`}
       >
-        {previewBannerUrl && (
-          <div className="mb-3 h-28 w-full rounded-lg overflow-hidden border border-white/15 bg-black/20">
-            <img
-              src={previewBannerUrl}
-              alt={state.title || "Reward Preview"}
-              className="w-full h-full object-cover"
-            />
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2 mb-3">
+        {/* Top Row: Clean single-line pills */}
+        <div className="flex items-center justify-between gap-2 mb-3.5">
           <span
-            className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full ${theme.accentPill}`}
+            className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full whitespace-nowrap ${theme.accentPill}`}
           >
             {state.badgeLabel.trim() ||
               (isDiscount ? "VIP PRIVILEGE" : "MEMBER REWARD")}
           </span>
-          <div className="flex items-center gap-1 bg-white text-[#0c0a09] px-2.5 py-0.5 rounded-full shadow-xs">
-            <span className="material-symbols-outlined text-[13px] text-amber-600">
-              stars
+          {!isPointsConfiguredStep ? (
+            <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/12 text-white/90 border border-white/15 whitespace-nowrap">
+              Points in Step 3
             </span>
-            <span className="text-xs font-bold tabular-nums">
-              {(state.pointsCost || 0).toLocaleString()} pts
-            </span>
-          </div>
+          ) : (
+            <div className="flex items-center gap-1 bg-white text-[#0c0a09] px-2.5 py-0.5 rounded-full shadow-xs whitespace-nowrap">
+              <span className="material-symbols-outlined text-[13px] text-amber-600">
+                stars
+              </span>
+              <span className="text-xs font-bold tabular-nums">
+                {(state.pointsCost || 0).toLocaleString()} pts
+              </span>
+            </div>
+          )}
         </div>
 
-        <p className="font-serif text-xl sm:text-2xl font-normal tracking-tight text-white leading-snug">
-          {heroValueText}
-        </p>
-        <p className="mt-1 text-xs sm:text-sm font-semibold text-white/95 truncate">
-          {state.title.trim() || "Untitled Burn Reward"}
-        </p>
-        <p
-          className={`mt-1 text-[11px] leading-relaxed line-clamp-2 ${theme.mutedText}`}
-        >
-          {state.description.trim() ||
-            "Guest presents this pass at POS checkout or QR dining to burn points."}
-        </p>
+        {/* Main Card Body */}
+        {!isDiscount ? (
+          <div className="rounded-xl bg-white/10 border border-white/15 p-3.5 space-y-3">
+            <div className="flex items-start gap-3.5">
+              {/* Crisp Dish Thumbnail or Icon (auto-advances smoothly when >1 photo) */}
+              <div className="w-16 h-16 rounded-lg overflow-hidden bg-black/25 border border-white/20 flex items-center justify-center shrink-0">
+                {activeSlide ? (
+                  <img
+                    src={activeSlide.url}
+                    alt={activeSlide.label}
+                    className="w-full h-full object-cover transition-opacity duration-300"
+                  />
+                ) : (
+                  <span className="material-symbols-outlined text-[24px] text-white/75">
+                    restaurant
+                  </span>
+                )}
+              </div>
 
-        <div className="mt-3.5 pt-2.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <span className={theme.mutedText}>
-            {isDiscount
-              ? `Min Spend: ${Number(state.minSpendAmount) > 0 ? `${currencySymbol}${Number(state.minSpendAmount).toLocaleString()}` : "None"}`
-              : state.itemSelectionMode === "from_category"
-                ? `${state.selectedCategoryNames.length} categories`
-                : `${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"} linked`}
+              {/* Clean Non-Truncated Title + Choice Summary + Covered Value */}
+              <div className="min-w-0 flex-1">
+                <p className="font-serif text-base sm:text-lg font-normal tracking-tight text-white leading-snug">
+                  {cardHeadline}
+                </p>
+                <p className={`mt-1 text-[11px] leading-snug ${theme.mutedText}`}>
+                  {state.itemSelectionMode === "multi_choice_bundle"
+                    ? selectedItems.length > 0
+                      ? `Choose any ${state.bundlePickCount || 1} item${(state.bundlePickCount || 1) === 1 ? "" : "s"} from ${selectedItems.length} eligible choice${selectedItems.length === 1 ? "" : "s"} (${selectedItems.slice(0, 3).map((i) => i.name).join(", ")}${selectedItems.length > 3 ? ", ..." : ""})`
+                      : `Choose any ${state.bundlePickCount || 1} complimentary item${(state.bundlePickCount || 1) === 1 ? "" : "s"} from your selected bundle`
+                    : state.itemSelectionMode === "from_category"
+                      ? state.selectedCategoryNames.length > 0
+                        ? `Valid on any 1 item from ${state.selectedCategoryNames.join(", ")}`
+                        : "Pick eligible POS categories to unlock"
+                      : selectedItems.length > 0
+                        ? `Complimentary ${selectedItems.slice(0, 2).map((i) => i.name).join(" or ")}${selectedItems.length > 2 ? ` +${selectedItems.length - 2} more` : ""}`
+                        : "Select a POS menu dish to gift for free"}
+                </p>
+                {maxCoveredItemPrice > 0 && (
+                  <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between gap-2">
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-white/65">
+                      COVERED VALUE
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-200 tabular-nums">
+                      {coveredMenuValue.isRange ? "Up to " : ""}
+                      {currencySymbol}
+                      {maxCoveredItemPrice.toLocaleString()} Menu Free
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Full readable list of selected items or categories (no awkward ... cut-offs) */}
+            {state.itemSelectionMode === "from_category" ? (
+              state.selectedCategoryNames.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
+                  {state.selectedCategoryNames.map((cat) => (
+                    <span
+                      key={cat}
+                      className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white/12 text-white border border-white/15"
+                    >
+                      {cat}
+                    </span>
+                  ))}
+                </div>
+              )
+            ) : (
+              selectedItems.length > 1 && (
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
+                  {selectedItems.map((itm) => {
+                    const isActivePhoto = activeSlide?.label === itm.name;
+                    return (
+                      <span
+                        key={itm.id}
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                          isActivePhoto
+                            ? "bg-white text-[#0c0a09] border-white"
+                            : "bg-white/10 text-white/90 border-white/15"
+                        }`}
+                      >
+                        {itm.name} ({currencySymbol}
+                        {itm.price.toLocaleString()})
+                      </span>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl bg-white/10 border border-white/15 py-4 px-3.5 text-center">
+            <p className="font-serif text-2xl sm:text-3xl font-normal tracking-tight text-white leading-tight">
+              {heroValueText}
+            </p>
+            <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/75">
+              {discountScopeLabel}
+            </p>
+            <p className="mt-2 text-xs font-bold text-white/95">
+              {discountPreviewTitle}
+            </p>
+            <p className={`mt-1 text-[11px] leading-relaxed ${theme.mutedText}`}>
+              {discountPreviewDesc}
+            </p>
+          </div>
+        )}
+
+        {/* Guest Copy Preview for Item mode */}
+        {!isDiscount && (
+          <p className={`mt-2.5 text-[11px] leading-relaxed line-clamp-2 ${theme.mutedText}`}>
+            {state.description.trim() ||
+              "Guests burn points at POS counter checkout or Table QR to redeem."}
+          </p>
+        )}
+
+        {/* Perforated Footer */}
+        <div className="mt-3.5 pt-2.5 border-t border-dashed border-white/20 flex items-center justify-between gap-2 text-[11px]">
+          <span className={`flex items-center gap-1.5 ${theme.mutedText}`}>
+            <span className="material-symbols-outlined text-[13px]">
+              qr_code_2
+            </span>
+            <span>POS &amp; Table QR</span>
           </span>
-          <span className="font-semibold text-white/90 tabular-nums">
-            {`~${currencySymbol}${pointsValueCurrency.toFixed(0)} value`}
+          <span className="font-semibold text-white/90 tabular-nums whitespace-nowrap">
+            {!isPointsConfiguredStep
+              ? isDiscount
+                ? `Min: ${Number(state.minSpendAmount) > 0 ? `${currencySymbol}${Number(state.minSpendAmount).toLocaleString()}` : "None"}`
+                : state.itemSelectionMode === "from_category"
+                  ? `${state.selectedCategoryNames.length} categories`
+                  : `${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"} linked`
+              : `~${currencySymbol}${pointsValueCurrency.toFixed(0)} value`}
           </span>
         </div>
       </div>
@@ -705,3 +1030,156 @@ export function LoyaltyBurnWizardFrame({
     </div>
   );
 }
+
+interface BurnBannerUploadBoxProps {
+  orgId?: string;
+  imageUrl: string;
+  onUploaded: (url: string) => void;
+  onRemove?: () => void;
+  compact?: boolean;
+}
+
+/**
+ * Shared image uploader for Burning Reward promo banners using Convex file storage.
+ */
+export function BurnBannerUploadBox({
+  orgId,
+  imageUrl,
+  onUploaded,
+  onRemove,
+  compact = false,
+}: BurnBannerUploadBoxProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const generateUploadUrl = useMutation(api.organizations.generateUploadUrl);
+  const resolveBurnAssetUploadUrl = useMutation(
+    (api.loyalty as any).resolveBurnAssetUploadUrl,
+  );
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadError(null);
+    if (!file.type.startsWith("image/")) {
+      setUploadError("Please select a PNG, JPG, or WebP image file.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError("Banner file size must be 5 MB or smaller.");
+      return;
+    }
+
+    try {
+      setIsUploading(true);
+      const uploadUrl = await generateUploadUrl();
+      const resp = await fetch(uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      if (!resp.ok) {
+        throw new Error(`Upload failed (${resp.status})`);
+      }
+      const { storageId } = (await resp.json()) as { storageId?: string };
+      if (!storageId) {
+        throw new Error("Missing storage ID from upload response.");
+      }
+      const publicUrl = await resolveBurnAssetUploadUrl({
+        ...(orgId ? { explicitOrgId: orgId as any } : {}),
+        storageId: storageId as any,
+      });
+      if (!publicUrl) {
+        throw new Error("Could not resolve uploaded banner URL.");
+      }
+      onUploaded(publicUrl);
+    } catch (err: any) {
+      setUploadError(err?.message || "Failed to upload banner image.");
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleFileChange}
+        aria-label="Upload Reward Banner"
+        className="hidden"
+      />
+
+      {imageUrl ? (
+        <div className="rounded-xl border border-[#e7e5e4] bg-[#faf2ee]/60 p-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={imageUrl}
+              alt="Uploaded Reward Banner"
+              className="w-12 h-12 rounded-lg object-cover border border-stone-200 shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#0c0a09] truncate">
+                Custom Banner Uploaded
+              </p>
+              <p className="text-[11px] text-stone-500">
+                Synced to guest wallet pass
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={isUploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-800 cursor-pointer disabled:opacity-50"
+            >
+              {isUploading ? "Uploading..." : "Replace"}
+            </button>
+            {onRemove && (
+              <button
+                type="button"
+                onClick={onRemove}
+                className="px-2 py-1.5 rounded-lg text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={isUploading}
+          onClick={() => fileInputRef.current?.click()}
+          className={`w-full rounded-xl border-2 border-dashed border-[#e7e5e4] bg-[#faf2ee]/50 hover:bg-[#faf2ee] hover:border-stone-400 transition-colors flex flex-col items-center justify-center text-center cursor-pointer disabled:opacity-50 ${
+            compact ? "px-3 py-3" : "px-4 py-5"
+          }`}
+        >
+          <span className="material-symbols-outlined text-[22px] text-[#0c0a09] mb-1">
+            cloud_upload
+          </span>
+          <span className="text-xs font-bold text-[#0c0a09]">
+            {isUploading ? "Uploading Banner..." : "Upload Banner"}
+          </span>
+          <span className="text-[11px] text-stone-500 mt-0.5">
+            PNG, JPG, or WebP up to 5 MB (16:9 or 1:1)
+          </span>
+        </button>
+      )}
+
+      {uploadError && (
+        <p role="alert" className="text-[11px] text-rose-700 font-medium">
+          {uploadError}
+        </p>
+      )}
+    </div>
+  );
+}
+

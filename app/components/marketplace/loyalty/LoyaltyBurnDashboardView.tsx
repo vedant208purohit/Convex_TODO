@@ -803,9 +803,17 @@ export function LoyaltyBurnDashboardView({
                             </div>
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-bold text-[#0c0a09] truncate max-w-[210px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    router.push(
+                                      `/marketplace/loyalty/rewards/performance/${reward._id}`,
+                                    )
+                                  }
+                                  className="font-bold text-[#0c0a09] hover:underline truncate max-w-[210px] text-left cursor-pointer"
+                                >
                                   {reward.title}
-                                </span>
+                                </button>
                                 {reward.badgeLabel && (
                                   <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200/60 text-[9.5px] font-bold">
                                     {reward.badgeLabel}
@@ -1161,6 +1169,20 @@ export function LoyaltyBurnDashboardView({
               right: menuPosition.right,
             }}
           >
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = activeMenuReward._id;
+                closeMenu();
+                router.push(`/marketplace/loyalty/rewards/performance/${targetId}`);
+              }}
+              className="w-full px-3.5 py-2 text-left text-[#0c0a09] hover:bg-[#faf2ee] font-medium flex items-center gap-2 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px] text-[#7a716b]">
+                query_stats
+              </span>
+              <span>View Analytics</span>
+            </button>
             {activeMenuReward.status !== "draft" && (
               <button
                 type="button"

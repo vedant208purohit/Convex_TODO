@@ -1015,24 +1015,6 @@ export function LoyaltyRuleStep4View() {
             </div>
 
             {/* Action Links */}
-            <div className="flex items-center justify-between pt-1 text-xs">
-              <button
-                type="button"
-                className="text-[#7a716b] hover:text-[#0c0a09] font-medium flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[16px]">
-                  visibility
-                </span>
-                <span>View Details</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => router.push("/marketplace")}
-                className="text-rose-600 hover:text-rose-700 font-medium transition-colors cursor-pointer"
-              >
-                Discard Rule
-              </button>
-            </div>
           </div>
 
           {/* Quick Operational Metrics Card */}
