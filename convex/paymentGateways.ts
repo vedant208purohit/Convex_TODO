@@ -4,7 +4,8 @@ import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireAuth, resolveStoreOrganization } from "./organizationUsers";
 import { encryptCredentials, decryptCredentials, maskKeyIdentifier } from "./paymentGatewayCrypto";
-import { resolveOrganizationCurrency, formatCurrencyMinor } from "../lib/constants/countries";
+import { resolveOrganizationCurrency, formatCurrencyMinor, validateGatewayCurrencySupport } from "../lib/constants/countries";
+import { normalizeProviderPaymentMethod, isDiagnosticPaymentRecord } from "./paymentMethodNormalizer";
 import {
   PublicGatewayConnection,
   PaymentConnectionType,
@@ -29,6 +30,40 @@ function toPublicConnection(conn: any): PublicGatewayConnection {
     ...safeProps,
     maskedKeyId: maskKeyIdentifier(conn.providerAccountId),
   };
+}
+
+/**
+ * Determines if a transaction record is an eligible customer-facing financial transaction
+ * (excludes internal diagnostics, webhook health checks, provider-generated void@razorpay.com
+ * test records without order linkage, and unlinked reconciliation entries).
+ */
+function isEligibleCustomerTransaction(r: any, includeUnlinked = false): boolean {
+  if (!r) return false;
+  if (isDiagnosticPaymentRecord(r)) return false;
+
+  if (r.transactionType === "provider_test") return false;
+  if (!includeUnlinked && r.transactionType === "unlinked_reconciliation") return false;
+
+  const email = (r.customerEmail || "").toLowerCase().trim();
+  const hasOrderLinkage = Boolean(
+    r.internalOrderId ||
+    r.metadata?.orderId ||
+    r.metadata?.prestOrderId ||
+    r.metadata?.internalOrderId ||
+    r.metadata?.orderNumber
+  );
+
+  // Exclude unrelated Razorpay provider test records (void@razorpay.com with no PREST order linkage)
+  if (!hasOrderLinkage && email === "void@razorpay.com") {
+    return false;
+  }
+
+  // Exclude unlinked provider-synced records that have no PREST order linkage unless explicitly requested
+  if (!includeUnlinked && r.provider === "razorpay" && !hasOrderLinkage && r.reconciliationStatus !== "linked" && r.reconciliationStatus !== "reconciled") {
+    return false;
+  }
+
+  return true;
 }
 
 // =========================================================================
@@ -189,10 +224,22 @@ export const getActivePaymentGateway = query({
       null
       : null;
 
+    const storeCurrencyInfo = resolveOrganizationCurrency(org);
+    const storeCurrency = (storeCurrencyInfo.code || "INR").toUpperCase();
+    const gatewayCurrencySupport = {
+      razorpay: validateGatewayCurrencySupport("razorpay", storeCurrency, {
+        internationalEnabled: (rzpConn?.metadata as any)?.internationalEnabled,
+      }),
+      stripe: validateGatewayCurrencySupport("stripe", storeCurrency),
+      phonepe: validateGatewayCurrencySupport("phonepe", storeCurrency),
+    };
+
     return {
       activeGateway,
       availableGateways,
       hasConnectedGateway: availableGateways.length > 0 || Boolean(phonepeConn),
+      storeCurrency,
+      gatewayCurrencySupport,
       razorpay: rzpConn ? toPublicConnection(rzpConn) : null,
       stripe: stripeConn ? toPublicConnection(stripeConn) : null,
       phonepe: phonepeConn ? toPublicConnection(phonepeConn) : null,
@@ -372,6 +419,7 @@ export const getConnectionCredentials = query({
 export const getWebhookVerificationDetails = query({
   args: {
     organizationId: v.optional(v.id("organizations")),
+    slug: v.optional(v.string()),
     provider: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -379,17 +427,27 @@ export const getWebhookVerificationDetails = query({
     let org: any = null;
     if (args.organizationId) {
       org = await ctx.db.get(args.organizationId);
+    } else if (args.slug) {
+      org = await ctx.db
+        .query("organizations")
+        .withIndex("by_slug", (q) => q.eq("slug", args.slug!))
+        .first();
     } else {
       org = await ctx.db.query("organizations").first();
     }
     if (!org) return null;
 
-    const connections = await ctx.db
+    let connections = await ctx.db
       .query("payment_gateway_connections")
-      .withIndex("by_org_and_provider", (q) =>
-        q.eq("organizationId", org._id).eq("provider", provider)
-      )
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
       .collect();
+
+    const p = provider.toLowerCase();
+    connections = connections.filter(
+      (c) =>
+        c.provider === p ||
+        (p === "phonepe" && (c.provider === "phonepe" || c.provider === "phonepe_gateway"))
+    );
 
     const conn =
       connections.find((c) => c.status === "connected") ||
@@ -812,6 +870,11 @@ export const recordTransaction = mutation({
     errorCode: v.optional(v.string()),
     errorMessage: v.optional(v.string()),
     refundedAmountMinor: v.optional(v.number()),
+    source: v.optional(v.string()),
+    environment: v.optional(v.string()),
+    transactionType: v.optional(v.string()),
+    reconciliationStatus: v.optional(v.string()),
+    providerMethodDetails: v.optional(v.any()),
     metadata: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
@@ -821,13 +884,23 @@ export const recordTransaction = mutation({
     const orgId = args.organizationId ?? conn.organizationId;
     const now = Date.now();
 
-    // Enforce idempotency via composite index
-    const existing = await ctx.db
+    // Enforce idempotency via composite index AND provider-wide payment ID (prevents cross-connection duplicates)
+    let existing = await ctx.db
       .query("payment_transactions")
       .withIndex("by_connection_and_provider_payment", (q) =>
         q.eq("connectionId", args.connectionId).eq("providerPaymentId", args.providerPaymentId)
       )
       .first();
+
+    if (!existing) {
+      const byProviderPayment = await ctx.db
+        .query("payment_transactions")
+        .withIndex("by_provider_and_payment_id", (q) =>
+          q.eq("provider", conn.provider).eq("providerPaymentId", args.providerPaymentId)
+        )
+        .collect();
+      existing = byProviderPayment.find((t) => t.organizationId === orgId) || null;
+    }
 
     let effectiveInternalOrderId = args.internalOrderId ?? existing?.internalOrderId;
     const candidateOrderId =
@@ -862,6 +935,20 @@ export const recordTransaction = mutation({
       } catch (_) { }
     }
 
+    if (!effectiveInternalOrderId && (args.metadata?.orderNumber || existing?.metadata?.orderNumber)) {
+      const targetOrderNumber = String(args.metadata?.orderNumber || existing?.metadata?.orderNumber);
+      try {
+        const ordByNum = await ctx.db
+          .query("orders")
+          .withIndex("by_org", (q) => q.eq("organizationId", orgId))
+          .filter((q) => q.eq(q.field("orderNumber"), targetOrderNumber))
+          .first();
+        if (ordByNum?._id) {
+          effectiveInternalOrderId = ordByNum._id;
+        }
+      } catch (_) { }
+    }
+
     let orderDoc: any = null;
     if (effectiveInternalOrderId) {
       try {
@@ -875,6 +962,59 @@ export const recordTransaction = mutation({
       ...existingMetadata,
       ...passedMetadata,
     };
+
+    const normalizedMethodResult = normalizeProviderPaymentMethod(conn.provider, args.paymentMethod);
+    const resolvedPaymentMethod =
+      normalizedMethodResult.paymentMethod !== "unknown"
+        ? normalizedMethodResult.paymentMethod
+        : existing?.paymentMethod || "unknown";
+    const resolvedMethodDetails =
+      args.providerMethodDetails ??
+      passedMetadata.providerMethodDetails ??
+      existing?.providerMethodDetails;
+
+    const isDiag = isDiagnosticPaymentRecord({
+      providerPaymentId: args.providerPaymentId,
+      customerEmail: args.customerEmail ?? existing?.customerEmail,
+      transactionType: args.transactionType,
+      reconciliationStatus: args.reconciliationStatus,
+      metadata: mergedMetadata,
+    });
+
+    const emailLower = (args.customerEmail ?? existing?.customerEmail ?? "").toLowerCase().trim();
+    const hasPrestOrderHint = Boolean(
+      effectiveInternalOrderId ||
+      mergedMetadata.orderId ||
+      mergedMetadata.prestOrderId ||
+      mergedMetadata.internalOrderId ||
+      mergedMetadata.orderNumber
+    );
+
+    const resolvedTransactionType =
+      args.transactionType ||
+      (isDiag
+        ? "diagnostic"
+        : orderDoc || effectiveInternalOrderId
+          ? "customer_payment"
+          : emailLower === "void@razorpay.com" && !hasPrestOrderHint
+            ? "provider_test"
+            : existing?.transactionType || "unlinked_reconciliation");
+
+    const resolvedReconciliationStatus =
+      args.reconciliationStatus ||
+      (isDiag || resolvedTransactionType === "provider_test"
+        ? "excluded"
+        : orderDoc || effectiveInternalOrderId
+          ? "linked"
+          : existing?.reconciliationStatus || "unlinked");
+
+    const resolvedSource =
+      args.source ||
+      (isDiag
+        ? "diagnostic_test_ping"
+        : existing?.source || (hasPrestOrderHint ? "prest_checkout" : "provider_sync"));
+
+    const resolvedEnvironment = args.environment || existing?.environment || conn.accountMode || "test";
 
     if (orderDoc) {
       // Order document is the single source of truth for order type and order number
@@ -904,8 +1044,13 @@ export const recordTransaction = mutation({
         providerOrderId: args.providerOrderId ?? existing.providerOrderId,
         internalOrderId: effectiveInternalOrderId,
         amountMinor: parsedAmountMinor,
-        currency: args.currency || existing.currency,
-        paymentMethod: args.paymentMethod || existing.paymentMethod,
+        currency: (args.currency || existing.currency || "INR").toUpperCase(),
+        paymentMethod: resolvedPaymentMethod,
+        providerMethodDetails: resolvedMethodDetails,
+        source: resolvedSource,
+        environment: resolvedEnvironment,
+        transactionType: resolvedTransactionType,
+        reconciliationStatus: resolvedReconciliationStatus,
         customerName: args.customerName || existing.customerName,
         customerEmail: args.customerEmail || existing.customerEmail,
         customerPhone: args.customerPhone || existing.customerPhone,
@@ -937,8 +1082,13 @@ export const recordTransaction = mutation({
       customerEmail: args.customerEmail,
       customerPhone: args.customerPhone,
       amountMinor: safeAmountMinor,
-      currency: args.currency,
-      paymentMethod: args.paymentMethod,
+      currency: (args.currency || "INR").toUpperCase(),
+      paymentMethod: resolvedPaymentMethod,
+      providerMethodDetails: resolvedMethodDetails,
+      source: resolvedSource,
+      environment: resolvedEnvironment,
+      transactionType: resolvedTransactionType,
+      reconciliationStatus: resolvedReconciliationStatus,
       status: args.status,
       providerStatus: args.providerStatus,
       paidAt: args.paidAt,
@@ -1646,6 +1796,7 @@ export const listTransactions = query({
     search: v.optional(v.string()),
     page: v.optional(v.number()),
     limit: v.optional(v.number()),
+    includeUnlinked: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireAuth(ctx);
@@ -1689,8 +1840,8 @@ export const listTransactions = query({
     // Filter within store boundary
     records = records.filter((r) => r.organizationId === org._id);
 
-    // Exclude internal diagnostic/test events from financial payment lists
-    records = records.filter((r) => !r.metadata?.isDiagnostic && !r.providerPaymentId?.startsWith("diag_"));
+    // Exclude internal diagnostic/test events and unrelated provider test records from financial payment lists
+    records = records.filter((r) => isEligibleCustomerTransaction(r, Boolean(args.includeUnlinked)));
 
     if (args.provider) {
       const p = args.provider.toLowerCase();
@@ -1719,7 +1870,8 @@ export const listTransactions = query({
           r.providerPaymentId.toLowerCase().includes(s) ||
           (r.customerEmail && r.customerEmail.toLowerCase().includes(s)) ||
           (r.customerName && r.customerName.toLowerCase().includes(s)) ||
-          (r.customerPhone && r.customerPhone.toLowerCase().includes(s))
+          (r.customerPhone && r.customerPhone.toLowerCase().includes(s)) ||
+          (r.metadata?.orderNumber && String(r.metadata.orderNumber).toLowerCase().includes(s))
       );
     }
 
@@ -2053,6 +2205,7 @@ export const listRefunds = query({
     search: v.optional(v.string()),
     page: v.optional(v.number()),
     limit: v.optional(v.number()),
+    includeUnlinked: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireAuth(ctx);
@@ -2161,6 +2314,7 @@ export const listSettlements = query({
     search: v.optional(v.string()),
     page: v.optional(v.number()),
     limit: v.optional(v.number()),
+    includeUnlinked: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireAuth(ctx);
@@ -2778,8 +2932,8 @@ export const getDashboardAnalytics = query({
         t.provider === p || (p === "phonepe" && (t.provider === "phonepe" || t.provider === "phonepe_gateway"))
       );
     }
-    // Exclude internal diagnostic/test events from financial totals
-    txns = txns.filter((t) => !t.metadata?.isDiagnostic && !t.providerPaymentId?.startsWith("diag_"));
+    // Exclude internal diagnostic/test events and unrelated provider test records from financial totals
+    txns = txns.filter((t) => isEligibleCustomerTransaction(t, false));
 
     // 3. Fetch refunds for this store organization within the query date range
     let refunds: any[];
@@ -3248,6 +3402,30 @@ export const processWebhookEvent = mutation({
         }
 
         const providerPaymentId = payment.id;
+        const isDiagWebhook =
+          args.providerEventId.startsWith("event_diag_") ||
+          isDiagnosticPaymentRecord({
+            providerPaymentId,
+            customerEmail: payment.email,
+            metadata: payment.notes,
+          });
+
+        if (isDiagWebhook) {
+          // Diagnostic / webhook health-check ping: keep in payment_webhook_events only, never create payment_transactions
+          await ctx.db.patch(eventRecordId, {
+            eventCategory: "webhook_health_check",
+            processingStatus: "processed",
+            processedAt: now,
+            updatedAt: now,
+          });
+          return {
+            eventId: eventRecordId,
+            alreadyProcessed: false,
+            status: "processed",
+            diagnostic: true,
+          };
+        }
+
         const rawStatus = payment.status;
         let normalizedStatus: "authorized" | "captured" | "failed" | "pending" = "pending";
         if (eventType === "payment.captured" || rawStatus === "captured") {
@@ -3265,6 +3443,40 @@ export const processWebhookEvent = mutation({
           )
           .first();
 
+        const methodNorm = normalizeProviderPaymentMethod(args.provider, payment);
+
+        let resolvedOrderId: Id<"orders"> | undefined = existingTxn?.internalOrderId;
+        const targetOrderId =
+          payment.notes?.orderId ||
+          payment.notes?.order_id ||
+          payment.notes?.prestOrderId ||
+          payment.notes?.internalOrderId;
+        if (!resolvedOrderId && targetOrderId) {
+          try {
+            const normOrderId = ctx.db.normalizeId("orders", targetOrderId);
+            if (normOrderId) resolvedOrderId = normOrderId;
+          } catch { }
+        }
+        if (!resolvedOrderId && payment.notes?.orderNumber) {
+          try {
+            const ordByNum = await ctx.db
+              .query("orders")
+              .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+              .filter((q) => q.eq(q.field("orderNumber"), String(payment.notes.orderNumber)))
+              .first();
+            if (ordByNum?._id) resolvedOrderId = ordByNum._id;
+          } catch { }
+        }
+        if (!resolvedOrderId && providerPaymentId) {
+          try {
+            const payDoc = await ctx.db
+              .query("orderPayments")
+              .filter((q) => q.eq(q.field("transactionReference"), providerPaymentId))
+              .first();
+            if (payDoc?.orderId) resolvedOrderId = payDoc.orderId;
+          } catch { }
+        }
+
         if (existingTxn) {
           const shouldUpdateStatus = canTransitionTransaction(existingTxn.status, normalizedStatus);
           const patchData: any = {
@@ -3272,31 +3484,31 @@ export const processWebhookEvent = mutation({
             updatedAt: now,
           };
 
+          if (methodNorm.paymentMethod !== "unknown") {
+            patchData.paymentMethod = methodNorm.paymentMethod;
+          }
+          if (methodNorm.providerMethodDetails) {
+            patchData.providerMethodDetails = methodNorm.providerMethodDetails;
+          }
+
           if (shouldUpdateStatus) {
             patchData.status = normalizedStatus;
           }
 
-          const targetOrderId =
-            payment.notes?.orderId ||
-            payment.notes?.order_id ||
-            payment.notes?.prestOrderId;
-          if (targetOrderId) {
-            try {
-              const normOrderId = ctx.db.normalizeId("orders", targetOrderId);
-              if (normOrderId) {
-                patchData.internalOrderId = normOrderId;
-                if (normalizedStatus === "captured") {
-                  const targetOrder = await ctx.db.get(normOrderId);
-                  if (targetOrder && targetOrder.paymentStatus !== "Paid") {
-                    await ctx.db.patch(targetOrder._id, {
-                      paymentStatus: "Paid",
-                      paymentMode: "Razorpay",
-                      updatedAt: now,
-                    });
-                  }
-                }
+          if (resolvedOrderId) {
+            patchData.internalOrderId = resolvedOrderId;
+            patchData.transactionType = "customer_payment";
+            patchData.reconciliationStatus = "linked";
+            if (normalizedStatus === "captured") {
+              const targetOrder = await ctx.db.get(resolvedOrderId);
+              if (targetOrder && targetOrder.paymentStatus !== "Paid") {
+                await ctx.db.patch(targetOrder._id, {
+                  paymentStatus: "Paid",
+                  paymentMode: args.provider === "stripe" ? "Stripe" : args.provider === "phonepe" ? "PhonePe" : "Razorpay",
+                  updatedAt: now,
+                });
               }
-            } catch { }
+            }
           }
 
           if (normalizedStatus === "captured") {
@@ -3317,18 +3529,42 @@ export const processWebhookEvent = mutation({
             throw new Error(`Cannot create transaction: No connection found for provider ${args.provider}`);
           }
 
+          const emailLower = (payment.email || "").toLowerCase().trim();
+          const hasPrestOrderHint = Boolean(
+            resolvedOrderId ||
+            payment.notes?.orderId ||
+            payment.notes?.prestOrderId ||
+            payment.notes?.orderNumber
+          );
+          const txType = resolvedOrderId
+            ? "customer_payment"
+            : emailLower === "void@razorpay.com" && !hasPrestOrderHint
+              ? "provider_test"
+              : "unlinked_reconciliation";
+          const reconStatus =
+            txType === "customer_payment"
+              ? "linked"
+              : txType === "provider_test"
+                ? "excluded"
+                : "unlinked";
+
           const txnId = await ctx.db.insert("payment_transactions", {
             organizationId: org._id,
             connectionId,
             provider: args.provider,
             providerPaymentId,
             providerOrderId: payment.order_id,
+            internalOrderId: resolvedOrderId,
             customerName: payment.notes?.customer_name || payment.notes?.name,
             customerEmail: payment.email,
             customerPhone: payment.contact,
             amountMinor: payment.amount || 0,
-            currency: payment.currency || "INR",
-            paymentMethod: payment.method || "card",
+            currency: (payment.currency || "INR").toUpperCase(),
+            paymentMethod: methodNorm.paymentMethod,
+            providerMethodDetails: methodNorm.providerMethodDetails,
+            source: "webhook",
+            transactionType: txType,
+            reconciliationStatus: reconStatus,
             status: normalizedStatus,
             providerStatus: rawStatus || normalizedStatus,
             paidAt:
@@ -3978,7 +4214,7 @@ export const processWebhookEvent = mutation({
           }
         }
 
-        const dataObj = phonepeObj?.data || phonepeObj || {};
+        const dataObj = phonepeObj?.payload || phonepeObj?.data || phonepeObj || {};
         const isRefund =
           args.eventType.toLowerCase().includes("refund") ||
           (dataObj.merchantTransactionId || "").startsWith("RFD_") ||
@@ -4190,25 +4426,29 @@ export const processWebhookEvent = mutation({
             });
           }
         } else {
-          // PhonePe Payment Processing
-          const providerPaymentId =
-            dataObj.transactionId ||
+          // PhonePe Payment Processing (supports both V2 checkout.order.* and V1 S2S payloads)
+          const firstPaymentDetail = Array.isArray(dataObj.paymentDetails) ? dataObj.paymentDetails[0] : undefined;
+          const providerOrderId =
+            dataObj.merchantOrderId ||
             dataObj.merchantTransactionId ||
-            dataObj.phonePeTxnId ||
+            dataObj.orderId ||
             args.providerEventId;
 
-          const providerOrderId =
-            dataObj.merchantTransactionId ||
-            dataObj.merchantOrderId ||
+          const providerPaymentId =
+            firstPaymentDetail?.transactionId ||
+            dataObj.transactionId ||
+            dataObj.phonePeTxnId ||
             dataObj.orderId ||
-            providerPaymentId;
+            providerOrderId;
 
           const rawCode = (phonepeObj?.code || dataObj.responseCode || args.eventType || "").toUpperCase();
-          const rawState = (dataObj.state || "").toUpperCase();
+          const rawState = (dataObj.state || firstPaymentDetail?.state || "").toUpperCase();
 
           let normalizedStatus: "authorized" | "captured" | "failed" | "pending" = "pending";
           if (
             rawCode === "PAYMENT_SUCCESS" ||
+            rawCode === "PAYMENT_COMPLETED" ||
+            rawCode === "CHECKOUT.ORDER.COMPLETED" ||
             rawCode === "SUCCESS" ||
             rawState === "COMPLETED" ||
             rawState === "SUCCESS"
@@ -4218,10 +4458,12 @@ export const processWebhookEvent = mutation({
             rawCode === "PAYMENT_ERROR" ||
             rawCode === "PAYMENT_DECLINED" ||
             rawCode === "PAYMENT_FAILED" ||
+            rawCode === "CHECKOUT.ORDER.FAILED" ||
             rawCode === "FAILED" ||
             rawCode === "DECLINED" ||
             rawState === "FAILED" ||
-            rawState === "DECLINED"
+            rawState === "DECLINED" ||
+            rawState === "ORDER_EXPIRED"
           ) {
             normalizedStatus = "failed";
           } else {
@@ -4231,11 +4473,63 @@ export const processWebhookEvent = mutation({
           const amountMinor =
             typeof dataObj.amount === "number"
               ? dataObj.amount
-              : typeof parsedPayload.amount === "number"
-                ? parsedPayload.amount
-                : 0;
+              : typeof firstPaymentDetail?.amount === "number"
+                ? firstPaymentDetail.amount
+                : typeof parsedPayload.amount === "number"
+                  ? parsedPayload.amount
+                  : 0;
 
-          // Check if transaction already exists
+          // Resolve internalOrderId from notes, MT_<orderId>_<ts>, or orderPayments
+          let resolvedOrderId: Id<"orders"> | undefined = undefined;
+          const candidateOrderIds: string[] = [];
+          if (dataObj.notes?.orderId) candidateOrderIds.push(String(dataObj.notes.orderId));
+          if (dataObj.notes?.prestOrderId) candidateOrderIds.push(String(dataObj.notes.prestOrderId));
+          if (dataObj.merchantOrderId) {
+            const mo = String(dataObj.merchantOrderId);
+            candidateOrderIds.push(mo);
+            if (mo.startsWith("MT_")) {
+              const parts = mo.split("_");
+              if (parts.length >= 2 && parts[1]) candidateOrderIds.push(parts[1]);
+            }
+          }
+          if (providerOrderId && String(providerOrderId).startsWith("MT_")) {
+            const parts = String(providerOrderId).split("_");
+            if (parts.length >= 2 && parts[1]) candidateOrderIds.push(parts[1]);
+          }
+
+          for (const candidate of candidateOrderIds) {
+            try {
+              const norm = ctx.db.normalizeId("orders", candidate);
+              if (norm) {
+                resolvedOrderId = norm;
+                break;
+              }
+            } catch {}
+          }
+
+          if (!resolvedOrderId && dataObj.notes?.orderNumber) {
+            const ordByNum = await ctx.db
+              .query("orders")
+              .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+              .filter((q) => q.eq(q.field("orderNumber"), String(dataObj.notes.orderNumber)))
+              .first();
+            if (ordByNum?._id) resolvedOrderId = ordByNum._id;
+          }
+
+          if (!resolvedOrderId && (providerPaymentId || providerOrderId)) {
+            const payDoc = await ctx.db
+              .query("orderPayments")
+              .filter((q) =>
+                q.or(
+                  q.eq(q.field("transactionReference"), providerPaymentId),
+                  q.eq(q.field("transactionReference"), providerOrderId)
+                )
+              )
+              .first();
+            if (payDoc?.orderId) resolvedOrderId = payDoc.orderId;
+          }
+
+          // Check if transaction already exists by providerPaymentId, providerOrderId, or internalOrderId
           let existingTxn = await ctx.db
             .query("payment_transactions")
             .withIndex("by_provider_and_payment_id", (q) =>
@@ -4252,11 +4546,118 @@ export const processWebhookEvent = mutation({
               .first();
           }
 
+          if (!existingTxn && resolvedOrderId) {
+            existingTxn = await ctx.db
+              .query("payment_transactions")
+              .withIndex("by_internal_order", (q) =>
+                q.eq("internalOrderId", resolvedOrderId!)
+              )
+              .first();
+          }
+
+          if (!resolvedOrderId && existingTxn?.internalOrderId) {
+            resolvedOrderId = existingTxn.internalOrderId;
+          }
+
+          const methodNorm = normalizeProviderPaymentMethod("phonepe", dataObj);
+          const resolvedMethod =
+            methodNorm.paymentMethod && methodNorm.paymentMethod !== "unknown"
+              ? methodNorm.paymentMethod
+              : existingTxn?.paymentMethod && existingTxn.paymentMethod !== "unknown"
+                ? existingTxn.paymentMethod
+                : "upi";
+
+          let linkedOrder: any = null;
+          let orderItemsSummary: string | undefined = undefined;
+          let orderItemsCount = 0;
+
+          if (resolvedOrderId) {
+            linkedOrder = await ctx.db.get(resolvedOrderId);
+            if (linkedOrder) {
+              if (normalizedStatus === "captured") {
+                if (linkedOrder.paymentStatus !== "Paid" || linkedOrder.paymentMode !== "PhonePe") {
+                  await ctx.db.patch(linkedOrder._id, {
+                    paymentStatus: "Paid",
+                    paymentMode: "PhonePe",
+                    updatedAt: now,
+                  });
+                }
+
+                // Idempotently insert Credit entry in orderPayments
+                const existingOrderPayments = await ctx.db
+                  .query("orderPayments")
+                  .withIndex("by_order", (q) => q.eq("orderId", linkedOrder._id))
+                  .collect();
+                const hasCredit = existingOrderPayments.some(
+                  (p) =>
+                    p.transactionReference === providerPaymentId ||
+                    p.transactionReference === providerOrderId ||
+                    p.paymentType === "Credit"
+                );
+                if (!hasCredit) {
+                  await ctx.db.insert("orderPayments", {
+                    organizationId: linkedOrder.organizationId,
+                    orderId: linkedOrder._id,
+                    paymentModeName: "PhonePe",
+                    paymentType: "Credit",
+                    amount: linkedOrder.totalAmount,
+                    payAmount: linkedOrder.totalAmount,
+                    refundAmount: 0,
+                    transactionReference: providerPaymentId || providerOrderId,
+                    createdAt: now,
+                  });
+                }
+              } else if (normalizedStatus === "failed" && linkedOrder.paymentStatus === "Pending") {
+                await ctx.db.patch(linkedOrder._id, {
+                  paymentStatus: "Failed",
+                  paymentMode: "PhonePe",
+                  updatedAt: now,
+                });
+              }
+
+              const oItems = await ctx.db
+                .query("orderItems")
+                .withIndex("by_order", (q) => q.eq("orderId", linkedOrder._id))
+                .collect();
+              orderItemsCount = oItems.length;
+              if (oItems.length > 0) {
+                orderItemsSummary = `${oItems
+                  .map((i) => `${i.itemName || "Item"}${i.quantity > 1 ? ` x${i.quantity}` : ""}`)
+                  .join(", ")} (${oItems.length} item${oItems.length > 1 ? "s" : ""})`;
+              }
+            }
+          }
+
+          const mergedMetadata: Record<string, any> = {
+            ...(existingTxn?.metadata || {}),
+            ...(typeof dataObj === "object" && dataObj ? dataObj : {}),
+            merchantOrderId: providerOrderId,
+            phonePeTxnId: providerPaymentId,
+            providerRefId:
+              firstPaymentDetail?.rail?.utr ||
+              firstPaymentDetail?.transactionId ||
+              dataObj.orderId ||
+              providerPaymentId,
+            ...(linkedOrder
+              ? {
+                  orderId: linkedOrder._id,
+                  orderNumber: linkedOrder.orderNumber,
+                  orderType: linkedOrder.orderType,
+                  itemsCount: orderItemsCount,
+                  itemsSummary: orderItemsSummary,
+                }
+              : {}),
+          };
+
           if (existingTxn) {
             const shouldUpdateStatus = canTransitionTransaction(existingTxn.status, normalizedStatus);
             const patchData: any = {
               providerStatus: rawState || rawCode || existingTxn.providerStatus,
+              paymentMethod: resolvedMethod,
+              ...(methodNorm.providerMethodDetails ? { providerMethodDetails: methodNorm.providerMethodDetails } : {}),
+              ...(providerOrderId ? { providerOrderId } : {}),
               updatedAt: now,
+              metadata: mergedMetadata,
             };
 
             if (shouldUpdateStatus) {
@@ -4271,27 +4672,15 @@ export const processWebhookEvent = mutation({
               patchData.errorMessage = phonepeObj?.message || dataObj.message || "Payment failed";
             }
 
-            const targetOrderId =
-              dataObj.notes?.orderId ||
-              dataObj.notes?.prestOrderId ||
-              dataObj.merchantOrderId;
-            if (targetOrderId) {
-              try {
-                const normOrderId = ctx.db.normalizeId("orders", targetOrderId);
-                if (normOrderId) {
-                  patchData.internalOrderId = normOrderId;
-                  if (normalizedStatus === "captured") {
-                    const targetOrder = await ctx.db.get(normOrderId);
-                    if (targetOrder && targetOrder.paymentStatus !== "Paid") {
-                      await ctx.db.patch(targetOrder._id, {
-                        paymentStatus: "Paid",
-                        paymentMode: "PhonePe",
-                        updatedAt: now,
-                      });
-                    }
-                  }
-                }
-              } catch { }
+            if (resolvedOrderId) {
+              patchData.internalOrderId = resolvedOrderId;
+              patchData.transactionType = "customer_payment";
+              patchData.reconciliationStatus = "linked";
+              if (linkedOrder) {
+                patchData.customerName = linkedOrder.customerName || existingTxn.customerName;
+                patchData.customerEmail = linkedOrder.customerEmail || existingTxn.customerEmail;
+                patchData.customerPhone = linkedOrder.customerPhone || existingTxn.customerPhone;
+              }
             }
 
             await ctx.db.patch(existingTxn._id, patchData);
@@ -4300,33 +4689,7 @@ export const processWebhookEvent = mutation({
               throw new Error(`Cannot create transaction: No connection found for provider ${args.provider}`);
             }
 
-            const paymentMethod =
-              dataObj.paymentInstrument?.type ||
-              (dataObj.paymentInstrument ? JSON.stringify(dataObj.paymentInstrument) : "PhonePe UPI");
-
-            let internalOrderId: any = undefined;
-            const targetOrderId =
-              dataObj.notes?.orderId ||
-              dataObj.notes?.prestOrderId ||
-              dataObj.merchantOrderId;
-            if (targetOrderId) {
-              try {
-                const normOrderId = ctx.db.normalizeId("orders", targetOrderId);
-                if (normOrderId) {
-                  internalOrderId = normOrderId;
-                  if (normalizedStatus === "captured") {
-                    const targetOrder = await ctx.db.get(normOrderId);
-                    if (targetOrder && targetOrder.paymentStatus !== "Paid") {
-                      await ctx.db.patch(targetOrder._id, {
-                        paymentStatus: "Paid",
-                        paymentMode: "PhonePe",
-                        updatedAt: now,
-                      });
-                    }
-                  }
-                }
-              } catch { }
-            }
+            const connDoc = await ctx.db.get(connectionId);
 
             const txnId = await ctx.db.insert("payment_transactions", {
               organizationId: org._id,
@@ -4334,13 +4697,18 @@ export const processWebhookEvent = mutation({
               provider: args.provider,
               providerPaymentId,
               providerOrderId,
-              internalOrderId,
-              customerName: dataObj.customerName || dataObj.notes?.name,
-              customerEmail: dataObj.customerEmail || dataObj.email,
-              customerPhone: dataObj.customerPhone || dataObj.mobileNumber,
-              amountMinor,
+              internalOrderId: resolvedOrderId,
+              customerName: linkedOrder?.customerName || dataObj.customerName || dataObj.notes?.name,
+              customerEmail: linkedOrder?.customerEmail || dataObj.customerEmail || dataObj.email,
+              customerPhone: linkedOrder?.customerPhone || dataObj.customerPhone || dataObj.mobileNumber,
+              amountMinor: amountMinor || linkedOrder?.totalAmount || 0,
               currency: "INR",
-              paymentMethod,
+              paymentMethod: resolvedMethod,
+              providerMethodDetails: methodNorm.providerMethodDetails,
+              source: "webhook",
+              environment: connDoc?.accountMode || "test",
+              transactionType: resolvedOrderId ? "customer_payment" : "unlinked_reconciliation",
+              reconciliationStatus: resolvedOrderId ? "linked" : "unlinked",
               status: normalizedStatus,
               providerStatus: rawState || rawCode || normalizedStatus,
               paidAt: normalizedStatus === "captured" ? now : undefined,
@@ -4348,7 +4716,7 @@ export const processWebhookEvent = mutation({
               errorCode: normalizedStatus === "failed" ? rawCode : undefined,
               errorMessage: normalizedStatus === "failed" ? (phonepeObj?.message || "Payment failed") : undefined,
               refundedAmountMinor: 0,
-              metadata: dataObj,
+              metadata: mergedMetadata,
               createdAt: now,
               updatedAt: now,
             });
@@ -5049,26 +5417,32 @@ export const runScheduledSync: any = internalAction({
           resourceType: "transactions",
           url: `${baseUrl}/payments`,
           basicAuth,
-          mapItemToMutation: (item: any) => ({
-            connectionId: conn._id,
-            providerPaymentId: item.id,
-            providerOrderId: item.order_id,
-            customerEmail: item.email,
-            customerPhone: item.contact,
-            amountMinor: item.amount || 0,
-            currency: item.currency || "INR",
-            paymentMethod: item.method || "card",
-            status:
-              item.status === "captured"
-                ? "captured"
-                : item.status === "failed"
-                  ? "failed"
-                  : "pending",
-            providerStatus: item.status,
-            paidAt: item.created_at ? item.created_at * 1000 : undefined,
-            refundedAmountMinor: item.amount_refunded || 0,
-            metadata: item.notes,
-          }),
+          mapItemToMutation: (item: any) => {
+            const methodNorm = normalizeProviderPaymentMethod("razorpay", item);
+            return {
+              connectionId: conn._id,
+              providerPaymentId: item.id,
+              providerOrderId: item.order_id,
+              customerEmail: item.email,
+              customerPhone: item.contact,
+              amountMinor: item.amount || 0,
+              currency: (item.currency || "INR").toUpperCase(),
+              paymentMethod: methodNorm.paymentMethod,
+              providerMethodDetails: methodNorm.providerMethodDetails,
+              source: "scheduled_sync",
+              environment: conn.accountMode || "test",
+              status:
+                item.status === "captured"
+                  ? "captured"
+                  : item.status === "failed"
+                    ? "failed"
+                    : "pending",
+              providerStatus: item.status,
+              paidAt: item.created_at ? item.created_at * 1000 : undefined,
+              refundedAmountMinor: item.amount_refunded || 0,
+              metadata: item.notes,
+            };
+          },
           recordMutation: api.paymentGateways.recordTransaction,
         });
       } catch (txErr: any) {
@@ -5138,6 +5512,89 @@ export const runScheduledSync: any = internalAction({
     }
 
     return { success: true, processedCount: results.length };
+  },
+});
+
+/**
+ * Non-destructive backfill & classification mutation for existing payment_transactions.
+ * Links orphaned PREST orders, classifies diagnostic/provider_test records without deleting audit history,
+ * and ensures existing records carry accurate source, environment, transactionType, and reconciliationStatus.
+ */
+export const classifyAndBackfillTransactions = mutation({
+  args: {
+    organizationId: v.optional(v.id("organizations")),
+    provider: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const org = await resolveStoreOrganization(ctx, args.organizationId);
+    const txns = await ctx.db
+      .query("payment_transactions")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .collect();
+
+    let updatedCount = 0;
+    const now = Date.now();
+
+    for (const t of txns) {
+      if (args.provider && t.provider !== args.provider) continue;
+
+      let effectiveOrderId = t.internalOrderId;
+      if (!effectiveOrderId && t.providerPaymentId) {
+        const payDoc = await ctx.db
+          .query("orderPayments")
+          .filter((q) => q.eq(q.field("transactionReference"), t.providerPaymentId))
+          .first();
+        if (payDoc?.orderId) effectiveOrderId = payDoc.orderId;
+      }
+      if (!effectiveOrderId && t.metadata?.orderNumber) {
+        const ordByNum = await ctx.db
+          .query("orders")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .filter((q) => q.eq(q.field("orderNumber"), String(t.metadata.orderNumber)))
+          .first();
+        if (ordByNum?._id) effectiveOrderId = ordByNum._id;
+      }
+
+      const isDiag = isDiagnosticPaymentRecord(t);
+      const emailLower = (t.customerEmail || "").toLowerCase().trim();
+      const hasHint = Boolean(
+        effectiveOrderId ||
+        t.metadata?.orderId ||
+        t.metadata?.prestOrderId ||
+        t.metadata?.orderNumber
+      );
+
+      const transactionType = isDiag
+        ? "diagnostic"
+        : effectiveOrderId
+          ? "customer_payment"
+          : emailLower === "void@razorpay.com" && !hasHint
+            ? "provider_test"
+            : "unlinked_reconciliation";
+
+      const reconciliationStatus =
+        isDiag || transactionType === "provider_test"
+          ? "excluded"
+          : effectiveOrderId
+            ? "linked"
+            : "unlinked";
+
+      if (
+        t.internalOrderId !== effectiveOrderId ||
+        t.transactionType !== transactionType ||
+        t.reconciliationStatus !== reconciliationStatus
+      ) {
+        await ctx.db.patch(t._id, {
+          internalOrderId: effectiveOrderId,
+          transactionType,
+          reconciliationStatus,
+          updatedAt: now,
+        });
+        updatedCount++;
+      }
+    }
+
+    return { success: true, scanned: txns.length, updatedCount };
   },
 });
 

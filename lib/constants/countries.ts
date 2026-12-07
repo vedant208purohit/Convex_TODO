@@ -771,9 +771,99 @@ export function formatPriceWithSymbol(
 export function getCurrencyDecimalDigits(currencyCodeOrCountry?: string): number {
   if (!currencyCodeOrCountry) return 2;
   const upper = currencyCodeOrCountry.toUpperCase().trim();
-  if (["JPY", "KRW", "VND", "CLF"].includes(upper)) return 0;
+  if (["JPY", "KRW", "VND", "CLF", "BIF", "CLP", "DJF", "GNF", "KMF", "MGA", "PYG", "RWF", "UGX", "VUV", "XAF", "XOF", "XPF"].includes(upper)) return 0;
   if (["BHD", "KWD", "OMR", "TND", "JOD", "IQD", "LYD"].includes(upper)) return 3;
   return 2;
+}
+
+export const RAZORPAY_SUPPORTED_CURRENCIES = new Set([
+  "INR", "USD", "EUR", "GBP", "AED", "SGD", "CAD", "AUD", "SAR", "QAR", "JPY",
+  "MYR", "THB", "HKD", "CHF", "SEK", "NOK", "DKK", "NZD", "ZAR", "KWD", "BHD", "OMR",
+]);
+
+export const STRIPE_SUPPORTED_CURRENCIES = new Set([
+  "USD", "INR", "AED", "EUR", "GBP", "SGD", "CAD", "AUD", "SAR", "QAR", "JPY",
+  "MYR", "THB", "HKD", "CHF", "SEK", "NOK", "DKK", "NZD", "ZAR", "KWD", "BHD", "OMR",
+  "BRL", "MXN", "PLN", "CZK", "HUF", "RON", "BGN", "IDR", "KRW", "PHP", "TWD", "VND",
+]);
+
+export const PHONEPE_SUPPORTED_CURRENCIES = new Set(["INR"]);
+
+export function isRazorpaySupportedCurrency(currencyCode?: string): boolean {
+  if (!currencyCode) return false;
+  return RAZORPAY_SUPPORTED_CURRENCIES.has(currencyCode.toUpperCase().trim());
+}
+
+export function isStripeSupportedCurrency(currencyCode?: string): boolean {
+  if (!currencyCode) return false;
+  return STRIPE_SUPPORTED_CURRENCIES.has(currencyCode.toUpperCase().trim());
+}
+
+export function isPhonePeSupportedCurrency(currencyCode?: string): boolean {
+  if (!currencyCode) return false;
+  return PHONEPE_SUPPORTED_CURRENCIES.has(currencyCode.toUpperCase().trim());
+}
+
+export interface GatewayCurrencyValidationResult {
+  supported: boolean;
+  provider: string;
+  currency: string;
+  reason?: string;
+}
+
+export function validateGatewayCurrencySupport(
+  provider: string,
+  currencyCode?: string,
+  options?: { internationalEnabled?: boolean }
+): GatewayCurrencyValidationResult {
+  const normalizedProvider = (provider || "").toLowerCase().trim();
+  const currency = (currencyCode || "INR").toUpperCase().trim();
+
+  if (normalizedProvider === "phonepe" || normalizedProvider === "phonepe_gateway") {
+    if (!isPhonePeSupportedCurrency(currency)) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `PhonePe PG only supports INR and cannot process ${currency} payments for this store.`,
+      };
+    }
+    return { supported: true, provider: normalizedProvider, currency };
+  }
+
+  if (normalizedProvider === "razorpay") {
+    if (!isRazorpaySupportedCurrency(currency)) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `Razorpay does not support currency '${currency}'. Please use a supported gateway.`,
+      };
+    }
+    if (currency !== "INR" && options?.internationalEnabled === false) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `International payments (${currency}) are not enabled on this Razorpay merchant account. Enable international payments in Razorpay Dashboard or use Stripe.`,
+      };
+    }
+    return { supported: true, provider: normalizedProvider, currency };
+  }
+
+  if (normalizedProvider === "stripe") {
+    if (!isStripeSupportedCurrency(currency)) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `Stripe does not support currency '${currency}' for this store configuration.`,
+      };
+    }
+    return { supported: true, provider: normalizedProvider, currency };
+  }
+
+  return { supported: true, provider: normalizedProvider, currency };
 }
 
 /**

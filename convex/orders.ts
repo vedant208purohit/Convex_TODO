@@ -21,6 +21,7 @@ import {
 } from "./loyalty";
 import { findCallerMembership, requireAnyModulePermission } from "./rbac";
 import type { CrudAction } from "../lib/rbac";
+import { resolveOrganizationCurrency } from "../lib/constants/countries";
 
 async function enforceOrdersPermission(
   ctx: any,
@@ -2490,6 +2491,12 @@ export const confirmOrderPayment = mutation({
     orderId: v.id("orders"),
     paymentMode: v.optional(v.string()),
     transactionReference: v.optional(v.string()),
+    providerOrderId: v.optional(v.string()),
+    providerReferenceId: v.optional(v.string()),
+    paymentMethod: v.optional(v.string()),
+    providerMethodDetails: v.optional(v.any()),
+    environment: v.optional(v.string()),
+    gatewayResponse: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
@@ -2517,6 +2524,7 @@ export const confirmOrderPayment = mutation({
     const alreadyRecordedPayment = existingPayments.some(
       (p) =>
         (args.transactionReference && p.transactionReference === args.transactionReference) ||
+        (args.providerOrderId && p.transactionReference === args.providerOrderId) ||
         (order.paymentStatus === "Paid" && p.paymentType === "Credit")
     );
 
@@ -2529,7 +2537,7 @@ export const confirmOrderPayment = mutation({
         amount: order.totalAmount,
         payAmount: order.totalAmount,
         refundAmount: 0,
-        transactionReference: args.transactionReference,
+        transactionReference: args.transactionReference || args.providerOrderId,
         createdAt: now,
       });
     }
@@ -2540,7 +2548,8 @@ export const confirmOrderPayment = mutation({
       const isRazorpay = payModeName.toLowerCase().includes("razorpay");
       const isPhonePe = payModeName.toLowerCase().includes("phonepe");
       const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : isPhonePe ? "phonepe" : payModeName.toLowerCase();
-      const providerPaymentId = args.transactionReference || `pay_${order._id}`;
+      const providerPaymentId = args.transactionReference || args.providerOrderId || `pay_${order._id}`;
+      const providerOrderId = args.providerOrderId;
 
       // Resolve connection for this organization and provider
       const conn = await ctx.db
@@ -2563,7 +2572,7 @@ export const confirmOrderPayment = mutation({
             organizationId: order.organizationId,
             provider,
             status: "connected",
-            accountMode: "test",
+            accountMode: args.environment === "live" || args.environment === "production" ? "live" : "test",
             connectionType: "api_key",
             isDefault: true,
             connectedAt: now,
@@ -2574,7 +2583,8 @@ export const confirmOrderPayment = mutation({
       }
 
       const org = await ctx.db.get(order.organizationId);
-      const currency = (org?.defaultCurrency || "INR").toUpperCase();
+      const currencyInfo = resolveOrganizationCurrency(org as any);
+      const currency = (currencyInfo.code || org?.defaultCurrency || "INR").toUpperCase();
 
       // Query order items for summary
       const orderItems = await ctx.db
@@ -2596,6 +2606,15 @@ export const confirmOrderPayment = mutation({
         )
         .first();
 
+      if (!existingTxn && providerOrderId) {
+        existingTxn = await ctx.db
+          .query("payment_transactions")
+          .withIndex("by_provider_order_id", (q) =>
+            q.eq("providerOrderId", providerOrderId)
+          )
+          .first();
+      }
+
       if (!existingTxn && order._id) {
         existingTxn = await ctx.db
           .query("payment_transactions")
@@ -2605,13 +2624,40 @@ export const confirmOrderPayment = mutation({
           .first();
       }
 
+      const normalizedMethod =
+        args.paymentMethod && args.paymentMethod.trim() && args.paymentMethod.toLowerCase() !== "unknown"
+          ? args.paymentMethod.toLowerCase().trim()
+          : existingTxn?.paymentMethod && existingTxn.paymentMethod.toLowerCase() !== "unknown"
+            ? existingTxn.paymentMethod
+            : isPhonePe
+              ? "upi"
+              : "unknown";
+
+      const resolvedMethodDetails =
+        args.providerMethodDetails ?? existingTxn?.providerMethodDetails;
+
+      const resolvedEnv =
+        args.environment === "live" || args.environment === "production"
+          ? "live"
+          : args.environment === "test" || args.environment === "sandbox"
+            ? "test"
+            : existingTxn?.environment || conn?.accountMode || "test";
+
       const txnMetadata: Record<string, any> = {
         ...(existingTxn?.metadata || {}),
+        orderId: order._id,
         orderNumber: order.orderNumber,
         orderType: order.orderType,
         itemsCount: orderItems.length,
         itemsSummary,
-        ...(isPhonePe ? { phonePeTxnId: args.transactionReference, providerRefId: args.transactionReference, paymentInstrument: "UPI_INTENT" } : {}),
+        ...(providerOrderId ? { merchantOrderId: providerOrderId } : {}),
+        ...(isPhonePe
+          ? {
+              phonePeTxnId: args.transactionReference || providerPaymentId,
+              providerRefId: args.providerReferenceId || args.transactionReference || providerPaymentId,
+            }
+          : {}),
+        ...(args.gatewayResponse ? { gatewayResponse: args.gatewayResponse } : {}),
       };
 
       if (order.orderType === "DineIn") {
@@ -2623,11 +2669,22 @@ export const confirmOrderPayment = mutation({
       if (existingTxn) {
         await ctx.db.patch(existingTxn._id, {
           providerPaymentId,
+          ...(providerOrderId ? { providerOrderId } : {}),
           internalOrderId: order._id,
+          ...(order.customerId ? { customerId: order.customerId } : {}),
           amountMinor: order.totalAmount,
           currency,
-          status: "captured",
-          providerStatus: "succeeded",
+          paymentMethod: normalizedMethod,
+          providerMethodDetails: resolvedMethodDetails,
+          source: existingTxn.source || "prest_checkout",
+          environment: resolvedEnv,
+          transactionType: "customer_payment",
+          reconciliationStatus: "linked",
+          status:
+            existingTxn.status === "refunded" || existingTxn.status === "partially_refunded"
+              ? existingTxn.status
+              : "captured",
+          providerStatus: isPhonePe ? "COMPLETED" : "succeeded",
           paidAt: existingTxn.paidAt || now,
           customerName: order.customerName || existingTxn.customerName,
           customerEmail: order.customerEmail || existingTxn.customerEmail,
@@ -2641,12 +2698,19 @@ export const confirmOrderPayment = mutation({
           connectionId,
           provider,
           providerPaymentId,
+          ...(providerOrderId ? { providerOrderId } : {}),
           internalOrderId: order._id,
+          ...(order.customerId ? { customerId: order.customerId } : {}),
           amountMinor: order.totalAmount,
           currency,
-          paymentMethod: isStripe ? "card" : isPhonePe ? "PhonePe UPI Intent" : "upi",
+          paymentMethod: normalizedMethod,
+          providerMethodDetails: resolvedMethodDetails,
+          source: "prest_checkout",
+          environment: resolvedEnv,
+          transactionType: "customer_payment",
+          reconciliationStatus: "linked",
           status: "captured",
-          providerStatus: "succeeded",
+          providerStatus: isPhonePe ? "COMPLETED" : "succeeded",
           paidAt: now,
           customerName: order.customerName,
           customerEmail: order.customerEmail,
@@ -2668,6 +2732,118 @@ export const confirmOrderPayment = mutation({
     }
 
     return { success: true, orderId: order._id, paymentStatus: "Paid" };
+  },
+});
+
+export const recordOrderPaymentFailure = mutation({
+  args: {
+    orderId: v.id("orders"),
+    paymentMode: v.optional(v.string()),
+    transactionReference: v.optional(v.string()),
+    providerOrderId: v.optional(v.string()),
+    errorCode: v.optional(v.string()),
+    errorMessage: v.optional(v.string()),
+    environment: v.optional(v.string()),
+    gatewayResponse: v.optional(v.any()),
+  },
+  handler: async (ctx, args) => {
+    const order = await ctx.db.get(args.orderId);
+    if (!order) throw new Error("Order not found");
+
+    // Never downgrade an already Paid order
+    if (order.paymentStatus === "Paid") {
+      return { success: true, orderId: order._id, paymentStatus: "Paid", ignored: true };
+    }
+
+    const now = Date.now();
+    const payModeName = args.paymentMode || order.paymentMode || "PhonePe";
+
+    if (order.paymentStatus === "Pending") {
+      await ctx.db.patch(order._id, {
+        paymentStatus: "Failed",
+        paymentMode: payModeName,
+        updatedAt: now,
+      });
+    }
+
+    try {
+      const provider = payModeName.toLowerCase().includes("phonepe")
+        ? "phonepe"
+        : payModeName.toLowerCase().includes("stripe")
+          ? "stripe"
+          : payModeName.toLowerCase().includes("razorpay")
+            ? "razorpay"
+            : payModeName.toLowerCase();
+      const providerPaymentId = args.transactionReference || args.providerOrderId || `fail_${order._id}_${now}`;
+
+      const conn = await ctx.db
+        .query("payment_gateway_connections")
+        .withIndex("by_org_and_provider", (q) =>
+          q.eq("organizationId", order.organizationId).eq("provider", provider)
+        )
+        .first();
+
+      if (conn) {
+        const org = await ctx.db.get(order.organizationId);
+        const currencyInfo = resolveOrganizationCurrency(org as any);
+        const currency = (currencyInfo.code || org?.defaultCurrency || "INR").toUpperCase();
+
+        const existingTxn = await ctx.db
+          .query("payment_transactions")
+          .withIndex("by_provider_payment_id", (q) =>
+            q.eq("providerPaymentId", providerPaymentId)
+          )
+          .first();
+
+        if (!existingTxn) {
+          await ctx.db.insert("payment_transactions", {
+            organizationId: order.organizationId,
+            connectionId: conn._id,
+            provider,
+            providerPaymentId,
+            ...(args.providerOrderId ? { providerOrderId: args.providerOrderId } : {}),
+            internalOrderId: order._id,
+            amountMinor: order.totalAmount,
+            currency,
+            paymentMethod: "unknown",
+            source: "prest_checkout",
+            environment: args.environment === "live" ? "live" : "test",
+            transactionType: "customer_payment",
+            reconciliationStatus: "linked",
+            status: "failed",
+            providerStatus: args.errorCode || "FAILED",
+            failedAt: now,
+            errorCode: args.errorCode || "PAYMENT_FAILED",
+            errorMessage: args.errorMessage || "Payment failed",
+            customerName: order.customerName,
+            customerEmail: order.customerEmail,
+            customerPhone: order.customerPhone,
+            metadata: {
+              orderId: order._id,
+              orderNumber: order.orderNumber,
+              orderType: order.orderType,
+              ...(args.providerOrderId ? { merchantOrderId: args.providerOrderId } : {}),
+              ...(args.gatewayResponse ? { gatewayResponse: args.gatewayResponse } : {}),
+            },
+            createdAt: now,
+            updatedAt: now,
+          });
+        } else if (existingTxn.status === "pending" || existingTxn.status === "created") {
+          await ctx.db.patch(existingTxn._id, {
+            status: "failed",
+            providerStatus: args.errorCode || "FAILED",
+            failedAt: now,
+            errorCode: args.errorCode || "PAYMENT_FAILED",
+            errorMessage: args.errorMessage || "Payment failed",
+            updatedAt: now,
+          });
+        }
+      }
+    } catch (txErr: any) {
+      console.warn("Failed recording failed payment_transaction (non-fatal):", txErr?.message);
+    }
+
+    return { success: true, orderId: order._id, paymentStatus: "Failed" };
   },
 });
 
