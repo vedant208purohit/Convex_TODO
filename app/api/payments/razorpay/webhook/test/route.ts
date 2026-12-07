@@ -94,6 +94,7 @@ export async function POST(req: NextRequest) {
             contact: "+919876543210",
             notes: {
               source: "diagnostic_test_ping",
+              isDiagnostic: true,
               store: storeContext.storeSlug,
             },
             created_at: nowEpochSec,

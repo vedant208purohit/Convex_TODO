@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { normalizeProviderPaymentMethod } from "../../../../convex/paymentMethodNormalizer";
 import {
   AccountMode,
   CreatePaymentOrderOptions,
@@ -380,13 +381,14 @@ export class RazorpayProviderAdapter implements PaymentProviderAdapter {
       }
 
       const createdAtMs = this.toEpochMilliseconds(item.created_at);
+      const methodNorm = normalizeProviderPaymentMethod("razorpay", item);
 
       return {
         providerPaymentId: item.id,
         providerOrderId: item.order_id || undefined,
         amountMinor,
         currency: (item.currency || "INR").toUpperCase(),
-        paymentMethod: (item.method || "card").toLowerCase(),
+        paymentMethod: methodNorm.paymentMethod,
         status,
         providerStatus: item.status || "created",
         paidAt: item.captured ? createdAtMs : undefined,
@@ -397,7 +399,12 @@ export class RazorpayProviderAdapter implements PaymentProviderAdapter {
         customerEmail: item.email || undefined,
         customerPhone: item.contact || undefined,
         customerName: item.notes?.customer_name || undefined,
-        metadata: item.notes || {},
+        metadata: {
+          ...(item.notes || {}),
+          ...(methodNorm.providerMethodDetails
+            ? { providerMethodDetails: methodNorm.providerMethodDetails }
+            : {}),
+        },
         createdAt: createdAtMs,
       };
     });
@@ -455,13 +462,14 @@ export class RazorpayProviderAdapter implements PaymentProviderAdapter {
     }
 
     const createdAtMs = this.toEpochMilliseconds(item.created_at);
+    const methodNorm = normalizeProviderPaymentMethod("razorpay", item);
 
     return {
       providerPaymentId: item.id,
       providerOrderId: item.order_id || undefined,
       amountMinor,
       currency: (item.currency || "INR").toUpperCase(),
-      paymentMethod: (item.method || "card").toLowerCase(),
+      paymentMethod: methodNorm.paymentMethod,
       status,
       providerStatus: item.status || "created",
       paidAt: item.captured ? createdAtMs : undefined,
@@ -472,7 +480,12 @@ export class RazorpayProviderAdapter implements PaymentProviderAdapter {
       customerEmail: item.email || undefined,
       customerPhone: item.contact || undefined,
       customerName: item.notes?.customer_name || undefined,
-      metadata: item.notes || {},
+      metadata: {
+        ...(item.notes || {}),
+        ...(methodNorm.providerMethodDetails
+          ? { providerMethodDetails: methodNorm.providerMethodDetails }
+          : {}),
+      },
       createdAt: createdAtMs,
     };
   }

@@ -119,15 +119,17 @@ export async function POST(req: NextRequest) {
     // 4. Strict Signature Verification
     if (!signature) {
       if (connDetails) {
-        await convexClient.mutation(api.paymentGateways.processWebhookEvent, {
-          organizationId: connDetails.organizationId,
-          connectionId: connDetails.connectionId,
-          provider: "razorpay",
-          providerEventId: `missing_sig_${Date.now()}`,
-          eventType: "unknown",
-          payload: rawBody,
-          signatureVerified: false,
-        }).catch(() => {});
+        await Promise.resolve(
+          convexClient.mutation(api.paymentGateways.processWebhookEvent, {
+            organizationId: connDetails.organizationId,
+            connectionId: connDetails.connectionId,
+            provider: "razorpay",
+            providerEventId: `missing_sig_${Date.now()}`,
+            eventType: "unknown",
+            payload: rawBody,
+            signatureVerified: false,
+          })
+        ).catch(() => {});
       }
       return NextResponse.json(
         { success: false, error: "Missing x-razorpay-signature header." },
@@ -137,15 +139,17 @@ export async function POST(req: NextRequest) {
 
     if (!webhookSecret) {
       if (connDetails) {
-        await convexClient.mutation(api.paymentGateways.processWebhookEvent, {
-          organizationId: connDetails.organizationId,
-          connectionId: connDetails.connectionId,
-          provider: "razorpay",
-          providerEventId: `no_secret_${Date.now()}`,
-          eventType: "unknown",
-          payload: rawBody,
-          signatureVerified: false,
-        }).catch(() => {});
+        await Promise.resolve(
+          convexClient.mutation(api.paymentGateways.processWebhookEvent, {
+            organizationId: connDetails.organizationId,
+            connectionId: connDetails.connectionId,
+            provider: "razorpay",
+            providerEventId: `no_secret_${Date.now()}`,
+            eventType: "unknown",
+            payload: rawBody,
+            signatureVerified: false,
+          })
+        ).catch(() => {});
       }
       return NextResponse.json(
         {
@@ -160,15 +164,17 @@ export async function POST(req: NextRequest) {
     if (!signatureVerified) {
       console.warn("[Razorpay Webhook Warning]: Invalid webhook signature.");
       if (connDetails) {
-        await convexClient.mutation(api.paymentGateways.processWebhookEvent, {
-          organizationId: connDetails.organizationId,
-          connectionId: connDetails.connectionId,
-          provider: "razorpay",
-          providerEventId: `invalid_sig_${Date.now()}`,
-          eventType: "unknown",
-          payload: rawBody,
-          signatureVerified: false,
-        }).catch(() => {});
+        await Promise.resolve(
+          convexClient.mutation(api.paymentGateways.processWebhookEvent, {
+            organizationId: connDetails.organizationId,
+            connectionId: connDetails.connectionId,
+            provider: "razorpay",
+            providerEventId: `invalid_sig_${Date.now()}`,
+            eventType: "unknown",
+            payload: rawBody,
+            signatureVerified: false,
+          })
+        ).catch(() => {});
       }
       return NextResponse.json(
         { success: false, error: "Invalid webhook signature." },

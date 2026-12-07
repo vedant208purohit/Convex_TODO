@@ -56,6 +56,7 @@ import type * as organizations from "../organizations.js";
 import type * as paymentGatewayCrypto from "../paymentGatewayCrypto.js";
 import type * as paymentGatewayTypes from "../paymentGatewayTypes.js";
 import type * as paymentGateways from "../paymentGateways.js";
+import type * as paymentMethodNormalizer from "../paymentMethodNormalizer.js";
 import type * as paymentModes from "../paymentModes.js";
 import type * as postpaidOrderRequests from "../postpaidOrderRequests.js";
 import type * as processNotifications from "../processNotifications.js";
@@ -155,6 +156,7 @@ declare const fullApi: ApiFromModules<{
   paymentGatewayCrypto: typeof paymentGatewayCrypto;
   paymentGatewayTypes: typeof paymentGatewayTypes;
   paymentGateways: typeof paymentGateways;
+  paymentMethodNormalizer: typeof paymentMethodNormalizer;
   paymentModes: typeof paymentModes;
   postpaidOrderRequests: typeof postpaidOrderRequests;
   processNotifications: typeof processNotifications;

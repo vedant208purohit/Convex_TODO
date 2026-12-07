@@ -17,19 +17,57 @@ export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.text();
     const url = new URL(req.url);
-    const storeSlug = url.searchParams.get("store") || "default";
+    const storeSlug = url.searchParams.get("slug") || url.searchParams.get("store") || undefined;
+    const orgIdParam = url.searchParams.get("organizationId") || url.searchParams.get("orgId") || undefined;
+    const explicitDeployment = url.searchParams.get("deploymentUrl") || undefined;
 
-    // 1. Resolve store context from convex
-    const convexUrl =
+    // 1. Resolve store deployment dynamically (explicit -> master bridge -> env)
+    let convexUrl =
+      (explicitDeployment && /^https?:\/\//i.test(explicitDeployment) ? explicitDeployment : null) ||
       process.env.NEXT_PUBLIC_CONVEX_URL ||
       process.env.CONVEX_CLOUD_URL ||
-      "https://proper-butterfly-725.convex.cloud";
+      (process.env.NODE_ENV === "test" ? "https://test.convex.cloud" : null);
+
+    const masterUrl = process.env.MASTER_CONVEX_URL || process.env.NEXT_PUBLIC_MASTER_CONVEX_URL;
+    if (!explicitDeployment && (storeSlug || orgIdParam) && masterUrl) {
+      try {
+        const cleanMaster = masterUrl.replace(/\/$/, "");
+        const masterRes = await fetch(`${cleanMaster}/api/query`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            storeSlug
+              ? { path: "organizations:getBySlugForBridge", args: { slug: storeSlug.toLowerCase() } }
+              : { path: "organizations:getForBridge", args: { id: orgIdParam } }
+          ),
+          cache: "no-store",
+        });
+        const masterData = await masterRes.json().catch(() => ({}));
+        if (masterData?.status === "success" && masterData.value?.convexDeploymentUrl) {
+          convexUrl = masterData.value.convexDeploymentUrl;
+        }
+      } catch {
+        // Fallback to env convexUrl
+      }
+    }
+
+    if (!convexUrl) {
+      return NextResponse.json(
+        { success: false, error: "Store Convex deployment URL could not be resolved." },
+        { status: 500 }
+      );
+    }
+
     const convexClient = new ConvexHttpClient(convexUrl);
 
     // 2. Fetch PhonePe gateway credentials & webhook configuration
     const connDetails = await convexClient.query(
       api.paymentGateways.getWebhookVerificationDetails,
-      { provider: "phonepe" }
+      {
+        provider: "phonepe",
+        ...(storeSlug ? { slug: storeSlug } : {}),
+        ...(orgIdParam ? { organizationId: orgIdParam as any } : {}),
+      }
     ).catch(() => null);
 
     if (!connDetails || !connDetails.connectionId) {
@@ -39,32 +77,49 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Optional HTTP Basic Auth Verification (if configured by merchant in PhonePe Developer Portal)
-    const expectedUsername = connDetails.metadata?.webhookUsername;
-    const expectedPassword = connDetails.metadata?.webhookPassword;
+    // 3. HTTP Basic Auth / PhonePe v2 SHA256 Authorization Verification
+    const expectedUsername =
+      connDetails.metadata?.webhookUsername ||
+      process.env.PHONEPE_WEBHOOK_USERNAME?.trim();
+    const expectedPassword =
+      connDetails.metadata?.webhookPassword ||
+      process.env.PHONEPE_WEBHOOK_PASSWORD?.trim();
 
     if (expectedUsername && expectedPassword) {
-      const authHeader = req.headers.get("authorization") || "";
-      if (!authHeader.startsWith("Basic ")) {
+      const authHeader = (req.headers.get("authorization") || "").trim();
+      if (!authHeader) {
         return NextResponse.json(
-          { success: false, error: "Basic Authentication required." },
+          { success: false, error: "Authorization required." },
           { status: 401 }
         );
       }
 
-      const base64Credentials = authHeader.substring(6).trim();
-      const decoded = Buffer.from(base64Credentials, "base64").toString("utf8");
-      const [user, pass] = decoded.split(":");
+      let authValid = false;
+      if (authHeader.toLowerCase().startsWith("basic ")) {
+        const base64Credentials = authHeader.substring(6).trim();
+        const decoded = Buffer.from(base64Credentials, "base64").toString("utf8");
+        const colonIdx = decoded.indexOf(":");
+        const user = colonIdx >= 0 ? decoded.slice(0, colonIdx) : decoded;
+        const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : "";
+        authValid = user === expectedUsername && pass === expectedPassword;
+      } else {
+        const expectedSha256 = crypto
+          .createHash("sha256")
+          .update(`${expectedUsername}:${expectedPassword}`)
+          .digest("hex");
+        const token = authHeader.replace(/^sha256\s+/i, "").trim().toLowerCase();
+        authValid = token === expectedSha256.toLowerCase();
+      }
 
-      if (user !== expectedUsername || pass !== expectedPassword) {
+      if (!authValid) {
         return NextResponse.json(
-          { success: false, error: "Invalid Basic Authentication credentials." },
+          { success: false, error: "Invalid webhook authentication credentials." },
           { status: 403 }
         );
       }
     }
 
-    // 4. Parse payload
+    // 4. Parse payload (supports both V2 JSON and V1 base64-wrapped JSON)
     let parsedBody: any;
     try {
       parsedBody = JSON.parse(rawBody);
@@ -72,13 +127,15 @@ export async function POST(req: NextRequest) {
       parsedBody = { response: rawBody };
     }
 
-    const base64Response = parsedBody?.response || rawBody;
-    let decodedResponse: any = {};
-    try {
-      const decodedStr = Buffer.from(base64Response, "base64").toString("utf8");
-      decodedResponse = JSON.parse(decodedStr);
-    } catch {
-      decodedResponse = parsedBody;
+    const base64Response = typeof parsedBody?.response === "string" ? parsedBody.response : rawBody;
+    let decodedResponse: any = parsedBody;
+    if (typeof parsedBody?.response === "string") {
+      try {
+        const decodedStr = Buffer.from(parsedBody.response, "base64").toString("utf8");
+        decodedResponse = JSON.parse(decodedStr);
+      } catch {
+        decodedResponse = parsedBody;
+      }
     }
 
     const eventType =
@@ -87,8 +144,9 @@ export async function POST(req: NextRequest) {
       (decodedResponse?.success ? "PAYMENT_SUCCESS" : "PAYMENT_ERROR");
 
     // 4. Stable Idempotency Identifier Extraction
-    const dataObj = decodedResponse?.data || decodedResponse || {};
+    const dataObj = decodedResponse?.payload || decodedResponse?.data || decodedResponse || {};
     const txnId =
+      dataObj.merchantOrderId ||
       dataObj.merchantTransactionId ||
       dataObj.transactionId ||
       decodedResponse?.merchantTransactionId ||
