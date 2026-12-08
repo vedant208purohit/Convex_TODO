@@ -44,7 +44,10 @@ import {
   CashierCustomerVoucherSection,
   AppliedVoucherState,
 } from "./CashierCustomerVoucherSection";
-import { CashierOrderConfirmationView } from "./CashierOrderConfirmationView";
+import {
+  CashierOrderConfirmationView,
+  hasConfirmedVoucherRedemption,
+} from "./CashierOrderConfirmationView";
 
 // ==========================================
 // DYNAMIC DIETARY MARK RENDERER
@@ -2019,6 +2022,7 @@ function CashierPosContent() {
           deliveryInstructions: undefined,
           scheduledDate: undefined,
           scheduledTime: undefined,
+          appliedVoucher: null,
         };
       }),
     );
@@ -2569,6 +2573,12 @@ function CashierPosContent() {
         };
       });
 
+      const confirmedVoucher = (res as any)?.voucherRedemption ?? null;
+      const confirmedVoucherDeductionPaise =
+        typeof confirmedVoucher?.redeemedAmount === "number"
+          ? confirmedVoucher.redeemedAmount
+          : 0;
+
       setCompletedOrderData({
         ...res,
         _id: res.orderId,
@@ -2582,7 +2592,7 @@ function CashierPosContent() {
         customerEmail: activeCart.customerEmail || undefined,
         paymentMode: isPostpaidOrder
           ? "Pending"
-          : isVoucherFullyCovering
+          : confirmedVoucherDeductionPaise > 0 && remainingPayablePaise === 0
             ? "Voucher"
             : selectedPaymentMode,
         paymentStatus: isPostpaidOrder ? "Pending" : "Paid",
@@ -2594,13 +2604,16 @@ function CashierPosContent() {
         totalAmount: remainingPayablePaise,
         display_sub_total: (cartSubtotalPaise / 100).toFixed(2),
         display_tax_total: (taxCalculation.taxExclusivePaise / 100).toFixed(2),
-        display_discount_amount: ((loyaltyDiscountPaise + voucherDeductionPaise) / 100).toFixed(2),
+        display_discount_amount: (
+          (loyaltyDiscountPaise + confirmedVoucherDeductionPaise) /
+          100
+        ).toFixed(2),
         display_total_amount: (remainingPayablePaise / 100).toFixed(2),
         grossTotalPaise: totalPayablePaise,
-        voucherDeductionPaise,
+        voucherDeductionPaise: confirmedVoucherDeductionPaise,
         remainingPayablePaise,
-        voucherRedemption: res.voucherRedemption,
-        appliedVoucherInfo: activeCart.appliedVoucher,
+        voucherRedemption: confirmedVoucher,
+        appliedVoucherInfo: confirmedVoucher ? activeCart.appliedVoucher : null,
         loyaltyPointsRedeemed: loyaltyTxRes?.pointsRedeemed ?? redeemedLoyaltyPoints,
         loyaltyPointsEarned:
           loyaltyTxRes?.pointsEarned ??
@@ -2894,10 +2907,10 @@ function CashierPosContent() {
   }, [handlePrimaryStepAdvance]);
 
   // ==========================================
-  // RENDER (SCREEN 2: CONFIRMATION & VOUCHER DEDUCTION)
+  // RENDER (SCREEN 2: VOUCHER DEDUCTION CONFIRMATION)
   // ==========================================
 
-  if (completedOrderData) {
+  if (completedOrderData && hasConfirmedVoucherRedemption(completedOrderData)) {
     return (
       <>
         {notificationToast && (
@@ -6161,7 +6174,7 @@ function CashierPosContent() {
                   {/* Payment Channel Filter / Mode Pills */}
                   <div
                     aria-label="Payment Channels"
-                    className="bg-[#f5f2f0] p-1.5 rounded-2xl border border-[#e5ded8] grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2"
+                    className="bg-[#f5f2f0] p-1.5 rounded-2xl border border-[#e5ded8] grid grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(145px,1fr))] gap-2"
                     role="tablist"
                   >
                     {activePaymentChannels.map((mode: any) => {
@@ -6223,25 +6236,25 @@ function CashierPosContent() {
                               }
                             }
                           }}
-                          className={`w-full min-h-[46px] inline-flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
+                          className={`w-full min-w-0 min-h-[46px] inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-semibold leading-tight text-center transition-all duration-150 cursor-pointer select-none overflow-hidden ${
                             isSelected
                               ? "bg-[#0c0a09] text-white shadow-sm border border-[#0c0a09]"
                               : "bg-white hover:bg-stone-50 text-stone-700 hover:text-stone-950 border border-stone-200/80 hover:border-stone-300 shadow-2xs"
                           }`}
                         >
                           <span
-                            className={
+                            className={`shrink-0 ${
                               isSelected ? "text-white" : "text-stone-500"
-                            }
+                            }`}
                           >
                             {mode.icon}
                           </span>
                           <span
-                            className={
+                            className={`truncate ${
                               isSelected
                                 ? "text-white font-semibold"
                                 : "text-stone-700 font-medium"
-                            }
+                            }`}
                           >
                             {mode.name}
                           </span>
@@ -7267,6 +7280,108 @@ function CashierPosContent() {
       )}
 
 
+
+      {/* ========================================================================= */}
+      {/* ORDER CONFIRMATION MODAL & RECEIPT PRINT TRIGGER                          */}
+      {/* ========================================================================= */}
+      {completedOrderData && !hasConfirmedVoucherRedemption(completedOrderData) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-6 text-center animate-scaleUp font-sans">
+            <div
+              className={`w-14 h-14 ${
+                completedOrderData.paymentStatus === "Pending"
+                  ? "bg-amber-100 text-amber-700"
+                  : "bg-emerald-100 text-emerald-600"
+              } rounded-full flex items-center justify-center mx-auto text-2xl font-bold`}
+            >
+              {completedOrderData.paymentStatus === "Pending" ? "⏳" : "✓"}
+            </div>
+
+            <div>
+              <h3 className="text-xl font-bold font-serif text-[#141010]">
+                {completedOrderData.paymentStatus === "Pending"
+                  ? "Order Placed (Post-Paid)!"
+                  : "Order Settled & Confirmed!"}
+              </h3>
+              <p className="text-xs text-[#7a716b] mt-1">
+                {completedOrderData.orderNumber} • Token{" "}
+                {completedOrderData.tokenNumber}
+              </p>
+            </div>
+
+            <div className="p-4 bg-[#fdf8f7] rounded-xl border border-[#e7e5e4] text-left text-xs space-y-2">
+              <div className="flex justify-between">
+                <span className="text-[#7a716b]">
+                  {completedOrderData.paymentStatus === "Pending"
+                    ? "Amount Payable:"
+                    : "Total Paid:"}
+                </span>
+                <span className="font-bold text-[#141010]">
+                  {taxCalculation.currencySymbol}
+                  {formatCurrencyAmount(
+                    completedOrderData.display_total_amount
+                      ? parseFloat(completedOrderData.display_total_amount)
+                      : completedOrderData.totalAmount / 100,
+                    activeOrg?.country,
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#7a716b]">Payment Status:</span>
+                {completedOrderData.paymentStatus === "Pending" ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                    Pending (Pay Later)
+                  </span>
+                ) : (
+                  <span className="font-semibold text-[#141010]">
+                    {completedOrderData.paymentMode}
+                  </span>
+                )}
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#7a716b]">Invoice / Token:</span>
+                <span className="font-mono text-emerald-700 font-bold">
+                  {completedOrderData.tokenNumber}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  openReceiptPdfInNewTab({
+                    order: completedOrderData,
+                    org: activeOrg,
+                  });
+                }}
+                className="flex-1 py-2.5 bg-[#f1edec] hover:bg-[#e7e5e4] text-[#141010] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Download PDF Invoice
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePrintThermalReceipt}
+                disabled={isPrintingThermal}
+                title="Print thermal receipt on roll printer"
+                className="flex-1 py-2.5 bg-[#141010] hover:bg-black text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50"
+              >
+                <span>🖨️</span>
+                <span>{isPrintingThermal ? "Printing..." : "Thermal Print"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetToNewOrder}
+                className="flex-1 py-2.5 bg-[#0c0a09] hover:bg-stone-900 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              >
+                New Order (F5)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* ITEM CUSTOMIZATION MODAL (Defx-POS Layout & Dietary / Price Responsive)    */}
