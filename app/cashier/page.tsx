@@ -1581,13 +1581,23 @@ function CashierPosContent() {
     }
   }, [activePaymentChannels, selectedPaymentMode]);
 
-  // Auto-fill exact cash/card/upi/split tendered when entering Step 3 Payment screen or when cart total updates
+  // Auto-fill exact cash/card/upi/split tendered when entering Step 3 Payment screen or when remaining payable updates
   useEffect(() => {
     if (currentStep === 3) {
-      const required = (totalPayablePaise / 100).toFixed(2);
-      const half1 = (Math.floor(totalPayablePaise / 2) / 100).toFixed(2);
+      if (isVoucherFullyCovering || remainingPayablePaise === 0) {
+        setTenderCashGiven("0.00");
+        setTenderCardGiven("0.00");
+        setTenderUpiGiven("0.00");
+        setSplitPart1Amount("0.00");
+        setSplitPart2Amount("0.00");
+        setCustomTenderGiven("0.00");
+        return;
+      }
+
+      const required = (remainingPayablePaise / 100).toFixed(2);
+      const half1 = (Math.floor(remainingPayablePaise / 2) / 100).toFixed(2);
       const half2 = (
-        (totalPayablePaise - Math.floor(totalPayablePaise / 2)) /
+        (remainingPayablePaise - Math.floor(remainingPayablePaise / 2)) /
         100
       ).toFixed(2);
       const lower = selectedPaymentMode.toLowerCase();
@@ -1598,7 +1608,8 @@ function CashierPosContent() {
           if (
             !prev.trim() ||
             isNaN(parsed) ||
-            Math.round(parsed * 100) < totalPayablePaise
+            Math.round(parsed * 100) < remainingPayablePaise ||
+            (voucherDeductionPaise > 0 && Math.round(parsed * 100) === totalPayablePaise)
           ) {
             return required;
           }
@@ -1606,26 +1617,51 @@ function CashierPosContent() {
         });
       } else if (lower.includes("card")) {
         setTenderCardGiven((prev) =>
-          !prev.trim() || prev === "0" ? required : prev,
+          !prev.trim() ||
+          prev === "0" ||
+          prev === "0.00" ||
+          (voucherDeductionPaise > 0 &&
+            Math.round(parseFloat(prev || "0") * 100) === totalPayablePaise)
+            ? required
+            : prev,
         );
       } else if (lower.includes("upi") || lower.includes("qr")) {
         setTenderUpiGiven((prev) =>
-          !prev.trim() || prev === "0" ? required : prev,
+          !prev.trim() ||
+          prev === "0" ||
+          prev === "0.00" ||
+          (voucherDeductionPaise > 0 &&
+            Math.round(parseFloat(prev || "0") * 100) === totalPayablePaise)
+            ? required
+            : prev,
         );
       } else if (lower.includes("split")) {
         setSplitPart1Amount((prev) =>
-          !prev.trim() || prev === "0" ? half1 : prev,
+          !prev.trim() || prev === "0" || prev === "0.00" ? half1 : prev,
         );
         setSplitPart2Amount((prev) =>
-          !prev.trim() || prev === "0" ? half2 : prev,
+          !prev.trim() || prev === "0" || prev === "0.00" ? half2 : prev,
         );
       } else {
         setCustomTenderGiven((prev) =>
-          !prev.trim() || prev === "0" ? required : prev,
+          !prev.trim() ||
+          prev === "0" ||
+          prev === "0.00" ||
+          (voucherDeductionPaise > 0 &&
+            Math.round(parseFloat(prev || "0") * 100) === totalPayablePaise)
+            ? required
+            : prev,
         );
       }
     }
-  }, [currentStep, selectedPaymentMode, totalPayablePaise]);
+  }, [
+    currentStep,
+    selectedPaymentMode,
+    remainingPayablePaise,
+    totalPayablePaise,
+    voucherDeductionPaise,
+    isVoucherFullyCovering,
+  ]);
 
   const totalCartItemCount = useMemo(() => {
     if (!activeCart) return 0;
@@ -2318,25 +2354,25 @@ function CashierPosContent() {
       }
 
       const lowerMode = selectedPaymentMode.toLowerCase();
-      if (!isPostpaidOrder) {
+      if (!isPostpaidOrder && !isVoucherFullyCovering && remainingPayablePaise > 0) {
         if (lowerMode.includes("cash")) {
           const cashStr =
-            tenderCashGiven.trim() || (totalPayablePaise / 100).toFixed(2);
+            tenderCashGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
           const given = parseFloat(cashStr);
-          const required = totalPayablePaise / 100;
+          const required = remainingPayablePaise / 100;
           if (isNaN(given) || given <= 0) {
             showToast("Please enter a valid cash tendered amount.");
             return;
           }
-          if (Math.round(given * 100) < totalPayablePaise) {
+          if (Math.round(given * 100) < remainingPayablePaise) {
             showToast(
-              `Insufficient cash tendered (${taxCalculation.currencySymbol}${given.toFixed(2)}). Total payable is ${taxCalculation.currencySymbol}${required.toFixed(2)}.`,
+              `Insufficient cash tendered (${taxCalculation.currencySymbol}${given.toFixed(2)}). Remaining payable is ${taxCalculation.currencySymbol}${required.toFixed(2)}.`,
             );
             return;
           }
         } else if (lowerMode.includes("card")) {
           const cardStr =
-            tenderCardGiven.trim() || (totalPayablePaise / 100).toFixed(2);
+            tenderCardGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
           const given = parseFloat(cardStr);
           if (isNaN(given) || given <= 0) {
             showToast("Please enter a valid card charge amount.");
@@ -2344,7 +2380,7 @@ function CashierPosContent() {
           }
         } else if (lowerMode.includes("upi") || lowerMode.includes("qr")) {
           const upiStr =
-            tenderUpiGiven.trim() || (totalPayablePaise / 100).toFixed(2);
+            tenderUpiGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
           const given = parseFloat(upiStr);
           if (isNaN(given) || given <= 0) {
             showToast("Please enter a valid UPI amount.");
@@ -2358,15 +2394,15 @@ function CashierPosContent() {
             return;
           }
           const totalSplitPaise = Math.round((p1 + p2) * 100);
-          if (totalSplitPaise !== totalPayablePaise) {
+          if (totalSplitPaise !== remainingPayablePaise) {
             showToast(
-              `Split amounts total (${taxCalculation.currencySymbol}${(totalSplitPaise / 100).toFixed(2)}) must equal payable total (${taxCalculation.currencySymbol}${(totalPayablePaise / 100).toFixed(2)}).`,
+              `Split amounts total (${taxCalculation.currencySymbol}${(totalSplitPaise / 100).toFixed(2)}) must equal remaining payable (${taxCalculation.currencySymbol}${(remainingPayablePaise / 100).toFixed(2)}).`,
             );
             return;
           }
         } else {
           const customStr =
-            customTenderGiven.trim() || (totalPayablePaise / 100).toFixed(2);
+            customTenderGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
           const given = parseFloat(customStr);
           if (isNaN(given) || given <= 0) {
             showToast(`Please enter a valid amount for ${selectedPaymentMode}.`);
@@ -6171,6 +6207,29 @@ function CashierPosContent() {
                     </p>
                   </div>
 
+                  {/* Full Gift Card Coverage Banner */}
+                  {isVoucherFullyCovering && (
+                    <div className="mb-4 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                          ✓
+                        </span>
+                        <div>
+                          <p className="text-xs sm:text-sm font-bold text-emerald-950">
+                            100% Covered by Gift Card ({activeCart.appliedVoucher?.voucherCode})
+                          </p>
+                          <p className="text-[11px] text-emerald-800">
+                            Remaining payable is {taxCalculation.currencySymbol}0.00. No additional cash, UPI, or card payment is required.
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-sm font-bold font-mono text-emerald-800 shrink-0">
+                        -{taxCalculation.currencySymbol}
+                        {formatCurrencyAmount(voucherDeductionPaise / 100, activeOrg?.country)}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Payment Channel Filter / Mode Pills */}
                   <div
                     aria-label="Payment Channels"
@@ -6179,15 +6238,18 @@ function CashierPosContent() {
                   >
                     {activePaymentChannels.map((mode: any) => {
                       const isSelected = selectedPaymentMode === mode.name;
+                      const isChannelDisabled = isVoucherFullyCovering || remainingPayablePaise === 0;
                       return (
                         <button
                           key={mode.id || mode.name}
                           type="button"
                           role="tab"
                           aria-selected={isSelected}
+                          disabled={isChannelDisabled}
                           onClick={() => {
+                            if (isChannelDisabled) return;
                             setSelectedPaymentMode(mode.name);
-                            const required = (totalPayablePaise / 100).toFixed(
+                            const required = (remainingPayablePaise / 100).toFixed(
                               2,
                             );
                             const lower = mode.name.toLowerCase();
@@ -6216,11 +6278,11 @@ function CashierPosContent() {
                               setTenderUpiGiven(required);
                             } else if (lower.includes("split")) {
                               const half1 = (
-                                Math.floor(totalPayablePaise / 2) / 100
+                                Math.floor(remainingPayablePaise / 2) / 100
                               ).toFixed(2);
                               const half2 = (
-                                (totalPayablePaise -
-                                  Math.floor(totalPayablePaise / 2)) /
+                                (remainingPayablePaise -
+                                  Math.floor(remainingPayablePaise / 2)) /
                                 100
                               ).toFixed(2);
                               if (!splitPart1Amount.trim())
@@ -6236,24 +6298,32 @@ function CashierPosContent() {
                               }
                             }
                           }}
-                          className={`w-full min-w-0 min-h-[46px] inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-semibold leading-tight text-center transition-all duration-150 cursor-pointer select-none overflow-hidden ${
-                            isSelected
-                              ? "bg-[#0c0a09] text-white shadow-sm border border-[#0c0a09]"
-                              : "bg-white hover:bg-stone-50 text-stone-700 hover:text-stone-950 border border-stone-200/80 hover:border-stone-300 shadow-2xs"
+                          className={`w-full min-w-0 min-h-[46px] inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-semibold leading-tight text-center transition-all duration-150 select-none overflow-hidden ${
+                            isChannelDisabled
+                              ? "bg-stone-100 text-stone-400 border border-stone-200/70 opacity-60 cursor-not-allowed"
+                              : isSelected
+                                ? "bg-[#0c0a09] text-white shadow-sm border border-[#0c0a09] cursor-pointer"
+                                : "bg-white hover:bg-stone-50 text-stone-700 hover:text-stone-950 border border-stone-200/80 hover:border-stone-300 shadow-2xs cursor-pointer"
                           }`}
                         >
                           <span
                             className={`shrink-0 ${
-                              isSelected ? "text-white" : "text-stone-500"
+                              isChannelDisabled
+                                ? "text-stone-400"
+                                : isSelected
+                                  ? "text-white"
+                                  : "text-stone-500"
                             }`}
                           >
                             {mode.icon}
                           </span>
                           <span
                             className={`truncate ${
-                              isSelected
-                                ? "text-white font-semibold"
-                                : "text-stone-700 font-medium"
+                              isChannelDisabled
+                                ? "text-stone-400 font-medium"
+                                : isSelected
+                                  ? "text-white font-semibold"
+                                  : "text-stone-700 font-medium"
                             }`}
                           >
                             {mode.name}
@@ -6283,7 +6353,7 @@ function CashierPosContent() {
                           <span className="text-xl font-bold text-[#141010]">
                             {taxCalculation.currencySymbol}
                             {formatCurrencyAmount(
-                              totalPayablePaise / 100,
+                              remainingPayablePaise / 100,
                               activeOrg?.country,
                             )}
                           </span>
@@ -6300,13 +6370,17 @@ function CashierPosContent() {
                             Cash Tendered / Received{" "}
                             <span className="text-rose-500">*</span>
                           </label>
-                          {!tenderCashGiven.trim() && (
+                          {!tenderCashGiven.trim() && remainingPayablePaise > 0 && (
                             <span className="text-[11px] font-medium text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                               Required to settle
                             </span>
                           )}
                         </div>
-                        <div className="flex rounded-xl border border-stone-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#0c0a09] focus-within:border-[#0c0a09] shadow-xs transition">
+                        <div className={`flex rounded-xl border border-stone-300 overflow-hidden shadow-xs transition ${
+                          isVoucherFullyCovering || remainingPayablePaise === 0
+                            ? "bg-stone-100 opacity-60 cursor-not-allowed"
+                            : "bg-white focus-within:ring-2 focus-within:ring-[#0c0a09] focus-within:border-[#0c0a09]"
+                        }`}>
                           <span
                             className={`inline-flex items-center px-4 bg-stone-50 border-r border-stone-200 font-semibold text-base whitespace-nowrap transition-colors ${
                               tenderCashGiven.trim()
@@ -6321,9 +6395,14 @@ function CashierPosContent() {
                             name="cash-tendered"
                             type="text"
                             placeholder="0.00"
-                            value={tenderCashGiven}
-                            onChange={(e) => setTenderCashGiven(e.target.value)}
-                            className="block w-full px-4 py-3.5 bg-transparent text-xl font-semibold text-[#141010] placeholder:text-stone-400 placeholder:font-normal not-italic focus:outline-none"
+                            disabled={isVoucherFullyCovering || remainingPayablePaise === 0}
+                            readOnly={isVoucherFullyCovering || remainingPayablePaise === 0}
+                            value={isVoucherFullyCovering || remainingPayablePaise === 0 ? "0.00" : tenderCashGiven}
+                            onChange={(e) => {
+                              if (isVoucherFullyCovering || remainingPayablePaise === 0) return;
+                              setTenderCashGiven(e.target.value);
+                            }}
+                            className="block w-full px-4 py-3.5 bg-transparent text-xl font-semibold text-[#141010] placeholder:text-stone-400 placeholder:font-normal not-italic focus:outline-none disabled:cursor-not-allowed"
                           />
                         </div>
                       </div>
@@ -6335,31 +6414,38 @@ function CashierPosContent() {
                             Fast Tender Shortcuts
                           </span>
                           <span className="text-[11px] text-stone-400">
-                            Click to auto-fill tender amount
+                            {isVoucherFullyCovering || remainingPayablePaise === 0
+                              ? "Disabled — fully covered by gift card"
+                              : "Click to auto-fill tender amount"}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                           {/* Exact Button */}
                           <button
                             type="button"
-                            onClick={() =>
+                            disabled={isVoucherFullyCovering || remainingPayablePaise === 0}
+                            onClick={() => {
+                              if (isVoucherFullyCovering || remainingPayablePaise === 0) return;
                               setTenderCashGiven(
-                                (totalPayablePaise / 100).toFixed(2),
-                              )
-                            }
-                            className={`p-3 rounded-xl border text-xs transition-all text-center cursor-pointer select-none ${
-                              tenderCashGiven.trim() &&
-                              parseFloat(tenderCashGiven) ===
-                                totalPayablePaise / 100
-                                ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs"
-                                : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300"
+                                (remainingPayablePaise / 100).toFixed(2),
+                              );
+                            }}
+                            className={`p-3 rounded-xl border text-xs transition-all text-center select-none ${
+                              isVoucherFullyCovering || remainingPayablePaise === 0
+                                ? "border-stone-200 bg-stone-100 text-stone-400 opacity-50 cursor-not-allowed"
+                                : tenderCashGiven.trim() &&
+                                    parseFloat(tenderCashGiven) ===
+                                      remainingPayablePaise / 100
+                                  ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs cursor-pointer"
+                                  : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300 cursor-pointer"
                             }`}
                           >
                             <span
                               className={`block text-[10px] uppercase tracking-wider mb-0.5 ${
+                                !(isVoucherFullyCovering || remainingPayablePaise === 0) &&
                                 tenderCashGiven.trim() &&
                                 parseFloat(tenderCashGiven) ===
-                                  totalPayablePaise / 100
+                                  remainingPayablePaise / 100
                                   ? "text-stone-300"
                                   : "text-stone-400"
                               }`}
@@ -6369,7 +6455,7 @@ function CashierPosContent() {
                             <span className="text-sm font-serif font-bold">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -6377,7 +6463,7 @@ function CashierPosContent() {
 
                           {/* Dynamic Fast Denominations */}
                           {(() => {
-                            const exactVal = totalPayablePaise / 100;
+                            const exactVal = remainingPayablePaise / 100;
                             const d1 = Math.ceil(exactVal / 100) * 100;
                             const d2 = Math.ceil(exactVal / 500) * 500;
                             const d3 = Math.ceil((exactVal + 500) / 500) * 500;
@@ -6394,20 +6480,27 @@ function CashierPosContent() {
                             ).slice(0, 4);
 
                             return uniqueShortcuts.map((amt) => {
+                              const isShortcutDisabled =
+                                isVoucherFullyCovering || remainingPayablePaise === 0;
                               const isSelected =
+                                !isShortcutDisabled &&
                                 tenderCashGiven.trim() &&
                                 parseFloat(tenderCashGiven) === amt;
                               return (
                                 <button
                                   key={amt}
                                   type="button"
-                                  onClick={() =>
-                                    setTenderCashGiven(amt.toFixed(2))
-                                  }
-                                  className={`p-3 rounded-xl border text-xs transition-all text-center cursor-pointer select-none ${
-                                    isSelected
-                                      ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs"
-                                      : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300"
+                                  disabled={isShortcutDisabled}
+                                  onClick={() => {
+                                    if (isShortcutDisabled) return;
+                                    setTenderCashGiven(amt.toFixed(2));
+                                  }}
+                                  className={`p-3 rounded-xl border text-xs transition-all text-center select-none ${
+                                    isShortcutDisabled
+                                      ? "border-stone-200 bg-stone-100 text-stone-400 opacity-50 cursor-not-allowed"
+                                      : isSelected
+                                        ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs cursor-pointer"
+                                        : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300 cursor-pointer"
                                   }`}
                                 >
                                   <span
@@ -6437,7 +6530,7 @@ function CashierPosContent() {
 
                       {/* Return / Change Due Callout Box */}
                       {(() => {
-                        const billVal = totalPayablePaise / 100;
+                        const billVal = remainingPayablePaise / 100;
                         const isGivenFilled = !!tenderCashGiven.trim();
                         const givenVal = parseFloat(tenderCashGiven || "0");
                         const changeVal = givenVal - billVal;
@@ -6543,7 +6636,7 @@ function CashierPosContent() {
                             <span className="text-xl font-bold text-[#141010]">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -6636,7 +6729,7 @@ function CashierPosContent() {
                             <span className="text-xl font-bold text-[#141010]">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -6723,7 +6816,7 @@ function CashierPosContent() {
                           <span className="text-xl font-bold text-[#141010]">
                             {taxCalculation.currencySymbol}
                             {formatCurrencyAmount(
-                              totalPayablePaise / 100,
+                              remainingPayablePaise / 100,
                               activeOrg?.country,
                             )}
                           </span>
@@ -6743,7 +6836,7 @@ function CashierPosContent() {
                               const p1Paise = Math.round(p1 * 100);
                               const remPaise = Math.max(
                                 0,
-                                totalPayablePaise - p1Paise,
+                                remainingPayablePaise - p1Paise,
                               );
                               setSplitPart2Amount((remPaise / 100).toFixed(2));
                             }}
@@ -6849,7 +6942,7 @@ function CashierPosContent() {
                         const p1 = parseFloat(splitPart1Amount.trim() || "0");
                         const p2 = parseFloat(splitPart2Amount.trim() || "0");
                         const allocatedPaise = Math.round((p1 + p2) * 100);
-                        const diffPaise = allocatedPaise - totalPayablePaise;
+                        const diffPaise = allocatedPaise - remainingPayablePaise;
 
                         if (diffPaise === 0) {
                           return (
@@ -6892,7 +6985,7 @@ function CashierPosContent() {
                                   );
                                   const remPaise = Math.max(
                                     0,
-                                    totalPayablePaise - Math.round(p1Val * 100),
+                                    remainingPayablePaise - Math.round(p1Val * 100),
                                   );
                                   setSplitPart2Amount(
                                     (remPaise / 100).toFixed(2),
@@ -6926,7 +7019,7 @@ function CashierPosContent() {
                                 )}{" "}
                                 / {taxCalculation.currencySymbol}
                                 {formatCurrencyAmount(
-                                  totalPayablePaise / 100,
+                                  remainingPayablePaise / 100,
                                   activeOrg?.country,
                                 )}
                               </span>
@@ -6967,7 +7060,7 @@ function CashierPosContent() {
                             <span className="text-xl font-bold text-[#141010]">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -7029,24 +7122,28 @@ function CashierPosContent() {
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                             <button
                               type="button"
+                              disabled={isVoucherFullyCovering || remainingPayablePaise === 0}
                               onClick={() =>
                                 setCustomTenderGiven(
-                                  (totalPayablePaise / 100).toFixed(2),
+                                  (remainingPayablePaise / 100).toFixed(2),
                                 )
                               }
-                              className={`p-3 rounded-xl border text-xs transition-all text-center cursor-pointer select-none ${
-                                customTenderGiven.trim() &&
-                                parseFloat(customTenderGiven) ===
-                                  totalPayablePaise / 100
-                                  ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs"
-                                  : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300"
+                              className={`p-3 rounded-xl border text-xs transition-all text-center select-none ${
+                                isVoucherFullyCovering || remainingPayablePaise === 0
+                                  ? "border-stone-200 bg-stone-100 text-stone-400 opacity-50 cursor-not-allowed"
+                                  : customTenderGiven.trim() &&
+                                      parseFloat(customTenderGiven) ===
+                                        remainingPayablePaise / 100
+                                    ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs cursor-pointer"
+                                    : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300 cursor-pointer"
                               }`}
                             >
                               <span
                                 className={`block text-[10px] uppercase tracking-wider mb-0.5 ${
+                                  !(isVoucherFullyCovering || remainingPayablePaise === 0) &&
                                   customTenderGiven.trim() &&
                                   parseFloat(customTenderGiven) ===
-                                    totalPayablePaise / 100
+                                    remainingPayablePaise / 100
                                     ? "text-stone-300"
                                     : "text-stone-400"
                                 }`}
@@ -7056,7 +7153,7 @@ function CashierPosContent() {
                               <span className="text-sm font-serif font-bold">
                                 {taxCalculation.currencySymbol}
                                 {formatCurrencyAmount(
-                                  totalPayablePaise / 100,
+                                  remainingPayablePaise / 100,
                                   activeOrg?.country,
                                 )}
                               </span>
@@ -7121,129 +7218,100 @@ function CashierPosContent() {
               <div className="flex items-center space-x-5 w-full sm:w-auto justify-between sm:justify-end">
                 <div className="text-right">
                   <span className="text-[11px] text-[#8a7e75] uppercase tracking-wider block">
-                    Total Received
+                    {isVoucherFullyCovering ? "Voucher Settled" : "Total Received"}
                   </span>
                   <span className="text-base font-semibold text-[#141010]">
-                    {selectedPaymentMode.toLowerCase().includes("cash")
-                      ? tenderCashGiven.trim()
-                        ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCashGiven), activeOrg?.country)}`
-                        : `${taxCalculation.currencySymbol}0.00`
-                      : selectedPaymentMode.toLowerCase().includes("card") ||
-                          selectedPaymentMode
-                            .toLowerCase()
-                            .includes("credit") ||
-                          selectedPaymentMode.toLowerCase().includes("debit")
-                        ? tenderCardGiven.trim()
-                          ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCardGiven), activeOrg?.country)}`
-                          : `${taxCalculation.currencySymbol}${formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}`
-                        : selectedPaymentMode.toLowerCase().includes("upi") ||
-                            selectedPaymentMode.toLowerCase().includes("qr") ||
+                    {isVoucherFullyCovering || remainingPayablePaise === 0
+                      ? `${taxCalculation.currencySymbol}0.00`
+                      : selectedPaymentMode.toLowerCase().includes("cash")
+                        ? tenderCashGiven.trim()
+                          ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCashGiven), activeOrg?.country)}`
+                          : `${taxCalculation.currencySymbol}0.00`
+                        : selectedPaymentMode.toLowerCase().includes("card") ||
                             selectedPaymentMode
                               .toLowerCase()
-                              .includes("gpay") ||
-                            selectedPaymentMode
-                              .toLowerCase()
-                              .includes("phonepe") ||
-                            selectedPaymentMode.toLowerCase().includes("paytm")
-                          ? tenderUpiGiven.trim()
-                            ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderUpiGiven), activeOrg?.country)}`
-                            : `${taxCalculation.currencySymbol}${formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}`
-                          : selectedPaymentMode.toLowerCase().includes("split")
-                            ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(
-                                parseFloat(splitPart1Amount || "0") +
-                                  parseFloat(splitPart2Amount || "0"),
-                                activeOrg?.country,
-                              )}`
-                            : customTenderGiven.trim()
-                              ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(customTenderGiven), activeOrg?.country)}`
-                              : `${taxCalculation.currencySymbol}${formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}`}
+                              .includes("credit") ||
+                            selectedPaymentMode.toLowerCase().includes("debit")
+                          ? tenderCardGiven.trim()
+                            ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCardGiven), activeOrg?.country)}`
+                            : `${taxCalculation.currencySymbol}${formatCurrencyAmount(remainingPayablePaise / 100, activeOrg?.country)}`
+                          : selectedPaymentMode.toLowerCase().includes("upi") ||
+                              selectedPaymentMode.toLowerCase().includes("qr") ||
+                              selectedPaymentMode
+                                .toLowerCase()
+                                .includes("gpay") ||
+                              selectedPaymentMode
+                                .toLowerCase()
+                                .includes("phonepe") ||
+                              selectedPaymentMode.toLowerCase().includes("paytm")
+                            ? tenderUpiGiven.trim()
+                              ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderUpiGiven), activeOrg?.country)}`
+                              : `${taxCalculation.currencySymbol}${formatCurrencyAmount(remainingPayablePaise / 100, activeOrg?.country)}`
+                            : selectedPaymentMode.toLowerCase().includes("split")
+                              ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(
+                                  parseFloat(splitPart1Amount || "0") +
+                                    parseFloat(splitPart2Amount || "0"),
+                                  activeOrg?.country,
+                                )}`
+                              : customTenderGiven.trim()
+                                ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(customTenderGiven), activeOrg?.country)}`
+                                : `${taxCalculation.currencySymbol}${formatCurrencyAmount(remainingPayablePaise / 100, activeOrg?.country)}`}
                   </span>
                 </div>
 
+                {(() => {
+                  const lowerMode = selectedPaymentMode.toLowerCase();
+                  const isCard =
+                    lowerMode.includes("card") ||
+                    lowerMode.includes("credit") ||
+                    lowerMode.includes("debit");
+                  const isUpi =
+                    lowerMode.includes("upi") ||
+                    lowerMode.includes("qr") ||
+                    lowerMode.includes("gpay") ||
+                    lowerMode.includes("phonepe") ||
+                    lowerMode.includes("paytm");
+                  const isCash = lowerMode.includes("cash");
+                  const isSplit = lowerMode.includes("split");
+
+                  const isSettleDisabled =
+                    isProcessingOrder ||
+                    (!isVoucherFullyCovering &&
+                      remainingPayablePaise > 0 &&
+                      ((isCash &&
+                        (!tenderCashGiven.trim() ||
+                          isNaN(parseFloat(tenderCashGiven)) ||
+                          Math.round(parseFloat(tenderCashGiven) * 100) <
+                            remainingPayablePaise)) ||
+                        (isCard &&
+                          (!tenderCardGiven.trim() ||
+                            isNaN(parseFloat(tenderCardGiven)) ||
+                            parseFloat(tenderCardGiven) <= 0)) ||
+                        (isUpi &&
+                          (!tenderUpiGiven.trim() ||
+                            isNaN(parseFloat(tenderUpiGiven)) ||
+                            parseFloat(tenderUpiGiven) <= 0)) ||
+                        (isSplit &&
+                          Math.round(
+                            (parseFloat(splitPart1Amount || "0") +
+                              parseFloat(splitPart2Amount || "0")) *
+                              100,
+                          ) !== remainingPayablePaise) ||
+                        (!isCash &&
+                          !isCard &&
+                          !isUpi &&
+                          !isSplit &&
+                          (!customTenderGiven.trim() ||
+                            isNaN(parseFloat(customTenderGiven)) ||
+                            parseFloat(customTenderGiven) <= 0))));
+
+                  return (
                 <button
                   type="button"
-                  disabled={
-                    isProcessingOrder ||
-                    (selectedPaymentMode.toLowerCase().includes("cash") &&
-                      (!tenderCashGiven.trim() ||
-                        isNaN(parseFloat(tenderCashGiven)) ||
-                        Math.round(parseFloat(tenderCashGiven) * 100) <
-                          totalPayablePaise)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("card") ||
-                      selectedPaymentMode.toLowerCase().includes("credit") ||
-                      selectedPaymentMode.toLowerCase().includes("debit")) &&
-                      (!tenderCardGiven.trim() ||
-                        isNaN(parseFloat(tenderCardGiven)) ||
-                        parseFloat(tenderCardGiven) <= 0)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("upi") ||
-                      selectedPaymentMode.toLowerCase().includes("qr") ||
-                      selectedPaymentMode.toLowerCase().includes("gpay") ||
-                      selectedPaymentMode.toLowerCase().includes("phonepe") ||
-                      selectedPaymentMode.toLowerCase().includes("paytm")) &&
-                      (!tenderUpiGiven.trim() ||
-                        isNaN(parseFloat(tenderUpiGiven)) ||
-                        parseFloat(tenderUpiGiven) <= 0)) ||
-                    (selectedPaymentMode.toLowerCase().includes("split") &&
-                      Math.round(
-                        (parseFloat(splitPart1Amount || "0") +
-                          parseFloat(splitPart2Amount || "0")) *
-                          100,
-                      ) !== totalPayablePaise) ||
-                    (!selectedPaymentMode.toLowerCase().includes("cash") &&
-                      !selectedPaymentMode.toLowerCase().includes("card") &&
-                      !selectedPaymentMode.toLowerCase().includes("credit") &&
-                      !selectedPaymentMode.toLowerCase().includes("debit") &&
-                      !selectedPaymentMode.toLowerCase().includes("upi") &&
-                      !selectedPaymentMode.toLowerCase().includes("qr") &&
-                      !selectedPaymentMode.toLowerCase().includes("gpay") &&
-                      !selectedPaymentMode.toLowerCase().includes("phonepe") &&
-                      !selectedPaymentMode.toLowerCase().includes("paytm") &&
-                      !selectedPaymentMode.toLowerCase().includes("split") &&
-                      (!customTenderGiven.trim() ||
-                        isNaN(parseFloat(customTenderGiven)) ||
-                        parseFloat(customTenderGiven) <= 0))
-                  }
+                  disabled={isSettleDisabled}
                   onClick={() => handleCompleteOrder()}
                   className={`inline-flex items-center justify-center space-x-2.5 px-7 py-3 rounded-full text-white text-sm font-semibold shadow-md transition transform active:scale-98 ${
-                    isProcessingOrder ||
-                    (selectedPaymentMode.toLowerCase().includes("cash") &&
-                      (!tenderCashGiven.trim() ||
-                        isNaN(parseFloat(tenderCashGiven)) ||
-                        Math.round(parseFloat(tenderCashGiven) * 100) <
-                          totalPayablePaise)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("card") ||
-                      selectedPaymentMode.toLowerCase().includes("credit") ||
-                      selectedPaymentMode.toLowerCase().includes("debit")) &&
-                      (!tenderCardGiven.trim() ||
-                        isNaN(parseFloat(tenderCardGiven)) ||
-                        parseFloat(tenderCardGiven) <= 0)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("upi") ||
-                      selectedPaymentMode.toLowerCase().includes("qr") ||
-                      selectedPaymentMode.toLowerCase().includes("gpay") ||
-                      selectedPaymentMode.toLowerCase().includes("phonepe") ||
-                      selectedPaymentMode.toLowerCase().includes("paytm")) &&
-                      (!tenderUpiGiven.trim() ||
-                        isNaN(parseFloat(tenderUpiGiven)) ||
-                        parseFloat(tenderUpiGiven) <= 0)) ||
-                    (selectedPaymentMode.toLowerCase().includes("split") &&
-                      Math.round(
-                        (parseFloat(splitPart1Amount || "0") +
-                          parseFloat(splitPart2Amount || "0")) *
-                          100,
-                      ) !== totalPayablePaise) ||
-                    (!selectedPaymentMode.toLowerCase().includes("cash") &&
-                      !selectedPaymentMode.toLowerCase().includes("card") &&
-                      !selectedPaymentMode.toLowerCase().includes("credit") &&
-                      !selectedPaymentMode.toLowerCase().includes("debit") &&
-                      !selectedPaymentMode.toLowerCase().includes("upi") &&
-                      !selectedPaymentMode.toLowerCase().includes("qr") &&
-                      !selectedPaymentMode.toLowerCase().includes("gpay") &&
-                      !selectedPaymentMode.toLowerCase().includes("phonepe") &&
-                      !selectedPaymentMode.toLowerCase().includes("paytm") &&
-                      !selectedPaymentMode.toLowerCase().includes("split") &&
-                      (!customTenderGiven.trim() ||
-                        isNaN(parseFloat(customTenderGiven)) ||
-                        parseFloat(customTenderGiven) <= 0))
+                    isSettleDisabled
                       ? "bg-stone-400 cursor-not-allowed opacity-60"
                       : "bg-[#0c0a09] hover:bg-stone-800 cursor-pointer"
                   }`}
@@ -7272,6 +7340,8 @@ function CashierPosContent() {
                     </>
                   )}
                 </button>
+                  );
+                })()}
               </div>
             </div>
           </footer>

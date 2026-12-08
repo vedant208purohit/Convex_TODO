@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { resolveStoreOrganization } from "./organizationUsers";
+import { getCustomerPhoneCandidates } from "./voucherCustomerWallet";
 
 /**
  * Cashier Customer Identification & Voucher Summary Backend
@@ -15,23 +16,35 @@ export const getCashierCustomerVoucherSummary = query({
   handler: async (ctx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
     const cleanPhone = args.customerPhone.trim();
+    const phoneCandidates = getCustomerPhoneCandidates(cleanPhone);
 
-    // 1. Look up customer profile in the organization
-    const customer = await ctx.db
-      .query("customers")
-      .withIndex("by_phone", (q) => q.eq("phone", cleanPhone))
-      .first();
+    // 1. Look up customer profile in the organization across phone variants
+    let customer = null;
+    for (const candidate of phoneCandidates) {
+      customer = await ctx.db
+        .query("customers")
+        .withIndex("by_phone", (q) => q.eq("phone", candidate))
+        .first();
+      if (customer) break;
+    }
 
     const now = Date.now();
     const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
-    // 2. Fetch all vouchers currently owned by this customer in this org
-    const ownedVouchers = await ctx.db
-      .query("issuedVouchers")
-      .withIndex("by_org_and_owner_phone", (q) =>
-        q.eq("organizationId", org._id).eq("currentOwnerPhone", cleanPhone)
-      )
-      .collect();
+    // 2. Fetch all vouchers currently owned by this customer in this org across phone variants
+    const ownedMap = new Map<string, any>();
+    for (const candidate of phoneCandidates) {
+      const list = await ctx.db
+        .query("issuedVouchers")
+        .withIndex("by_org_and_owner_phone", (q) =>
+          q.eq("organizationId", org._id).eq("currentOwnerPhone", candidate)
+        )
+        .collect();
+      for (const item of list) {
+        ownedMap.set(item._id, item);
+      }
+    }
+    const ownedVouchers = Array.from(ownedMap.values());
 
     // 3. Fetch active reservations on these vouchers to compute true available balance
     const voucherDocIds = new Set(ownedVouchers.map((v) => v._id));
@@ -131,16 +144,24 @@ export const listCashierCustomerVouchers = query({
   handler: async (ctx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
     const cleanPhone = args.customerPhone.trim();
+    const phoneCandidates = getCustomerPhoneCandidates(cleanPhone);
     const now = Date.now();
     const filter = args.filter || "active";
 
-    // Fetch owned vouchers in organization
-    const vouchers = await ctx.db
-      .query("issuedVouchers")
-      .withIndex("by_org_and_owner_phone", (q) =>
-        q.eq("organizationId", org._id).eq("currentOwnerPhone", cleanPhone)
-      )
-      .collect();
+    // Fetch owned vouchers in organization across phone variants
+    const voucherMap = new Map<string, any>();
+    for (const candidate of phoneCandidates) {
+      const list = await ctx.db
+        .query("issuedVouchers")
+        .withIndex("by_org_and_owner_phone", (q) =>
+          q.eq("organizationId", org._id).eq("currentOwnerPhone", candidate)
+        )
+        .collect();
+      for (const item of list) {
+        voucherMap.set(item._id, item);
+      }
+    }
+    const vouchers = Array.from(voucherMap.values());
 
     // Fetch active reservations
     const allActiveReservations = await ctx.db
@@ -194,12 +215,18 @@ export const listCashierCustomerVouchers = query({
       };
     });
 
+    // Sort newest issued vouchers first
+    items.sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0));
+
     if (filter === "active") {
       return items.filter(
         (v) =>
           !v.isBlocked &&
           v.status !== "expired" &&
           v.status !== "fully_redeemed" &&
+          (v.status === "active" ||
+            v.status === "unused" ||
+            v.status === "partially_redeemed") &&
           v.availableBalance > 0
       );
     } else if (filter === "redeemed") {
