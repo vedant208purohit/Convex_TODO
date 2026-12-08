@@ -548,6 +548,11 @@ export function LoyaltyBurnStep5View() {
         <div className="space-y-2.5">
           {[
             {
+              key: "manual_code" as const,
+              title: "Enter Reward Code Manually",
+              desc: "Quick fallback: Manual entry of guest's 6-digit alphanumeric reward reference (e.g., RW8421).",
+            },
+            {
               key: "mobile_otp" as const,
               title: "Verify Customer Account via Mobile Number",
               desc: "Lookup customer ledger directly on POS workstation with mobile & one-time verification.",
