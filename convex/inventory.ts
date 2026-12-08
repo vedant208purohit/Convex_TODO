@@ -2055,6 +2055,27 @@ export const getItemStockHistory = query({
   },
 });
 
+async function resolveActiveItemRecipeAssignment(
+  ctx: MutationCtx | QueryCtx,
+  itemId: Id<"items">
+) {
+  const itemAssignments = await ctx.db
+    .query("recipeAssignments")
+    .withIndex("by_target_item", (q) => q.eq("targetItemId", itemId))
+    .collect();
+
+  if (itemAssignments.length === 0) return null;
+  if (itemAssignments.length === 1) return itemAssignments[0];
+
+  itemAssignments.sort((a, b) => {
+    const aIsDedicated = String(a.sourceRecipeItemId) !== String(a.targetItemId) ? 1 : 0;
+    const bIsDedicated = String(b.sourceRecipeItemId) !== String(b.targetItemId) ? 1 : 0;
+    if (aIsDedicated !== bIsDedicated) return bIsDedicated - aIsDedicated;
+    return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+  });
+  return itemAssignments[0];
+}
+
 /**
  * Validates that all required ingredients for the given items are in stock,
  * unless allowNegativeStock is explicitly true for that ingredient.
@@ -2079,23 +2100,7 @@ export async function checkInventoryAvailabilityForItems(
     if (!oi.quantity || oi.quantity <= 0) continue;
 
     // 1. Menu Item assigned master recipes (via explicit recipeAssignments only)
-    const itemAssignments = await ctx.db
-      .query("recipeAssignments")
-      .withIndex("by_target_item", (q) => q.eq("targetItemId", oi.itemId))
-      .collect();
-
-    let activeAssignment = null;
-    if (itemAssignments.length === 1) {
-      activeAssignment = itemAssignments[0];
-    } else if (itemAssignments.length > 1) {
-      itemAssignments.sort((a, b) => {
-        const aIsDedicated = String(a.sourceRecipeItemId) !== String(a.targetItemId) ? 1 : 0;
-        const bIsDedicated = String(b.sourceRecipeItemId) !== String(b.targetItemId) ? 1 : 0;
-        if (aIsDedicated !== bIsDedicated) return bIsDedicated - aIsDedicated;
-        return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
-      });
-      activeAssignment = itemAssignments[0];
-    }
+    const activeAssignment = await resolveActiveItemRecipeAssignment(ctx, oi.itemId);
 
     if (activeAssignment) {
       const masterRecipes = await ctx.db
@@ -2206,6 +2211,38 @@ export async function validateInventoryAvailabilityForItems(
     throw new ConvexError(err);
   }
 }
+
+/**
+ * Validates a cashier item selection before adding/updating it in the cart
+ * using the exact same availability check as order settlement.
+ */
+export const validateCashierItemSelection = query({
+  args: {
+    organizationId: v.id("organizations"),
+    items: v.array(
+      v.object({
+        itemId: v.id("items"),
+        quantity: v.number(),
+        customizations: v.optional(v.array(v.any())),
+      })
+    ),
+  },
+  handler: async (ctx, args) => {
+    const stockError = await checkInventoryAvailabilityForItems(
+      ctx,
+      args.items,
+      args.organizationId
+    );
+    if (stockError) {
+      return {
+        valid: false as const,
+        error: stockError,
+      };
+    }
+
+    return { valid: true as const };
+  },
+});
 
 export async function deductInventoryForOrderInternal(
   ctx: MutationCtx,

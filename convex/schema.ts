@@ -2007,6 +2007,11 @@ postpaidOrderRequests: defineTable({
     errorCode: v.optional(v.string()),
     errorMessage: v.optional(v.string()),
     refundedAmountMinor: v.optional(v.number()),
+    source: v.optional(v.string()), // "prest_checkout" | "webhook" | "sync" | "diagnostic_test_ping" | "provider_test"
+    environment: v.optional(v.string()), // "test" | "live"
+    transactionType: v.optional(v.string()), // "customer_payment" | "diagnostic" | "webhook_health_check" | "provider_test" | "unlinked_reconciliation"
+    reconciliationStatus: v.optional(v.string()), // "linked" | "unlinked" | "reconciled" | "excluded"
+    providerMethodDetails: v.optional(v.any()), // Raw provider payment instrument details (bank, vpa, card brand/last4, etc.)
     metadata: v.optional(v.any()),
     createdAt: v.number(),
     updatedAt: v.number(),

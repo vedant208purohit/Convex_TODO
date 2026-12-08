@@ -130,6 +130,8 @@ export class PaymentSyncEngine {
               errorCode: item.errorCode,
               errorMessage: item.errorMessage,
               refundedAmountMinor: item.refundedAmountMinor,
+              source: "sync",
+              providerMethodDetails: (item.metadata as any)?.providerMethodDetails,
               metadata: item.metadata,
             });
 
