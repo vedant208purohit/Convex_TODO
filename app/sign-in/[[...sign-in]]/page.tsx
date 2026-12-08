@@ -19,7 +19,6 @@ export default function SignInPage() {
             path="/sign-in"
             signUpUrl="/sign-up"
             fallbackRedirectUrl="/onboarding"
-            forceRedirectUrl="/onboarding"
             appearance={{
               variables: {
                 colorPrimary: "#6366f1",

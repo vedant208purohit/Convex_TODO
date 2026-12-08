@@ -978,4 +978,70 @@ describe("Organization Users Domain Unit & Business Logic Tests", () => {
       })
     ).rejects.toThrow("Please enter a valid email address.");
   });
+
+  test("32. acceptInvitation validates email, rejects revoked/deactivated invitations, and is idempotent", async () => {
+    const t = convexTest(schema, modules);
+    const adminClerk = "user_inv_admin";
+    const empClerk = "user_inv_emp";
+
+    const orgId = await t.mutation(api.organizations.create, {
+      name: "Invite Test Bistro",
+      ownerClerkId: adminClerk,
+    });
+
+    const asAdmin = t.withIdentity({ subject: adminClerk });
+    const asWrongEmail = t.withIdentity({
+      subject: empClerk,
+      email: "wrong@example.com",
+    });
+    const asInvitedEmp = t.withIdentity({
+      subject: empClerk,
+      email: "invited@example.com",
+    });
+
+    const memberId = await asAdmin.mutation(api.organizationUsers.create, {
+      organizationId: orgId,
+      userId: empClerk,
+      email: "invited@example.com",
+      userType: ["cashier"],
+      status: "invited",
+    });
+
+    // Remains "invited" until explicit acceptance
+    const beforeAccept = await asAdmin.query(api.organizationUsers.get, {
+      id: memberId,
+    });
+    expect(beforeAccept?.status).toBe("invited");
+
+    // Wrong email cannot accept
+    await expect(
+      asWrongEmail.mutation(api.organizationUsers.acceptInvitation, {
+        organizationId: orgId,
+      })
+    ).rejects.toThrow("different email address");
+
+    // Correct email accepts -> becomes "active"
+    const res1 = await asInvitedEmp.mutation(
+      api.organizationUsers.acceptInvitation,
+      { organizationId: orgId }
+    );
+    expect(res1.status).toBe("active");
+    expect(res1.alreadyAccepted).toBe(false);
+
+    // Duplicate acceptance is idempotent
+    const res2 = await asInvitedEmp.mutation(
+      api.organizationUsers.acceptInvitation,
+      { organizationId: orgId }
+    );
+    expect(res2.status).toBe("active");
+    expect(res2.alreadyAccepted).toBe(true);
+
+    // Deactivated/revoked invitation cannot be accepted
+    await asAdmin.mutation(api.organizationUsers.remove, { id: memberId });
+    await expect(
+      asInvitedEmp.mutation(api.organizationUsers.acceptInvitation, {
+        organizationId: orgId,
+      })
+    ).rejects.toThrow(/revoked|No pending invitation/);
+  });
 });

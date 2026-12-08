@@ -14,6 +14,7 @@ import {
   isModuleAssignableToDesignation,
   isStaffDesignation,
 } from "../../lib/rbac";
+import { useStoreResolution } from "../ConvexClientProvider";
 
 // ====================================================
 // SVG ICONS & VISUAL ASSETS (Pixel-Perfect Match)
@@ -571,6 +572,7 @@ export function isValidEmail(email: string): boolean {
 }
 
 export function OrganizationEmployees() {
+  const { activeOrganization } = useStoreResolution();
   // Query Convex Database for Employees / Staff List & Backend Role Module Mapping
   const employees = useQuery(api.organizationUsers.list, {});
   const currentMembership = useQuery(
@@ -1091,6 +1093,8 @@ export function OrganizationEmployees() {
               role: primaryRole,
               userType: formRoles,
               userPermission: permissionPayload,
+              storeSlug: activeOrganization?.slug,
+              storeOrganizationId: activeOrganization?.id,
             }),
           });
 
@@ -1201,24 +1205,26 @@ export function OrganizationEmployees() {
           id: deleteTarget.id,
           defaultClerkId: deleteTarget.userId,
           email: deleteTarget.email,
+          storeSlug: activeOrganization?.slug,
+          storeOrganizationId: activeOrganization?.id,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.success) {
-        await removeEmployeeMutation({ id: deleteTarget.id });
+        throw new Error(
+          data?.error || "Failed to remove employee. Please try again."
+        );
       }
 
       setToast({ message: "Employee removed successfully.", type: "success" });
       setDeleteTarget(null);
     } catch (err: any) {
-      try {
-        await removeEmployeeMutation({ id: deleteTarget.id });
-        setToast({ message: "Employee removed successfully.", type: "success" });
-      } catch (fallbackErr: any) {
-        setToast({ message: err?.message || "Failed to remove employee.", type: "error" });
-      }
+      setToast({
+        message: err?.message || "Failed to remove employee.",
+        type: "error",
+      });
       setDeleteTarget(null);
     } finally {
       setIsDeleting(false);
@@ -1453,6 +1459,11 @@ export function OrganizationEmployees() {
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
                               Invited
                             </span>
+                          ) : emp.status === "inactive" || emp.status === "suspended" ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-red-50 text-red-700 border border-red-200">
+                              <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0"></span>
+                              Deactivated
+                            </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
@@ -1627,6 +1638,11 @@ export function OrganizationEmployees() {
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold rounded-full">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                 Invited Employee
+                              </span>
+                            ) : activeViewingDoc?.status === "inactive" || activeViewingDoc?.status === "suspended" ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-red-50 text-red-700 border border-red-200 text-[11px] font-semibold rounded-full">
+                                <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+                                Deactivated Employee
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold rounded-full">

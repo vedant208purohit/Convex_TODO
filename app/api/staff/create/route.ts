@@ -61,6 +61,8 @@ export async function POST(req: Request) {
       role,
       userType,
       userPermission,
+      storeSlug,
+      storeOrganizationId,
     } = body || {};
 
     if (!firstName || typeof firstName !== "string" || !firstName.trim()) {
@@ -156,7 +158,14 @@ export async function POST(req: Request) {
               "x-bridge-signature": resolveSignature,
               "x-bridge-timestamp": resolveTimestamp.toString(),
             },
-            body: JSON.stringify({ defaultClerkId: userId }),
+            body: JSON.stringify({
+              defaultClerkId: userId,
+              slug: typeof storeSlug === "string" && storeSlug.trim() ? storeSlug.trim() : undefined,
+              organizationId:
+                typeof storeOrganizationId === "string" && storeOrganizationId.trim()
+                  ? storeOrganizationId.trim()
+                  : undefined,
+            }),
             cache: "no-store",
           }
         );
