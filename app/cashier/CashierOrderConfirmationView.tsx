@@ -16,6 +16,22 @@ export interface CashierOrderConfirmationViewProps {
   isPrintingThermal?: boolean;
 }
 
+/**
+ * Authoritative check: an order only qualifies for the Gift Card / Voucher
+ * confirmation screen when a real voucher redemption record was committed
+ * with a non-empty redemptionId and a positive redeemedAmount.
+ */
+export function hasConfirmedVoucherRedemption(completedOrderData: any): boolean {
+  const vr = completedOrderData?.voucherRedemption;
+  return Boolean(
+    vr &&
+      typeof vr.redemptionId === "string" &&
+      vr.redemptionId.length > 0 &&
+      typeof vr.redeemedAmount === "number" &&
+      vr.redeemedAmount > 0
+  );
+}
+
 export function CashierOrderConfirmationView({
   completedOrderData,
   activeOrg,
@@ -30,10 +46,7 @@ export function CashierOrderConfirmationView({
     (completedOrderData.orderId ? String(completedOrderData.orderId).slice(-4).toUpperCase() : "");
 
   // Authoritative voucher redemption info directly passed from transaction commit
-  const voucherInfo =
-    completedOrderData.voucherRedemption ||
-    completedOrderData.appliedVoucherInfo ||
-    null;
+  const voucherInfo = completedOrderData.voucherRedemption || null;
 
   // Query customer summary for live wallet balance across all organization outlets
   const customerPhone = completedOrderData.customerPhone || "";
@@ -78,11 +91,7 @@ export function CashierOrderConfirmationView({
     }
   };
 
-  const amountDeductedPaise =
-    voucherInfo?.redeemedAmount ||
-    voucherInfo?.deductionPaise ||
-    completedOrderData.voucherDeductionPaise ||
-    (completedOrderData.discountAmount ? completedOrderData.discountAmount : 0);
+  const amountDeductedPaise = voucherInfo?.redeemedAmount ?? 0;
 
   const grossTotalPaise =
     completedOrderData.grossTotalPaise ||
@@ -91,31 +100,25 @@ export function CashierOrderConfirmationView({
         (completedOrderData.taxTotal || 0) +
         (completedOrderData.deliveryCharge || 0)
       : null) ||
-    (completedOrderData.totalAmount
+    (completedOrderData.totalAmount !== undefined
       ? completedOrderData.totalAmount + amountDeductedPaise
-      : 141725);
+      : 0);
 
   const cashOrCardCollectedPaise = Math.max(0, grossTotalPaise - amountDeductedPaise);
+  const isMixedPayment = amountDeductedPaise > 0 && cashOrCardCollectedPaise > 0;
+  const secondaryPaymentLabel = completedOrderData.paymentMode || "Cash / Card";
 
   const previousBalancePaise =
-    voucherInfo?.previousBalance ||
-    voucherInfo?.voucherBalancePaise ||
-    (voucherInfo
-      ? (voucherInfo.remainingBalance ?? voucherInfo.remainingPaise ?? 0) +
-        amountDeductedPaise
-      : 500000);
+    voucherInfo?.previousBalance ??
+    ((voucherInfo?.remainingBalance ?? 0) + amountDeductedPaise);
 
   const newLiveBalancePaise =
     customerSummary?.totalAvailableBalance !== undefined
       ? customerSummary.totalAvailableBalance
-      : voucherInfo?.remainingBalance !== undefined
-        ? voucherInfo.remainingBalance
-        : voucherInfo?.remainingPaise !== undefined
-          ? voucherInfo.remainingPaise
-          : 358275;
+      : (voucherInfo?.remainingBalance ?? 0);
 
   const voucherCode = voucherInfo?.voucherCode || "";
-  const voucherName = voucherInfo?.offerName || "PREST Gift Voucher";
+  const voucherName = voucherInfo?.offerName || "Gift Voucher";
 
   const formattedDate = new Date(completedOrderData.createdAt || Date.now()).toLocaleDateString("en-GB", {
     day: "numeric",
@@ -234,7 +237,9 @@ export function CashierOrderConfirmationView({
                 </span>
                 <div className="text-xs sm:text-sm font-mono font-medium text-gray-800 flex items-center sm:justify-end space-x-1.5">
                   <span className="inline-block px-1.5 py-0.5 bg-neutral-900 text-white rounded text-[10px] tracking-wide font-sans font-semibold">
-                    {amountDeductedPaise > 0 ? "VOUCHER" : completedOrderData.paymentMode?.toUpperCase() || "CASH"}
+                    {isMixedPayment
+                      ? `VOUCHER + ${secondaryPaymentLabel.toUpperCase()}`
+                      : "VOUCHER"}
                   </span>
                   <span>{voucherName}</span>
                 </div>
@@ -273,7 +278,7 @@ export function CashierOrderConfirmationView({
               )}
 
               <div className="flex justify-between items-center text-gray-500 text-xs">
-                <span>Cash / Card Collected</span>
+                <span>{isMixedPayment ? `${secondaryPaymentLabel} Collected` : "Cash / Card Collected"}</span>
                 <span className="font-medium text-gray-600">
                   {currencySymbol}{formatCurrencyAmount(cashOrCardCollectedPaise / 100, activeOrg?.country)}{" "}
                   {cashOrCardCollectedPaise === 0 && (
