@@ -17,7 +17,7 @@ import {
   INITIAL_CASHIER_LOYALTY_SELECTION,
   type SelectedCashierLoyaltyReward,
 } from "./CashierRoyalRewardsPanel";
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, useConvex } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import {
@@ -252,11 +252,12 @@ function CashierPosContent() {
   const isScheduledPickupActive = Boolean(activeOrg?.scheduledPickup);
   const isTableTabAllowed = isDineInActive && showTableTabInCashier;
 
-  // 5. Mutations
+  // 5. Mutations & Imperative Client
   const createOrderMutation = useMutation(api.orders.createOrder);
   const recordLoyaltyCheckoutTransactionMutation = useMutation(
     api.loyalty.recordLoyaltyCheckoutTransaction,
   );
+  const convex = useConvex();
 
   // ==========================================
   // STATE MANAGEMENT WITH URL & LOCALSTORAGE PERSISTENCE
@@ -1654,10 +1655,68 @@ function CashierPosContent() {
   // CART ACTIONS
   // ==========================================
 
+  const mapCartItemForValidation = (ci: CartItem) => ({
+    itemId: ci.itemId,
+    quantity: ci.quantity,
+    customizations:
+      ci.customizations && ci.customizations.length > 0
+        ? ci.customizations.map((c) => ({
+            customizationId: c.customizationId,
+            optionId: c.optionId,
+          }))
+        : undefined,
+  });
+
+  const validateItemForCart = useCallback(
+    async (
+      projectedItems: Array<{
+        itemId: Id<"items">;
+        quantity: number;
+        customizations?: Array<{
+          customizationId: Id<"customizations">;
+          optionId: Id<"customizationItems">;
+        }>;
+      }>,
+    ): Promise<boolean> => {
+      if (!activeOrg?._id) return true;
+      try {
+        const result = await convex.query(
+          api.inventory.validateCashierItemSelection,
+          {
+            organizationId: activeOrg._id,
+            items: projectedItems,
+          },
+        );
+        if (!result.valid) {
+          showToast(result.error);
+          return false;
+        }
+        return true;
+      } catch (err: any) {
+        const msg = err?.data || err?.message;
+        const cleanMsg =
+          typeof msg === "string"
+            ? msg.replace(/^[\s\S]*(?:Server Error|Uncaught Error:)\s*/, "").trim()
+            : "Unable to validate item inventory";
+        showToast(cleanMsg);
+        return false;
+      }
+    },
+    [activeOrg?._id, convex],
+  );
+
   // Add Item to Current Cart (Standard Direct)
   const handleAddItemToCart = useCallback(
-    (item: any, quantityToAdd: number = 1) => {
+    async (item: any, quantityToAdd: number = 1) => {
       if (!item || quantityToAdd <= 0) return;
+      const targetItemId = (item._id || item.id) as Id<"items">;
+      const projectedItems = [
+        ...activeCart.items.map(mapCartItemForValidation),
+        { itemId: targetItemId, quantity: quantityToAdd },
+      ];
+      const isValid = await validateItemForCart(projectedItems);
+      if (!isValid) return;
+
       setCartTabs((prevTabs) =>
         prevTabs.map((cart) => {
           if (cart.id !== activeCartId) return cart;
@@ -1707,12 +1766,12 @@ function CashierPosContent() {
       );
       showToast(`Added ${quantityToAdd}x ${item.name} to ${activeCart.label}`);
     },
-    [activeCartId, activeCart],
+    [activeCartId, activeCart, validateItemForCart],
   );
 
   // Catalog Item Click - Opens Customization Modal if published customizations or chef prep preferences exist
   const handleCatalogItemClick = useCallback(
-    (
+    async (
       entry: { item: any; customizations?: any[] },
       quantityToAdd: number = 1,
     ) => {
@@ -1731,6 +1790,14 @@ function CashierPosContent() {
         Array.isArray(rawPrepPrefs) && rawPrepPrefs.length > 0;
 
       if (activeCusts.length > 0 || hasPrepPrefs) {
+        const targetItemId = (entry.item._id || entry.item.id) as Id<"items">;
+        const projectedItems = [
+          ...activeCart.items.map(mapCartItemForValidation),
+          { itemId: targetItemId, quantity: quantityToAdd },
+        ];
+        const isValid = await validateItemForCart(projectedItems);
+        if (!isValid) return;
+
         setCustomizingCatalogEntry({
           item: entry.item,
           customizations: activeCusts,
@@ -1753,7 +1820,7 @@ function CashierPosContent() {
         handleAddItemToCart(entry.item, quantityToAdd);
       }
     },
-    [handleAddItemToCart],
+    [handleAddItemToCart, activeCart.items, validateItemForCart],
   );
 
   // Toggle Customization Option inside Modal
@@ -1807,7 +1874,7 @@ function CashierPosContent() {
   };
 
   // Confirm Customization Modal and Add Customized Item to Cart
-  const handleConfirmCustomizationModal = useCallback(() => {
+  const handleConfirmCustomizationModal = useCallback(async () => {
     if (!customizingCatalogEntry) return;
 
     const item = customizingCatalogEntry.item;
@@ -1894,6 +1961,25 @@ function CashierPosContent() {
           : undefined,
     };
 
+    const targetItemId = (item._id || item.id) as Id<"items">;
+    const projectedCustomizations =
+      flatCustomizations.length > 0
+        ? flatCustomizations.map((c) => ({
+            customizationId: c.customizationId,
+            optionId: c.optionId,
+          }))
+        : undefined;
+    const projectedItems = [
+      ...activeCart.items.map(mapCartItemForValidation),
+      {
+        itemId: targetItemId,
+        quantity: customizationQty,
+        customizations: projectedCustomizations,
+      },
+    ];
+    const isValid = await validateItemForCart(projectedItems);
+    if (!isValid) return;
+
     setCartTabs((prevTabs) =>
       prevTabs.map((cart) => {
         if (cart.id !== activeCartId) return cart;
@@ -1932,10 +2018,28 @@ function CashierPosContent() {
     customizationQty,
     activeCartId,
     activeCart,
+    validateItemForCart,
   ]);
 
   // Modify Quantity
-  const handleUpdateItemQuantity = (cartItemKey: string, newQty: number) => {
+  const handleUpdateItemQuantity = async (cartItemKey: string, newQty: number) => {
+    const existingItem = activeCart.items.find(
+      (ci) =>
+        ci.cartItemId === cartItemKey ||
+        (ci.itemId as unknown as string) === cartItemKey,
+    );
+    if (existingItem && newQty > existingItem.quantity) {
+      const projectedItems = activeCart.items.map((ci) => {
+        const mapped = mapCartItemForValidation(ci);
+        return ci.cartItemId === cartItemKey ||
+          (ci.itemId as unknown as string) === cartItemKey
+          ? { ...mapped, quantity: newQty }
+          : mapped;
+      });
+      const isValid = await validateItemForCart(projectedItems);
+      if (!isValid) return;
+    }
+
     setCartTabs((prevTabs) =>
       prevTabs.map((cart) => {
         if (cart.id !== activeCartId) return cart;
