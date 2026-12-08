@@ -216,6 +216,14 @@ function SurveysIcon({ className = "w-4 h-4" }: { className?: string }) {
   );
 }
 
+function LoyaltyNavIcon({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <span className="material-symbols-outlined text-[18px] leading-none flex items-center justify-center">
+      loyalty
+    </span>
+  );
+}
+
 type NavItem = {
   href: string;
   label: string;
@@ -612,11 +620,11 @@ function NavLink({
 }
 
 export function PosShell({
-  title,
+  title = "PREST POS",
   subtitle,
   children,
 }: {
-  title: string;
+  title?: string;
   subtitle?: string;
   children: ReactNode;
 }) {

@@ -104,6 +104,150 @@ export function MarketplaceCard({
   onCardClick,
   isPurchased = false,
 }: MarketplaceCardProps) {
+  // Dedicated featured card design for Loyalty & Rewards aligned with Marketplace card parity
+  if (app.slug === "prest-loyalty-rewards") {
+    const isInstalled = Boolean(isPurchased || app.isInstalled);
+    const loyaltyConfig = (app as any).configuration || {};
+    const isLive = Boolean(
+      app.statusType === "live" ||
+        (app as any).status === "live" ||
+        app.actionType === "open" ||
+        app.actionText === "Open Dashboard" ||
+        loyaltyConfig.loyaltyRedemptionSettings ||
+        loyaltyConfig.activeRule ||
+        loyaltyConfig.setupMode === "configured" ||
+        loyaltyConfig.setupMode === "deferred"
+    );
+    return (
+      <article
+        data-category={app.category}
+        className="flex flex-col justify-between bg-white rounded-xl sm:rounded-2xl p-4 sm:p-5 lg:p-6 shadow-xs border border-[#e7e5e4] transition-all duration-300 hover:shadow-md group relative overflow-hidden"
+      >
+        {/* Clickable Card Body (Opens Details Drawer) */}
+        <div
+          className="flex flex-col gap-3 sm:gap-4 cursor-pointer"
+          onClick={() => onCardClick?.(app)}
+          role="button"
+          tabIndex={0}
+        >
+          {/* Header Row */}
+          <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <div className="w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl bg-[#0c0a09] flex items-center justify-center text-white shrink-0 shadow-xs">
+                <span
+                  className="material-symbols-outlined text-[20px] sm:text-[23px] lg:text-[26px]"
+                  style={{ fontVariationSettings: "'FILL' 1" }}
+                >
+                  loyalty
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] uppercase tracking-widest text-[#5e5e5e] font-semibold block truncate">
+                  {app.vendor || "PREST ECOSYSTEM"}
+                </span>
+                <h3 className="font-garamond text-[17px] sm:text-[19px] lg:text-[20px] font-semibold text-[#0c0a09] leading-tight mt-0.5 break-words">
+                  Loyalty &amp; Rewards
+                </h3>
+              </div>
+            </div>
+
+            {isInstalled ? (
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] sm:text-[11px] uppercase font-semibold shrink-0 self-start mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="whitespace-nowrap">Installed</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-0.5 rounded-full bg-[#fdf8f7] text-[#5e5e5e] border border-[#e7e5e4] text-[10px] sm:text-[11px] uppercase font-semibold shrink-0 self-start mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#a8a29e]" />
+                <span className="whitespace-nowrap">Available</span>
+              </span>
+            )}
+          </div>
+
+          {/* Description */}
+          <p className="text-xs sm:text-sm text-[#5e5e5e] leading-relaxed line-clamp-3 min-h-[2.75rem] sm:min-h-[3.5rem]">
+            Reward your customers with simple points whenever they order. Let diners earn points on
+            orders, enjoy bonus points, and redeem their balance at checkout.
+          </p>
+
+          {/* Compact Feature Tags */}
+          <div className="flex flex-wrap gap-1.5 -mt-1 sm:-mt-1.5">
+            {["Points on Orders", "Redeem on Bills", "QR & Online Sync", "Cashier POS"].map((tag) => (
+              <span
+                key={tag}
+                className="bg-[#fdf8f7] text-[#5e5e5e] font-medium text-[10px] sm:text-[11px] px-2 py-0.5 rounded border border-[#e7e5e4]"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+
+          {/* Structured Spec Box (Matching sibling Marketplace cards) */}
+          <div className="flex flex-col gap-1.5 bg-[#fdf8f7] p-3 sm:p-3.5 rounded-xl border border-[#e7e5e4]">
+            <div className="flex items-center justify-between text-[11px] sm:text-xs">
+              <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                Category
+              </span>
+              <span className="font-medium text-[#0c0a09] truncate max-w-[55%] text-right">
+                {app.category || "Loyalty & Rewards"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] sm:text-xs">
+              <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                Pricing
+              </span>
+              <span className="font-semibold text-[#0c0a09] truncate max-w-[65%] text-right">
+                {app.priceText || "Included with POS"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] sm:text-xs">
+              <span className="uppercase tracking-wider text-[#5e5e5e] font-medium text-[10px]">
+                Status
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0c0a09] truncate max-w-[65%] justify-end">
+                <span
+                  className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
+                    isInstalled ? "bg-emerald-500" : "bg-[#a8a29e]"
+                  }`}
+                />
+                <span className="truncate">
+                  {isInstalled
+                    ? isLive
+                      ? "Installed — Live"
+                      : "Installed — Setup Required"
+                    : "Not Installed"}
+                </span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Single Clean Primary Footer CTA (Card body click opens View Details drawer; Settings lives inside Dashboard) */}
+        <div className="pt-3.5 sm:pt-4 lg:pt-5 mt-auto">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onActionClick(app);
+            }}
+            className="w-full py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-[#0c0a09] hover:bg-[#262626] active:scale-[0.98] text-white font-medium text-xs sm:text-sm tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer border border-[#0c0a09] shadow-xs whitespace-nowrap"
+          >
+            <span>
+              {isInstalled
+                ? isLive
+                  ? "Open Dashboard"
+                  : "Start Setup"
+                : "Purchase & Install"}
+            </span>
+            <span className="material-symbols-outlined text-[16px]">
+              {isInstalled && isLive ? "open_in_new" : "arrow_forward"}
+            </span>
+          </button>
+        </div>
+      </article>
+    );
+  }
+
   // Determine provider types
   const isHeroApp = app.slug === "prest-whatsapp-automation";
   const isRazorpay = app.slug === "razorpay" || app.iconName === "razorpay";

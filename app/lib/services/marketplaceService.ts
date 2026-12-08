@@ -327,11 +327,11 @@ export const INITIAL_MARKETPLACE_APPS: MarketplaceApp[] = [
     id: "app-12",
     slug: "prest-loyalty-rewards",
     title: "PREST Loyalty & Rewards",
-    subtitle: "Tiered points program and automated guest return incentives.",
+    subtitle: "Simple points rewards program and automated guest return incentives.",
     vendor: "PREST ECOSYSTEM",
     category: "Loyalty & Rewards",
     description:
-      "Automated tier accrual, guest lifetime points, and WhatsApp promotional vouchers directly integrated with table tickets.",
+      "Automated points accrual, guest points balances, and bill redemption directly integrated across POS and online ordering.",
     badge: "Available",
     iconName: "loyalty",
     rating: "4.8/5",

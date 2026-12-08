@@ -140,7 +140,6 @@ export default defineSchema({
     transferHoldTime: v.number(),
 
     // Payment Gateway Credentials & Secrets
-    activePaymentGateway: v.optional(v.string()), // "razorpay" | "stripe" | "none"
     razorPayKeyId: v.optional(v.string()),
     razorPayApiKey: v.optional(v.string()),
     stripePublishableKey: v.optional(v.string()),
@@ -157,6 +156,7 @@ export default defineSchema({
     chargebeeCustomerId: v.optional(v.string()),
     whatsappIntegration: v.boolean(),
     prestWhatsappIntegration: v.boolean(),
+    activePaymentGateway: v.optional(v.string()),
     whatsappPhoneNumber: v.optional(v.string()),
     whatsappAccessToken: v.optional(v.string()),
 
@@ -1263,7 +1263,6 @@ postpaidOrderRequests: defineTable({
   })
     .index("by_order", ["orderId"])
     .index("by_org", ["organizationId"])
-    .index("by_created_at", ["organizationId", "createdAt"])
     .index("by_order_process", ["orderId", "processId"])
     .index("by_legacy_id", ["legacyId"]),
 
@@ -1638,7 +1637,6 @@ postpaidOrderRequests: defineTable({
     .index("by_order_id", ["orderId"])
     .index("by_order_survey", ["orderId", "surveyId"])
     .index("by_customer_id", ["customerId"])
-    .index("by_created_at", ["createdAt"])
     .index("by_legacy_id", ["legacyId"]),
 
   surveyAnswers: defineTable({
@@ -2195,6 +2193,30 @@ postpaidOrderRequests: defineTable({
     .index("by_connection_and_resource", ["connectionId", "resourceType"]),
 
   // =========================================================================
+  // LOYALTY & REWARDS DOMAIN
+  // =========================================================================
+  loyalty_programs: defineTable({
+    organizationId: v.id("organizations"),
+    programName: v.string(),
+    currencyName: v.string(),
+    earnRateRupees: v.number(),
+    earnPoints: v.number(),
+    redeemRatePoints: v.number(),
+    redeemValueRupees: v.number(),
+    firstOrderBonus: v.optional(v.number()),
+    birthdayBonus: v.optional(v.number()),
+    specialDayMultiplier: v.optional(v.number()),
+    maxDiscountPercent: v.optional(v.number()),
+    pointsExpiryDays: v.optional(v.number()),
+    setupMode: v.union(v.literal("pending_setup"), v.literal("configured"), v.literal("deferred")),
+    status: v.union(v.literal("draft"), v.literal("active"), v.literal("disabled")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["status"]),
+
+  // =========================================================================
   // VOUCHERS & GIFT CARDS MODULE DOMAIN (Subtask 01)
   // Omnichannel Organization-Scoped Voucher & Gift Card Engine
   // =========================================================================
@@ -2251,6 +2273,166 @@ postpaidOrderRequests: defineTable({
   })
     .index("by_org", ["organizationId"])
     .index("by_status", ["organizationId", "status"]),
+
+  loyalty_rules: defineTable({
+    organizationId: v.id("organizations"),
+    ruleName: v.string(),
+    description: v.optional(v.string()),
+    customerSegment: v.string(),
+    actionType: v.string(),
+    actionConfig: v.any(),
+    orderScope: v.any(),
+    conditions: v.optional(v.any()),
+    limits: v.optional(v.any()),
+    currentStep: v.number(),
+    status: v.union(v.literal("draft"), v.literal("active"), v.literal("scheduled"), v.literal("paused"), v.literal("archived")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["status"]),
+
+  loyalty_members: defineTable({
+    organizationId: v.id("organizations"),
+    phone: v.string(),
+    customerName: v.optional(v.string()),
+    currentBalance: v.number(),
+    totalEarned: v.number(),
+    totalRedeemed: v.number(),
+    tier: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_org", ["organizationId"]),
+
+  loyalty_ledger: defineTable({
+    organizationId: v.id("organizations"),
+    orderId: v.optional(v.id("orders")),
+    phone: v.string(),
+    type: v.union(v.literal("earn"), v.literal("burn"), v.literal("adjustment"), v.literal("bonus")),
+    points: v.number(),
+    currencyValue: v.optional(v.number()),
+    ruleId: v.optional(v.id("loyalty_rules")),
+    ruleName: v.optional(v.string()),
+    burnRewardId: v.optional(v.id("loyalty_burn_rewards")),
+    burnRewardTitle: v.optional(v.string()),
+    burnCategory: v.optional(v.string()),
+    burnVoucherId: v.optional(v.id("loyalty_burn_vouchers")),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
+    balanceAfter: v.number(),
+    notes: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_order", ["orderId"])
+    .index("by_org", ["organizationId"])
+    .index("by_burn_reward", ["burnRewardId"]),
+
+  loyalty_burn_rewards: defineTable({
+    organizationId: v.id("organizations"),
+    title: v.string(),
+    description: v.optional(v.string()),
+    badgeLabel: v.optional(v.string()),
+    passTheme: v.optional(
+      v.union(
+        v.literal("noir"),
+        v.literal("amber"),
+        v.literal("emerald"),
+        v.literal("navy")
+      )
+    ),
+    rewardCategory: v.union(
+      v.literal("item_redemption"),
+      v.literal("discount_reward")
+    ),
+    // Item Redemption fields (Screen 2)
+    itemSelectionMode: v.optional(
+      v.union(
+        v.literal("specific_item"),
+        v.literal("from_category"),
+        v.literal("multi_choice_bundle")
+      )
+    ),
+    selectedItemIds: v.optional(v.array(v.string())),
+    selectedCategoryNames: v.optional(v.array(v.string())),
+    bundlePickCount: v.optional(v.number()),
+    visualAssetSource: v.optional(
+      v.union(v.literal("pos_item_photo"), v.literal("custom_banner"))
+    ),
+    customAssetUrl: v.optional(v.string()),
+    // Discount Reward fields (Screens 3 & 4)
+    discountMode: v.optional(
+      v.union(v.literal("percentage"), v.literal("flat"))
+    ),
+    discountValue: v.optional(v.number()),
+    hasMaxCap: v.optional(v.boolean()),
+    maxDiscountCap: v.optional(v.number()),
+    minSpendAmount: v.optional(v.number()),
+    discountScope: v.optional(
+      v.union(v.literal("entire_folio"), v.literal("specific_categories"))
+    ),
+    eligibleCategories: v.optional(v.array(v.string())),
+    // Steps 2-6 & Screen 1 Cap/Schedule fields
+    pointsCost: v.optional(v.number()),
+    currentStep: v.number(),
+    status: v.union(
+      v.literal("draft"),
+      v.literal("active"),
+      v.literal("scheduled"),
+      v.literal("paused"),
+      v.literal("ended"),
+      v.literal("archived")
+    ),
+    unlimitedClaims: v.optional(v.boolean()),
+    maxTotalClaims: v.optional(v.number()),
+    resetCadence: v.optional(v.string()),
+    scheduledStartAt: v.optional(v.number()),
+    scheduledEndAt: v.optional(v.number()),
+    audienceSegment: v.optional(v.string()),
+    limits: v.optional(v.any()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    archivedAt: v.optional(v.number()),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_status", ["status"]),
+
+  loyalty_burn_vouchers: defineTable({
+    organizationId: v.id("organizations"),
+    rewardId: v.id("loyalty_burn_rewards"),
+    phone: v.string(),
+    customerName: v.optional(v.string()),
+    voucherCode: v.string(),
+    rewardTitle: v.string(),
+    rewardCategory: v.union(
+      v.literal("item_redemption"),
+      v.literal("discount_reward")
+    ),
+    pointsBurned: v.number(),
+    benefitSummary: v.optional(v.string()),
+    claimChannel: v.union(v.literal("qr"), v.literal("cashier")),
+    status: v.union(
+      v.literal("claimed"),
+      v.literal("redeemed"),
+      v.literal("expired"),
+      v.literal("cancelled")
+    ),
+    claimedAt: v.number(),
+    expiresAt: v.number(),
+    redeemedAt: v.optional(v.number()),
+    redeemedOrderId: v.optional(v.id("orders")),
+    redeemedChannel: v.optional(v.union(v.literal("qr"), v.literal("cashier"))),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_org_and_code", ["organizationId", "voucherCode"])
+    .index("by_reward", ["rewardId"])
+    .index("by_order", ["redeemedOrderId"]),
 
   voucherOffers: defineTable({
     organizationId: v.id("organizations"),
