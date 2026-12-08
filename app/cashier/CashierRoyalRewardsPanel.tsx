@@ -621,13 +621,39 @@ export function CashierRoyalRewardsPanel({
             )}
           </div>
 
-          {/* Pre-Claimed Vouchers (only when member has claimed passes) */}
-          {claimedVouchers.length > 0 && (
-            <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/80 space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-700 block">
-                Pre-Claimed Passes ({claimedVouchers.length})
+          {/* Pre-Claimed Vouchers & Manual Code Lookup */}
+          <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/80 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-700">
+                Enter Pre-Claimed Voucher Code
               </span>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={voucherCodeInput}
+                  onChange={(e) => setVoucherCodeInput(e.target.value.toUpperCase())}
+                  placeholder="e.g. RW8421"
+                  className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white text-xs font-mono uppercase focus:border-[#0c0a09] outline-none w-36"
+                />
+                <button
+                  type="button"
+                  disabled={voucherLookupBusy}
+                  onClick={() => handleVerifyVoucherCode()}
+                  className="px-3 py-1 rounded-lg bg-[#0c0a09] text-white text-xs font-semibold hover:bg-stone-800 cursor-pointer disabled:opacity-50"
+                >
+                  {voucherLookupBusy ? "Checking..." : "Apply Code"}
+                </button>
+              </div>
+            </div>
+
+            {voucherLookupError && (
+              <p className="text-[11px] font-medium text-red-700">
+                {voucherLookupError}
+              </p>
+            )}
+
+            {claimedVouchers.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
                 {claimedVouchers.map((v) => {
                   const selected =
                     selection.mode === "claimed_voucher" &&
@@ -665,8 +691,8 @@ export function CashierRoyalRewardsPanel({
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* 2-Column Burn Reward Grid */}
           {burnRewards.length === 0 ? (
