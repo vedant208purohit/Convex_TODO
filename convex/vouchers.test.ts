@@ -2080,4 +2080,132 @@ describe("Vouchers & Gift Cards Backend Engine (Subtask 01)", () => {
     expect(ledger[1].amount).toBe(200000);
     expect(ledger[1].balanceAfter).toBe(200000);
   });
+
+  // -----------------------------------------------------------------------
+  // TEST 24: 5+ Gift cards purchased across pos-user & phone variants sync to Cashier
+  // -----------------------------------------------------------------------
+  test("24. Customer with 5+ purchased gift cards across phone variants sees all active cards in Cashier immediately", async () => {
+    const t = convexTest(schema, modules);
+    const { orgId, admin } = await setupOrg(t, "Omnichannel Sync Cafe");
+    await activateModuleForOrg(t, admin, orgId);
+
+    const offer = await admin.mutation(api.voucherOffers.createVoucherOffer, {
+      explicitOrgId: orgId,
+      internalName: "Omnichannel Gift Card",
+      customerDisplayName: "Omnichannel Gift Card",
+      category: "gift",
+      purchasePrice: 50000,
+      baseVoucherValue: 50000,
+      bonusValue: 0,
+      redemptionConfig: {
+        partialRedemption: true,
+        multipleRedemptions: true,
+        multipleVouchersPerOrder: false,
+        allowWithOtherPromotions: false,
+        allowWithCoupons: false,
+        entireStoreEligible: true,
+        applicableBranches: ["all"],
+        applicableSalesChannels: ["DineIn", "POS", "QROrdering"],
+      },
+      validityConfig: {
+        offerStartDate: Date.now() - 1000,
+        validityType: "no_expiry",
+        customerEligibility: "all",
+      },
+      giftingConfig: {
+        selfPurchaseEnabled: true,
+        giftingEnabled: false,
+        bothEnabled: false,
+      },
+    });
+    await admin.mutation(api.voucherOffers.publishVoucherOffer, {
+      explicitOrgId: orgId,
+      offerIdOrDocId: offer.offerId,
+    });
+
+    // Purchase 3 gift cards with "+919876543210" and 2 latest via pos-user stripped formats
+    const phones = [
+      "+919876543210",
+      "+919876543210",
+      "+919876543210",
+      "919876543210",
+      "9876543210",
+    ];
+    const issuedCodes: string[] = [];
+    for (let i = 0; i < phones.length; i++) {
+      const pur = await t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+        organizationId: orgId,
+        offerId: offer.offerId,
+        isGift: false,
+        buyerName: "Multi Card Guest",
+        buyerPhone: phones[i],
+      });
+      const res = await t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+        organizationId: orgId,
+        purchaseId: pur.purchaseId,
+        paymentReference: `PAY-MULTI-${i + 1}`,
+      });
+      issuedCodes.push(res.voucherCode);
+    }
+
+    // Add 1 blocked voucher that must NOT show as active
+    const blockedPur = await t.mutation(api.voucherCustomerOffers.createCustomerVoucherPurchase, {
+      organizationId: orgId,
+      offerId: offer.offerId,
+      isGift: false,
+      buyerName: "Multi Card Guest",
+      buyerPhone: "9876543210",
+    });
+    const blockedRes = await t.mutation(api.voucherCustomerIssuance.confirmVoucherPurchaseAndIssue, {
+      organizationId: orgId,
+      purchaseId: blockedPur.purchaseId,
+      paymentReference: "PAY-MULTI-BLOCKED",
+    });
+    await admin.mutation(api.voucherAdminIssued.blockIssuedVoucher, {
+      explicitOrgId: orgId,
+      voucherCodeOrId: blockedRes.voucherCode,
+      reason: "Test blocked exclusion",
+    });
+
+    // Both pos-user wallet and pos-default Cashier must see all 5 active vouchers
+    const userVouchers = await t.query(api.voucherCustomerWallet.getMyVouchers, {
+      organizationId: orgId,
+      customerPhone: "+919876543210",
+      filter: "active",
+    });
+    expect(userVouchers.length).toBe(5);
+
+    const cashierSummary = await admin.query(
+      api.voucherCashierCustomer.getCashierCustomerVoucherSummary,
+      {
+        explicitOrgId: orgId,
+        customerPhone: "+919876543210",
+      }
+    );
+    expect(cashierSummary.activeVouchersCount).toBe(5);
+    expect(cashierSummary.totalAvailableBalance).toBe(250000);
+
+    const cashierVouchers = await admin.query(
+      api.voucherCashierCustomer.listCashierCustomerVouchers,
+      {
+        explicitOrgId: orgId,
+        customerPhone: "+919876543210",
+        filter: "active",
+      }
+    );
+    expect(cashierVouchers.length).toBe(5);
+
+    // Cashier can also initiate OTP redemption on the latest pos-user card (stored as "9876543210")
+    const otpRes = await admin.mutation(
+      api.voucherCashierRedemption.requestCashierVoucherRedemptionOtp,
+      {
+        explicitOrgId: orgId,
+        voucherCode: issuedCodes[4],
+        customerPhone: "+919876543210",
+        orderTotalMinorUnits: 30000,
+      }
+    );
+    expect(otpRes.success).toBe(true);
+    expect(otpRes.requestedRedeemAmount).toBe(30000);
+  });
 });

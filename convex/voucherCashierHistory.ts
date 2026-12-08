@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { resolveStoreOrganization } from "./organizationUsers";
+import { getCustomerPhoneCandidates } from "./voucherCustomerWallet";
 
 /**
  * Cashier Customer Voucher History & Individual Voucher Details
@@ -24,23 +25,39 @@ export const getCashierCustomerVoucherHistory = query({
   handler: async (ctx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
     const cleanPhone = args.customerPhone.trim();
+    const phoneCandidates = getCustomerPhoneCandidates(cleanPhone);
+    const phoneSet = new Set(phoneCandidates);
     const filter = args.filter || "all";
 
-    // 1. Fetch purchases made by this customer
-    const purchases = await ctx.db
-      .query("voucherPurchases")
-      .withIndex("by_org_and_buyer_phone", (q) =>
-        q.eq("organizationId", org._id).eq("buyerPhone", cleanPhone)
-      )
-      .collect();
+    // 1. Fetch purchases made by this customer across phone variants
+    const purchaseMap = new Map<string, any>();
+    for (const candidate of phoneCandidates) {
+      const list = await ctx.db
+        .query("voucherPurchases")
+        .withIndex("by_org_and_buyer_phone", (q) =>
+          q.eq("organizationId", org._id).eq("buyerPhone", candidate)
+        )
+        .collect();
+      for (const p of list) {
+        purchaseMap.set(p._id, p);
+      }
+    }
+    const purchases = Array.from(purchaseMap.values());
 
-    // 2. Fetch vouchers owned by this customer
-    const vouchers = await ctx.db
-      .query("issuedVouchers")
-      .withIndex("by_org_and_owner_phone", (q) =>
-        q.eq("organizationId", org._id).eq("currentOwnerPhone", cleanPhone)
-      )
-      .collect();
+    // 2. Fetch vouchers owned by this customer across phone variants
+    const voucherMap = new Map<string, any>();
+    for (const candidate of phoneCandidates) {
+      const list = await ctx.db
+        .query("issuedVouchers")
+        .withIndex("by_org_and_owner_phone", (q) =>
+          q.eq("organizationId", org._id).eq("currentOwnerPhone", candidate)
+        )
+        .collect();
+      for (const vItem of list) {
+        voucherMap.set(vItem._id, vItem);
+      }
+    }
+    const vouchers = Array.from(voucherMap.values());
 
     // 3. Fetch redemptions on vouchers owned by customer
     const voucherDocIds = new Set(vouchers.map((v) => v._id));
@@ -49,8 +66,10 @@ export const getCashierCustomerVoucherHistory = query({
       .withIndex("by_org", (q) => q.eq("organizationId", org._id))
       .collect();
 
-    const customerRedemptions = allOrgRedemptions.filter((r) =>
-      voucherDocIds.has(r.voucherDocId) || r.redeemedByPhone === cleanPhone
+    const customerRedemptions = allOrgRedemptions.filter(
+      (r) =>
+        voucherDocIds.has(r.voucherDocId) ||
+        (r.redeemedByPhone ? phoneSet.has(r.redeemedByPhone) : false)
     );
 
     // Combine transactions chronologically

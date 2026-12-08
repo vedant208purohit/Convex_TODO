@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { resolveStoreOrganization } from "./organizationUsers";
 import { logVoucherAudit } from "./voucherAudit";
+import { getCustomerPhoneCandidates } from "./voucherCustomerWallet";
 
 /**
  * SHA-256 OTP hashing with Web Crypto API
@@ -312,7 +313,8 @@ export const requestCashierVoucherRedemptionOtp = mutation({
       throw new Error("Voucher not found for this store.");
     }
 
-    if (voucher.currentOwnerPhone !== cleanPhone) {
+    const phoneCandidates = new Set(getCustomerPhoneCandidates(cleanPhone));
+    if (!phoneCandidates.has(voucher.currentOwnerPhone)) {
       throw new Error("Voucher does not belong to the identified customer.");
     }
 
