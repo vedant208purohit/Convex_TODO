@@ -1,6 +1,7 @@
 import { query, QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
+import { requirePermission } from "./rbac";
 import {
   formatStoreDate,
   formatStoreTime,
@@ -178,7 +179,9 @@ export const getSalesReport = query({
   },
   handler: async (ctx, args) => {
     const orgId = await resolveOrganizationId(ctx, args.organizationId);
+    await requirePermission(ctx, "report", "read", orgId ?? args.organizationId);
     if (!orgId) {
+      await requirePermission(ctx, "report", "read", args.organizationId);
       return {
         netSales: 0,
         grossSales: 0,
@@ -314,7 +317,9 @@ export const getOrdersReport = query({
   },
   handler: async (ctx, args) => {
     const orgId = await resolveOrganizationId(ctx, args.organizationId);
+    await requirePermission(ctx, "report", "read", orgId ?? args.organizationId);
     if (!orgId) {
+      await requirePermission(ctx, "report", "read", args.organizationId);
       return {
         totalOrders: 0,
         completedOrders: 0,
@@ -546,7 +551,9 @@ export const getMenuReport = query({
   },
   handler: async (ctx, args) => {
     const orgId = await resolveOrganizationId(ctx, args.organizationId);
+    await requirePermission(ctx, "report", "read", orgId ?? args.organizationId);
     if (!orgId) {
+      await requirePermission(ctx, "report", "read", args.organizationId);
       return {
         items: [],
         categories: [],
@@ -752,7 +759,9 @@ export const getCustomerReport = query({
   },
   handler: async (ctx, args) => {
     const orgId = await resolveOrganizationId(ctx, args.organizationId);
+    await requirePermission(ctx, "report", "read", orgId ?? args.organizationId);
     if (!orgId) {
+      await requirePermission(ctx, "report", "read", args.organizationId);
       return {
         totalCustomers: 0,
         newCustomers: 0,
@@ -919,7 +928,9 @@ export const getOperationalReport = query({
   },
   handler: async (ctx, args) => {
     const orgId = await resolveOrganizationId(ctx, args.organizationId);
+    await requirePermission(ctx, "report", "read", orgId ?? args.organizationId);
     if (!orgId) {
+      await requirePermission(ctx, "report", "read", args.organizationId);
       return {
         paymentModes: [],
         tableUtilization: [],

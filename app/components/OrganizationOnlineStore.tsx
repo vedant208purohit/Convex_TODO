@@ -4,6 +4,8 @@ import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Toast, type ToastMessage } from "./Toast";
+import { getCanonicalStorefrontUrl } from "../../lib/storefrontUrl";
+import { resolveOrganizationCurrency } from "../../lib/constants/countries";
 
 // ==========================================
 // UTILITY HELPERS & COLOR PRESETS
@@ -118,23 +120,41 @@ export function OrganizationOnlineStore() {
     if (org.secondaryColor && isValidHex(org.secondaryColor)) {
       setSecondaryColor(org.secondaryColor);
     }
+    if (org.theme) {
+      setSelectedPreset(org.theme);
+    }
   }, [org]);
 
-  // Public URL
+  const currencySymbol = useMemo(() => resolveOrganizationCurrency(org).symbol, [org]);
+
+  // Canonical Storefront URL
   const storeSlug = org?.slug || "spicegarden";
-  const publicStoreUrl = `https://${storeSlug}.get-prest.com`;
+  const publicStoreUrl = useMemo(() => {
+    return getCanonicalStorefrontUrl({ slug: storeSlug });
+  }, [storeSlug]);
+
+  const displayStoreDomain = useMemo(() => {
+    try {
+      const parsed = new URL(publicStoreUrl);
+      return parsed.host + (parsed.pathname !== "/" ? parsed.pathname : "");
+    } catch {
+      return `${storeSlug}.ui.get-prest.com`;
+    }
+  }, [publicStoreUrl, storeSlug]);
 
   const isDirty = useMemo(() => {
     if (!org) return false;
     const initialOnlineStore = org.onlineStore ?? true;
     const initialPrimary = org.primaryColor || DEFAULT_PRIMARY;
     const initialSecondary = org.secondaryColor || DEFAULT_SECONDARY;
+    const initialTheme = org.theme || "bistro";
     return (
       onlineStore !== initialOnlineStore ||
       primaryColor.toUpperCase() !== initialPrimary.toUpperCase() ||
-      secondaryColor.toUpperCase() !== initialSecondary.toUpperCase()
+      secondaryColor.toUpperCase() !== initialSecondary.toUpperCase() ||
+      (selectedPreset && selectedPreset !== initialTheme)
     );
-  }, [org, onlineStore, primaryColor, secondaryColor]);
+  }, [org, onlineStore, primaryColor, secondaryColor, selectedPreset]);
 
   const showToast = (
     message: string,
@@ -171,12 +191,21 @@ export function OrganizationOnlineStore() {
 
     setIsSaving(true);
     try {
+      const matchingPresetKey = Object.keys(PRESET_PALETTES).find(
+        (key) =>
+          PRESET_PALETTES[key].primary.toUpperCase() === primaryColor.trim().toUpperCase() &&
+          PRESET_PALETTES[key].secondary.toUpperCase() === secondaryColor.trim().toUpperCase()
+      );
+      const resolvedTheme = selectedPreset && selectedPreset !== "custom"
+        ? selectedPreset
+        : (matchingPresetKey || "custom");
+
       await updateOrg({
         id: org._id,
         onlineStore,
         primaryColor: primaryColor.trim().toUpperCase(),
         secondaryColor: secondaryColor.trim().toUpperCase(),
-        theme: "theme1",
+        theme: resolvedTheme,
       });
       showToast("Store configuration saved successfully!", "success", "Live storefront branding updated in real-time.");
     } catch (err: any) {
@@ -304,7 +333,7 @@ export function OrganizationOnlineStore() {
             >
               <span className="material-symbols-outlined text-[15px] text-[#645d58] shrink-0">link</span>
               <span className="text-[#1e1b19] select-all font-medium whitespace-nowrap">
-                <span className="hidden 2xl:inline font-mono">{storeSlug}.get-prest.com</span>
+                <span className="hidden 2xl:inline font-mono">{displayStoreDomain}</span>
                 <span className="2xl:hidden font-medium">Live Store</span>
               </span>
               <button
@@ -332,9 +361,8 @@ export function OrganizationOnlineStore() {
             <button
               type="button"
               onClick={triggerSyncAnimation}
-              className={`p-1.5 rounded-full bg-[#ffffff] text-[#645d58] hover:text-[#1e1b19] hover:bg-[#faf2ee] transition-all flex items-center justify-center shadow-xs border border-[#e9e1dd] cursor-pointer shrink-0 ${
-                syncSpinning ? "rotate-180 duration-500" : ""
-              }`}
+              className={`p-1.5 rounded-full bg-[#ffffff] text-[#645d58] hover:text-[#1e1b19] hover:bg-[#faf2ee] transition-all flex items-center justify-center shadow-xs border border-[#e9e1dd] cursor-pointer shrink-0 ${syncSpinning ? "rotate-180 duration-500" : ""
+                }`}
               title="Sync Storefront State"
             >
               <span className="material-symbols-outlined text-[17px]">sync</span>
@@ -345,11 +373,10 @@ export function OrganizationOnlineStore() {
               type="button"
               onClick={handleSave}
               disabled={isSaving || !isDirty}
-              className={`px-3.5 sm:px-4 py-1.5 rounded-full font-semibold text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap ${
-                isDirty
+              className={`px-3.5 sm:px-4 py-1.5 rounded-full font-semibold text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap ${isDirty
                   ? "bg-[#000000] text-white hover:bg-[#33302d] cursor-pointer"
                   : "bg-[#e9e1dd] text-[#645d58] cursor-not-allowed opacity-80"
-              }`}
+                }`}
             >
               <span className="material-symbols-outlined text-[16px]">cloud_done</span>
               <span>
@@ -473,7 +500,7 @@ export function OrganizationOnlineStore() {
                       >
                         <div>
                           <div className="text-[9px] font-bold tracking-wide">FLAT 20% OFF</div>
-                          <div className="text-[7px] opacity-80">Use code SPICE20 above ₹499</div>
+                          <div className="text-[7px] opacity-80">Use code SPICE20 above {currencySymbol}499</div>
                         </div>
                         <span className="material-symbols-outlined text-[16px]">local_activity</span>
                       </div>
@@ -504,7 +531,7 @@ export function OrganizationOnlineStore() {
                           </div>
                           <span className="text-[8px] text-[#645d58]">6 pcs charcoal smoked</span>
                           <div className="flex items-center justify-between mt-1">
-                            <span className="font-bold text-[10px]">₹280</span>
+                            <span className="font-bold text-[10px]">{currencySymbol}280</span>
                             <button
                               type="button"
                               className="text-white text-[8px] font-bold px-2 py-0.5 rounded-full shadow-xs"
@@ -530,7 +557,7 @@ export function OrganizationOnlineStore() {
                           </div>
                           <span className="text-[8px] text-[#645d58]">Rich cashew gravy</span>
                           <div className="flex items-center justify-between mt-1">
-                            <span className="font-bold text-[10px]">₹360</span>
+                            <span className="font-bold text-[10px]">{currencySymbol}360</span>
                             <div className="inline-flex items-center gap-1 bg-[#f4ece8] px-1.5 py-0.5 rounded text-[8px] font-bold">
                               <span>-</span>
                               <span>1</span>
@@ -550,7 +577,7 @@ export function OrganizationOnlineStore() {
                       >
                         <div className="flex items-center gap-1">
                           <span className="material-symbols-outlined text-[11px]">shopping_bag</span>
-                          <span>3 Items • ₹940</span>
+                          <span>3 Items • {currencySymbol}940</span>
                         </div>
                         <span className="text-[8px] font-semibold flex items-center">View Cart →</span>
                       </div>
@@ -631,7 +658,7 @@ export function OrganizationOnlineStore() {
                           <span className="font-bold text-[9px] mt-1 truncate">Margherita Pizza</span>
                           <span className="text-[8px] text-[#645d58]">Regular 7&quot;</span>
                           <div className="flex items-center justify-between mt-1">
-                            <span className="font-bold text-[9px]">₹100</span>
+                            <span className="font-bold text-[9px]">{currencySymbol}100</span>
                             <button type="button" className="bg-[#1b5e20] text-white rounded text-[8px] px-1.5 py-0.5 font-bold">+</button>
                           </div>
                         </div>
@@ -644,7 +671,7 @@ export function OrganizationOnlineStore() {
                           <span className="font-bold text-[9px] mt-1 truncate">Macaroni Pizza</span>
                           <span className="text-[8px] text-[#645d58]">Cheesy Crust</span>
                           <div className="flex items-center justify-between mt-1">
-                            <span className="font-bold text-[9px]">₹150</span>
+                            <span className="font-bold text-[9px]">{currencySymbol}150</span>
                             <button type="button" className="bg-[#1b5e20] text-white rounded text-[8px] px-1.5 py-0.5 font-bold">+</button>
                           </div>
                         </div>
@@ -653,7 +680,7 @@ export function OrganizationOnlineStore() {
 
                     <div className="p-2 bg-white">
                       <button type="button" className="w-full py-1.5 rounded-lg bg-[#1b5e20] text-white font-bold text-[9px] flex items-center justify-between px-3">
-                        <span>₹291.00 • 2 Items</span>
+                        <span>{currencySymbol}291.00 • 2 Items</span>
                         <span>Pay with UPI →</span>
                       </button>
                     </div>
@@ -707,7 +734,7 @@ export function OrganizationOnlineStore() {
                       <div className="space-y-0.5">
                         <div className="flex justify-between items-baseline font-serif text-[10px] text-[#2c221e]">
                           <span className="font-normal italic">I. Heirloom Beetroot Tartare</span>
-                          <span>₹420</span>
+                          <span>{currencySymbol}420</span>
                         </div>
                         <p className="text-[7.5px] text-[#7d6f65] leading-tight">Smoked goat curd, fermented blackberry pearls, buckwheat wafer.</p>
                         <span className="text-[7px] text-[#916b55] font-serif italic">Paired with: Pinot Noir ’21</span>
@@ -716,7 +743,7 @@ export function OrganizationOnlineStore() {
                       <div className="space-y-0.5">
                         <div className="flex justify-between items-baseline font-serif text-[10px] text-[#2c221e]">
                           <span className="font-normal italic">II. Black Truffle Agnolotti</span>
-                          <span>₹680</span>
+                          <span>{currencySymbol}680</span>
                         </div>
                         <p className="text-[7.5px] text-[#7d6f65] leading-tight">Parmigiano foam, shaved autumn truffles, brown butter glaze.</p>
                       </div>
@@ -788,7 +815,7 @@ export function OrganizationOnlineStore() {
                         <div className="flex-1 min-w-0">
                           <div className="flex justify-between items-start">
                             <span className="font-bold text-[9px] text-white truncate">Smoked Mezcalita</span>
-                            <span className="text-[9px] font-bold text-[#ffb74d]">₹550</span>
+                            <span className="text-[9px] font-bold text-[#ffb74d]">{currencySymbol}550</span>
                           </div>
                           <span className="text-[7.5px] text-neutral-400 block mt-0.5">Agave, chili salt, charred lime</span>
                         </div>
@@ -802,7 +829,7 @@ export function OrganizationOnlineStore() {
                         <div className="flex-1 min-w-0">
                           <div className="flex justify-between items-start">
                             <span className="font-bold text-[9px] text-white truncate">Crimson Velvet</span>
-                            <span className="text-[9px] font-bold text-[#ffb74d]">₹620</span>
+                            <span className="text-[9px] font-bold text-[#ffb74d]">{currencySymbol}620</span>
                           </div>
                           <span className="text-[7.5px] text-neutral-400 block mt-0.5">London dry gin, hibiscus</span>
                         </div>
@@ -812,7 +839,7 @@ export function OrganizationOnlineStore() {
                     <div className="p-2 bg-[#121214] border-t border-neutral-800">
                       <div className="flex items-center justify-between text-[8px] bg-[#1e1e24] px-2 py-1.5 rounded-lg text-white">
                         <span>Split Table Tab</span>
-                        <span className="font-bold text-[#ffb74d]">₹1,170 →</span>
+                        <span className="font-bold text-[#ffb74d]">{currencySymbol}1,170 →</span>
                       </div>
                     </div>
                   </div>
@@ -850,9 +877,8 @@ export function OrganizationOnlineStore() {
                           if (onlineStore) setShowOfflineModal(true);
                           else setOnlineStore(true);
                         }}
-                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold cursor-pointer transition ${
-                          onlineStore ? "bg-[#e8f5e9] text-[#1b5e20]" : "bg-amber-100 text-amber-800"
-                        }`}
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold cursor-pointer transition ${onlineStore ? "bg-[#e8f5e9] text-[#1b5e20]" : "bg-amber-100 text-amber-800"
+                          }`}
                       >
                         {onlineStore ? "Enabled" : "Paused"}
                       </button>
@@ -1035,11 +1061,10 @@ export function OrganizationOnlineStore() {
                       <button
                         type="button"
                         onClick={() => setDeviceMode("mobile")}
-                        className={`flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all shadow-xs cursor-pointer whitespace-nowrap ${
-                          deviceMode === "mobile"
+                        className={`flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all shadow-xs cursor-pointer whitespace-nowrap ${deviceMode === "mobile"
                             ? "bg-[#000000] text-white"
                             : "text-[#645d58] hover:text-[#1e1b19] hover:bg-[#faf2ee]"
-                        }`}
+                          }`}
                       >
                         <span className="material-symbols-outlined text-[15px]">smartphone</span>
                         <span>Mobile <span className="opacity-70 text-[11px]">(390px)</span></span>
@@ -1047,11 +1072,10 @@ export function OrganizationOnlineStore() {
                       <button
                         type="button"
                         onClick={() => setDeviceMode("tablet")}
-                        className={`flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                          deviceMode === "tablet"
+                        className={`flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${deviceMode === "tablet"
                             ? "bg-[#000000] text-white"
                             : "text-[#645d58] hover:text-[#1e1b19] hover:bg-[#faf2ee]"
-                        }`}
+                          }`}
                       >
                         <span className="material-symbols-outlined text-[15px]">tablet</span>
                         <span>Tablet <span className="opacity-70 text-[11px]">(640px)</span></span>
@@ -1059,11 +1083,10 @@ export function OrganizationOnlineStore() {
                       <button
                         type="button"
                         onClick={() => setDeviceMode("desktop")}
-                        className={`flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                          deviceMode === "desktop"
+                        className={`flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${deviceMode === "desktop"
                             ? "bg-[#000000] text-white"
                             : "text-[#645d58] hover:text-[#1e1b19] hover:bg-[#faf2ee]"
-                        }`}
+                          }`}
                       >
                         <span className="material-symbols-outlined text-[15px]">desktop_windows</span>
                         <span>Desktop <span className="opacity-70 text-[11px]">(820px)</span></span>
@@ -1169,9 +1192,8 @@ export function OrganizationOnlineStore() {
                               <button
                                 type="button"
                                 onClick={() => setDietaryFilter(dietaryFilter === "veg" ? "all" : "veg")}
-                                className={`flex items-center gap-1 px-3 py-1 rounded-full text-[10px] font-bold transition-all shadow-xs shrink-0 ${
-                                  dietaryFilter === "veg" ? "bg-[#1b5e20] text-white" : "bg-[#f4ece8] text-[#1e1b19]"
-                                }`}
+                                className={`flex items-center gap-1 px-3 py-1 rounded-full text-[10px] font-bold transition-all shadow-xs shrink-0 ${dietaryFilter === "veg" ? "bg-[#1b5e20] text-white" : "bg-[#f4ece8] text-[#1e1b19]"
+                                  }`}
                               >
                                 <span className="w-2 h-2 rounded-xs bg-[#4caf50]" />
                                 <span>Veg Only</span>
@@ -1179,9 +1201,8 @@ export function OrganizationOnlineStore() {
                               <button
                                 type="button"
                                 onClick={() => setDietaryFilter(dietaryFilter === "nonveg" ? "all" : "nonveg")}
-                                className={`flex items-center gap-1 px-3 py-1 rounded-full text-[10px] font-bold transition-all shrink-0 ${
-                                  dietaryFilter === "nonveg" ? "bg-[#ba1a1a] text-white" : "bg-[#f4ece8] text-[#1e1b19]"
-                                }`}
+                                className={`flex items-center gap-1 px-3 py-1 rounded-full text-[10px] font-bold transition-all shrink-0 ${dietaryFilter === "nonveg" ? "bg-[#ba1a1a] text-white" : "bg-[#f4ece8] text-[#1e1b19]"
+                                  }`}
                               >
                                 <span className="w-2 h-2 rounded-xs bg-[#e53935]" />
                                 <span>Non-Veg</span>
@@ -1238,7 +1259,7 @@ export function OrganizationOnlineStore() {
                                     <p className="text-[10px] text-[#645d58] line-clamp-2 mt-0.5">
                                       Charcoal-grilled cottage cheese cubes infused with aromatic tandoori masala.
                                     </p>
-                                    <span className="text-xs font-bold text-[#1e1b19] mt-1 font-mono">₹280.00</span>
+                                    <span className="text-xs font-bold text-[#1e1b19] mt-1 font-mono">{currencySymbol}280.00</span>
                                   </div>
                                   <div className="flex flex-col items-center gap-1 shrink-0">
                                     <div className="w-18 h-18 rounded-lg overflow-hidden bg-[#f4ece8]">
@@ -1273,7 +1294,7 @@ export function OrganizationOnlineStore() {
                                     <p className="text-[10px] text-[#645d58] line-clamp-2 mt-0.5">
                                       Slow-simmered tender chicken pieces in velvety spiced tomato and cashew butter gravy.
                                     </p>
-                                    <span className="text-xs font-bold text-[#1e1b19] mt-1 font-mono">₹420.00</span>
+                                    <span className="text-xs font-bold text-[#1e1b19] mt-1 font-mono">{currencySymbol}420.00</span>
                                   </div>
                                   <div className="flex flex-col items-center gap-1 shrink-0">
                                     <div className="w-18 h-18 rounded-lg overflow-hidden bg-[#f4ece8]">
@@ -1308,7 +1329,7 @@ export function OrganizationOnlineStore() {
                                     <p className="text-[10px] text-[#645d58] line-clamp-2 mt-0.5">
                                       Traditional tandoor-baked leavened bread brushed with fresh garlic herb butter.
                                     </p>
-                                    <span className="text-xs font-bold text-[#1e1b19] mt-1 font-mono">₹120.00</span>
+                                    <span className="text-xs font-bold text-[#1e1b19] mt-1 font-mono">{currencySymbol}120.00</span>
                                   </div>
                                   <div className="flex flex-col items-center gap-1 shrink-0">
                                     <div className="w-18 h-18 rounded-lg overflow-hidden bg-[#f4ece8]">
@@ -1431,9 +1452,8 @@ export function OrganizationOnlineStore() {
                               <div className="space-y-1.5">
                                 <div
                                   onClick={() => setModifierPortion("regular")}
-                                  className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer ${
-                                    modifierPortion === "regular" ? "border-black bg-white shadow-xs" : "border-[#e9e1dd] bg-[#faf2ee]"
-                                  }`}
+                                  className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer ${modifierPortion === "regular" ? "border-black bg-white shadow-xs" : "border-[#e9e1dd] bg-[#faf2ee]"
+                                    }`}
                                 >
                                   <div className="flex items-center gap-2">
                                     <span className="material-symbols-outlined text-[16px] text-[#2e7d32]">
@@ -1441,13 +1461,12 @@ export function OrganizationOnlineStore() {
                                     </span>
                                     <span className="text-xs font-medium">Regular (6 pieces)</span>
                                   </div>
-                                  <span className="font-mono text-xs font-bold">₹280.00</span>
+                                  <span className="font-mono text-xs font-bold">{currencySymbol}280.00</span>
                                 </div>
                                 <div
                                   onClick={() => setModifierPortion("large")}
-                                  className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer ${
-                                    modifierPortion === "large" ? "border-black bg-white shadow-xs" : "border-[#e9e1dd] bg-[#faf2ee]"
-                                  }`}
+                                  className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer ${modifierPortion === "large" ? "border-black bg-white shadow-xs" : "border-[#e9e1dd] bg-[#faf2ee]"
+                                    }`}
                                 >
                                   <div className="flex items-center gap-2">
                                     <span className="material-symbols-outlined text-[16px] text-[#645d58]">
@@ -1455,7 +1474,7 @@ export function OrganizationOnlineStore() {
                                     </span>
                                     <span className="text-xs font-medium">Large Sharing (10 pieces)</span>
                                   </div>
-                                  <span className="font-mono text-xs text-[#645d58]">+ ₹140.00</span>
+                                  <span className="font-mono text-xs text-[#645d58]">+ {currencySymbol}140.00</span>
                                 </div>
                               </div>
                             </div>
@@ -1471,9 +1490,8 @@ export function OrganizationOnlineStore() {
                                     key={lvl}
                                     type="button"
                                     onClick={() => setModifierSpice(lvl)}
-                                    className={`py-2 rounded-xl text-center text-[10px] font-bold transition shadow-xs ${
-                                      modifierSpice === lvl ? "bg-[#1e1b19] text-white" : "bg-[#f4ece8] text-[#1e1b19]"
-                                    }`}
+                                    className={`py-2 rounded-xl text-center text-[10px] font-bold transition shadow-xs ${modifierSpice === lvl ? "bg-[#1e1b19] text-white" : "bg-[#f4ece8] text-[#1e1b19]"
+                                      }`}
                                   >
                                     {lvl === "mild" ? "Mild 🟢" : lvl === "medium" ? "Medium 🌶️" : "Bistro Hot 🔥"}
                                   </button>
@@ -1497,7 +1515,7 @@ export function OrganizationOnlineStore() {
                                     </span>
                                     <span className="text-[11px]">Extra Mint Chutney Dip (50ml)</span>
                                   </div>
-                                  <span className="font-mono text-xs">+ ₹25.00</span>
+                                  <span className="font-mono text-xs">+ {currencySymbol}25.00</span>
                                 </div>
                                 <div
                                   onClick={() => setExtraSalad(!extraSalad)}
@@ -1509,7 +1527,7 @@ export function OrganizationOnlineStore() {
                                     </span>
                                     <span className="text-[11px]">Lachha Masala Onion Salad</span>
                                   </div>
-                                  <span className="font-mono text-xs">+ ₹35.00</span>
+                                  <span className="font-mono text-xs">+ {currencySymbol}35.00</span>
                                 </div>
                               </div>
                             </div>
@@ -1525,7 +1543,7 @@ export function OrganizationOnlineStore() {
                             >
                               <span>Add Item to Order</span>
                               <span className="font-mono">
-                                ₹{modifierPortion === "regular" ? (280 + (extraChutney ? 25 : 0) + (extraSalad ? 35 : 0)) : (420 + (extraChutney ? 25 : 0) + (extraSalad ? 35 : 0))}.00
+                                {currencySymbol}{modifierPortion === "regular" ? (280 + (extraChutney ? 25 : 0) + (extraSalad ? 35 : 0)) : (420 + (extraChutney ? 25 : 0) + (extraSalad ? 35 : 0))}.00
                               </span>
                             </button>
                           </div>
@@ -1546,21 +1564,21 @@ export function OrganizationOnlineStore() {
                                   <span className="font-bold text-xs text-[#1e1b19]">1 × Butter Chicken Masala</span>
                                   <span className="text-[10px] text-[#645d58]">Boneless Makhani Gravy</span>
                                 </div>
-                                <span className="font-mono text-xs font-bold">₹420.00</span>
+                                <span className="font-mono text-xs font-bold">{currencySymbol}420.00</span>
                               </div>
                               <div className="p-2.5 rounded-xl bg-white border border-[#e9e1dd] flex items-center justify-between">
                                 <div className="flex flex-col">
                                   <span className="font-bold text-xs text-[#1e1b19]">2 × Garlic Butter Naan</span>
                                   <span className="text-[10px] text-[#645d58]">Fresh Clay Tandoori</span>
                                 </div>
-                                <span className="font-mono text-xs font-bold">₹240.00</span>
+                                <span className="font-mono text-xs font-bold">{currencySymbol}240.00</span>
                               </div>
                               <div className="p-2.5 rounded-xl bg-white border border-[#e9e1dd] flex items-center justify-between">
                                 <div className="flex flex-col">
                                   <span className="font-bold text-xs text-[#1e1b19]">1 × Tandoori Paneer Tikka</span>
                                   <span className="text-[10px] text-[#645d58]">Medium Spice + Extra Chutney</span>
                                 </div>
-                                <span className="font-mono text-xs font-bold">₹305.00</span>
+                                <span className="font-mono text-xs font-bold">{currencySymbol}305.00</span>
                               </div>
                             </div>
 
@@ -1571,23 +1589,23 @@ export function OrganizationOnlineStore() {
                               </span>
                               <div className="flex justify-between">
                                 <span className="text-[#645d58]">Item Total</span>
-                                <span className="font-mono">₹965.00</span>
+                                <span className="font-mono">{currencySymbol}965.00</span>
                               </div>
                               <div className="flex justify-between text-[#2e7d32] font-semibold">
                                 <span>Discount (FESTIVE20)</span>
-                                <span className="font-mono">- ₹193.00</span>
+                                <span className="font-mono">- {currencySymbol}193.00</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-[#645d58]">GST &amp; Restaurant Tax (5%)</span>
-                                <span className="font-mono">₹38.60</span>
+                                <span className="font-mono">{currencySymbol}38.60</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-[#645d58]">Delivery Fee</span>
-                                <span className="font-mono">₹25.00</span>
+                                <span className="font-mono">{currencySymbol}25.00</span>
                               </div>
                               <div className="pt-2 border-t border-[#cfc4c5]/60 flex justify-between text-sm font-bold text-[#1e1b19]">
                                 <span>To Pay</span>
-                                <span className="font-mono text-[#1b5e20]">₹835.60</span>
+                                <span className="font-mono text-[#1b5e20]">{currencySymbol}835.60</span>
                               </div>
                             </div>
 
@@ -1627,16 +1645,16 @@ export function OrganizationOnlineStore() {
                               <div className="space-y-1 text-[11px] text-[#645d58]">
                                 <div className="flex justify-between">
                                   <span>1 × Masala Lemon Soda</span>
-                                  <span className="font-mono text-[#1e1b19]">₹95.00</span>
+                                  <span className="font-mono text-[#1e1b19]">{currencySymbol}95.00</span>
                                 </div>
                                 <div className="flex justify-between">
                                   <span>1 × Crispy Corn Chaat</span>
-                                  <span className="font-mono text-[#1e1b19]">₹180.00</span>
+                                  <span className="font-mono text-[#1e1b19]">{currencySymbol}180.00</span>
                                 </div>
                               </div>
                               <div className="pt-2 mt-2 border-t border-[#e9e1dd] flex justify-between text-xs font-bold text-[#1e1b19]">
                                 <span>Table Subtotal:</span>
-                                <span className="font-mono">₹275.00</span>
+                                <span className="font-mono">{currencySymbol}275.00</span>
                               </div>
                             </div>
 
@@ -1672,7 +1690,7 @@ export function OrganizationOnlineStore() {
                                 3
                               </div>
                               <div className="flex flex-col">
-                                <span className="text-[10px] font-bold">3 Items • ₹820.00</span>
+                                <span className="text-[10px] font-bold">3 Items • {currencySymbol}820.00</span>
                                 <span className="text-[8px] text-white/80">Plus taxes &amp; fees</span>
                               </div>
                             </div>
@@ -1855,11 +1873,10 @@ export function OrganizationOnlineStore() {
                       key={key}
                       type="button"
                       onClick={() => handlePresetSelect(key)}
-                      className={`text-left p-3 rounded-xl transition-all flex flex-col justify-between cursor-pointer border flex-1 min-w-[130px] sm:min-w-[135px] ${
-                        selectedPreset === key
+                      className={`text-left p-3 rounded-xl transition-all flex flex-col justify-between cursor-pointer border flex-1 min-w-[130px] sm:min-w-[135px] ${selectedPreset === key
                           ? "bg-white border-2 border-black shadow-xs"
                           : "bg-[#f4ece8] border-transparent hover:bg-white hover:border-[#e9e1dd]"
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center justify-between mb-2.5">
                         <div className="flex items-center gap-1">
@@ -2252,11 +2269,10 @@ export function OrganizationOnlineStore() {
                     type="button"
                     onClick={handleSave}
                     disabled={isSaving || !isDirty}
-                    className={`px-5 py-2 rounded-full text-xs font-bold transition shadow-sm ${
-                      isDirty
+                    className={`px-5 py-2 rounded-full text-xs font-bold transition shadow-sm ${isDirty
                         ? "bg-[#000000] text-white hover:bg-[#33302d] cursor-pointer"
                         : "bg-[#e9e1dd] text-[#645d58] cursor-not-allowed"
-                    }`}
+                      }`}
                   >
                     {isSaving ? "Saving..." : "Update Storefront"}
                   </button>
@@ -2340,7 +2356,7 @@ export function OrganizationOnlineStore() {
                           <span className="material-symbols-outlined text-[15px]">celebration</span>
                           <div>
                             <span className="text-[8px] uppercase font-bold tracking-wider block">Festive Treat</span>
-                            <span className="text-[10px] font-medium">FLAT 20% OFF ABOVE ₹499</span>
+                            <span className="text-[10px] font-medium">FLAT 20% OFF ABOVE {currencySymbol}499</span>
                           </div>
                         </div>
                         <span className="px-1.5 py-0.5 rounded bg-black/20 text-[9px] font-mono font-bold">SPICE20</span>
@@ -2369,7 +2385,7 @@ export function OrganizationOnlineStore() {
                           <h4 className="text-[11px] font-bold truncate">Tandoori Paneer Tikka</h4>
                           <p className="text-[9px] opacity-70 line-clamp-1">Charred cottage cheese with mint chutney.</p>
                           <div className="flex items-center justify-between mt-1.5">
-                            <span className="font-mono text-[10px] font-bold">₹280.00</span>
+                            <span className="font-mono text-[10px] font-bold">{currencySymbol}280.00</span>
                             <button
                               type="button"
                               className="px-2.5 py-0.5 rounded-full text-white text-[9px] font-bold shadow-xs"
@@ -2396,7 +2412,7 @@ export function OrganizationOnlineStore() {
                           <h4 className="text-[11px] font-bold truncate">Royal Butter Chicken</h4>
                           <p className="text-[9px] opacity-70 line-clamp-1">Velvety makhani sauce with fenugreek.</p>
                           <div className="flex items-center justify-between mt-1.5">
-                            <span className="font-mono text-[10px] font-bold">₹390.00</span>
+                            <span className="font-mono text-[10px] font-bold">{currencySymbol}390.00</span>
                             <button
                               type="button"
                               className="px-2.5 py-0.5 rounded-full text-white text-[9px] font-bold shadow-xs"
@@ -2421,7 +2437,7 @@ export function OrganizationOnlineStore() {
                     >
                       <div className="flex items-center gap-1.5 pl-2">
                         <span className="w-4 h-4 rounded-full bg-white/20 flex items-center justify-center text-[9px] font-bold">2</span>
-                        <span className="text-[10px] font-bold">₹670.00</span>
+                        <span className="text-[10px] font-bold">{currencySymbol}670.00</span>
                       </div>
                       <span className="px-2.5 py-1 rounded-full bg-white text-black text-[10px] font-bold flex items-center gap-0.5">
                         <span>View Cart</span>
@@ -2503,7 +2519,7 @@ export function OrganizationOnlineStore() {
                 </div>
                 <p className="text-xs text-[#645d58] mt-1 max-w-xl">
                   {onlineStore
-                    ? "Your online store is actively receiving orders at " + storeSlug + ".get-prest.com"
+                    ? "Your online store is actively receiving orders at " + storeSlug + ".ui.get-prest.com"
                     : "Your storefront is currently offline. Customers will see a polite paused message."}
                 </p>
               </div>
@@ -2517,11 +2533,10 @@ export function OrganizationOnlineStore() {
                     showToast("Storefront is now online", "success", "Your store is live and accepting customer orders.");
                   }
                 }}
-                className={`w-full sm:w-auto px-5 py-2 rounded-full font-bold text-xs transition shadow-xs cursor-pointer ${
-                  onlineStore
+                className={`w-full sm:w-auto px-5 py-2 rounded-full font-bold text-xs transition shadow-xs cursor-pointer ${onlineStore
                     ? "bg-[#ba1a1a] text-white hover:bg-red-700"
                     : "bg-[#1b5e20] text-white hover:bg-green-800"
-                }`}
+                  }`}
               >
                 {onlineStore ? "Pause Storefront" : "Turn Store Online"}
               </button>
@@ -2536,13 +2551,17 @@ export function OrganizationOnlineStore() {
                     <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[20px] text-[#1e1b19]">moped</span>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] text-xs font-bold">Active</span>
+                    {org?.isDelivery ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] text-xs font-bold">Active</span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-stone-200 text-stone-600 text-xs font-bold">Disabled</span>
+                    )}
                   </div>
                   <h4 className="text-sm font-bold text-[#1e1b19]">Doorstep Delivery</h4>
                   <p className="text-xs text-[#645d58] mt-1">Average delivery time: 35 minutes. Geofence radius: 7.5 km.</p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-[#e9e1dd] text-[11px] text-[#645d58] font-mono">
-                  Min Order: ₹200 • Base Fee: ₹25
+                  Status: {org?.isDelivery ? "Accepting Orders" : "Channel Turned Off"}
                 </div>
               </div>
 
@@ -2553,13 +2572,17 @@ export function OrganizationOnlineStore() {
                     <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[20px] text-[#1e1b19]">shopping_bag</span>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] text-xs font-bold">Active</span>
+                    {org?.isTakeAway ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] text-xs font-bold">Active</span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-stone-200 text-stone-600 text-xs font-bold">Disabled</span>
+                    )}
                   </div>
                   <h4 className="text-sm font-bold text-[#1e1b19]">Curbside Takeaway</h4>
-                  <p className="text-xs text-[#645d58] mt-1">Ready in 15-20 minutes. Free packing. SMS pickup notifications enabled.</p>
+                  <p className="text-xs text-[#645d58] mt-1">Ready in 15-20 minutes. Free packing. Direct counter pickup.</p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-[#e9e1dd] text-[11px] text-[#645d58] font-mono">
-                  Zero Delivery Charge
+                  Status: {org?.isTakeAway ? "Accepting Pickups" : "Channel Turned Off"}
                 </div>
               </div>
 
@@ -2570,13 +2593,17 @@ export function OrganizationOnlineStore() {
                     <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-xs">
                       <span className="material-symbols-outlined text-[20px] text-[#1e1b19]">restaurant</span>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] text-xs font-bold">Active</span>
+                    {org?.isDineIn ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] text-xs font-bold">Active</span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-stone-200 text-stone-600 text-xs font-bold">Disabled</span>
+                    )}
                   </div>
                   <h4 className="text-sm font-bold text-[#1e1b19]">Dine-In Table QR</h4>
-                  <p className="text-xs text-[#645d58] mt-1">18 tables connected. Direct kitchen ticket firing to station KDS 1.</p>
+                  <p className="text-xs text-[#645d58] mt-1">Direct kitchen ticket firing to station KDS terminal.</p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-[#e9e1dd] text-[11px] text-[#645d58] font-mono">
-                  Waiter Paging: Enabled
+                  Status: {org?.isDineIn ? "Table Ordering Active" : "Channel Turned Off"}
                 </div>
               </div>
             </div>
@@ -2630,12 +2657,23 @@ export function OrganizationOnlineStore() {
                       <span className="material-symbols-outlined text-[16px]">moped</span>
                       <span>Delivery</span>
                     </td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Enabled</td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Enabled</td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Enabled</td>
-                    <td className="py-3.5 px-4 text-[#645d58]">— N/A</td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.deliveryOnlinePayment ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.deliveryOnlinePayment ? "✓ Enabled" : "— Disabled"}
+                    </td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.deliveryOnlinePayment ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.deliveryOnlinePayment ? "✓ Enabled" : "— Disabled"}
+                    </td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.deliveryCashOnDelivery ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.deliveryCashOnDelivery ? "✓ Enabled" : "— Disabled"}
+                    </td>
+                    <td className="py-3.5 px-4 text-[#8a7e75]">— N/A</td>
                     <td className="py-3.5 px-4 text-right">
-                      <span className="px-2 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] font-bold text-[10px]">Active</span>
+                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${org?.isDelivery && (org?.deliveryOnlinePayment || org?.deliveryCashOnDelivery)
+                          ? "bg-[#e8f5e9] text-[#1b5e20]"
+                          : "bg-stone-100 text-stone-600"
+                        }`}>
+                        {org?.isDelivery && (org?.deliveryOnlinePayment || org?.deliveryCashOnDelivery) ? "Active" : "Disabled"}
+                      </span>
                     </td>
                   </tr>
                   <tr>
@@ -2643,12 +2681,23 @@ export function OrganizationOnlineStore() {
                       <span className="material-symbols-outlined text-[16px]">shopping_bag</span>
                       <span>Curbside Takeaway</span>
                     </td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Enabled</td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Enabled</td>
-                    <td className="py-3.5 px-4 text-[#645d58]">— N/A</td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Pay on Pickup</td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.takeAwayOnlinePayment ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.takeAwayOnlinePayment ? "✓ Enabled" : "— Disabled"}
+                    </td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.takeAwayOnlinePayment ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.takeAwayOnlinePayment ? "✓ Enabled" : "— Disabled"}
+                    </td>
+                    <td className="py-3.5 px-4 text-[#8a7e75]">— N/A</td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.takeAwayCashPayment ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.takeAwayCashPayment ? "✓ Pay on Pickup" : "— Disabled"}
+                    </td>
                     <td className="py-3.5 px-4 text-right">
-                      <span className="px-2 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] font-bold text-[10px]">Active</span>
+                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${org?.isTakeAway && (org?.takeAwayOnlinePayment || org?.takeAwayCashPayment)
+                          ? "bg-[#e8f5e9] text-[#1b5e20]"
+                          : "bg-stone-100 text-stone-600"
+                        }`}>
+                        {org?.isTakeAway && (org?.takeAwayOnlinePayment || org?.takeAwayCashPayment) ? "Active" : "Disabled"}
+                      </span>
                     </td>
                   </tr>
                   <tr>
@@ -2656,12 +2705,23 @@ export function OrganizationOnlineStore() {
                       <span className="material-symbols-outlined text-[16px]">restaurant</span>
                       <span>Table QR Dine-In</span>
                     </td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Scan &amp; Pay</td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Table Link</td>
-                    <td className="py-3.5 px-4 text-[#645d58]">— N/A</td>
-                    <td className="py-3.5 px-4 text-[#2e7d32] font-semibold">✓ Pay at Register</td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.dineinPrepaid ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.dineinPrepaid ? "✓ Scan & Pay" : "— Disabled"}
+                    </td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.dineinPrepaid ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.dineinPrepaid ? "✓ Table Link" : "— Disabled"}
+                    </td>
+                    <td className="py-3.5 px-4 text-[#8a7e75]">— N/A</td>
+                    <td className={`py-3.5 px-4 font-semibold ${org?.dineinPospaid ? "text-[#2e7d32]" : "text-[#8a7e75]"}`}>
+                      {org?.dineinPospaid ? "✓ Pay at Register" : "— Disabled"}
+                    </td>
                     <td className="py-3.5 px-4 text-right">
-                      <span className="px-2 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] font-bold text-[10px]">Active</span>
+                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${org?.isDineIn && (org?.dineinPrepaid || org?.dineinPospaid)
+                          ? "bg-[#e8f5e9] text-[#1b5e20]"
+                          : "bg-stone-100 text-stone-600"
+                        }`}>
+                        {org?.isDineIn && (org?.dineinPrepaid || org?.dineinPospaid) ? "Active" : "Disabled"}
+                      </span>
                     </td>
                   </tr>
                 </tbody>

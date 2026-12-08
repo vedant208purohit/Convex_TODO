@@ -13,6 +13,9 @@ import { useRouter, useParams, usePathname } from "next/navigation";
 import { useQuery, useMutation, useAction } from "convex/react";
 import { PosShell } from "../../components/PosShell";
 import { Toast, type ToastMessage } from "../../components/Toast";
+import { usePermissions } from "../../lib/usePermissions";
+import { PermissionAction } from "../../components/PermissionAction";
+import { TooltipWrapper } from "../../components/GlobalTooltip";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
@@ -845,6 +848,11 @@ export default function MenuPage() {
     "$";
 
   // Multi-Menu Queries & Mutations
+  const {
+    canCreate: canCreateMenu,
+    canUpdate: canUpdateMenu,
+    canDelete: canDeleteMenu,
+  } = usePermissions();
   const menus = useQuery(
     api.menu.listMenus,
     organization?._id ? { organizationId: organization._id } : "skip",
@@ -6218,50 +6226,68 @@ export default function MenuPage() {
                       </span>
 
                       {/* Clean Availability badge */}
-                      <div
-                        onClick={() =>
-                          handleToggleItemAvailability(
-                            activeItem._id,
-                            activeItem.isAvailable,
-                            activeItem.name,
-                          )
-                        }
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold cursor-pointer transition select-none ${
-                          activeItem.isAvailable
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100"
-                            : "bg-[#e6e1e1] text-[#5e5e5e] border-[#e7e5e4] hover:bg-[#ddd9d8]"
-                        }`}
+                      <PermissionAction
+                        allowed={canUpdateMenu("menu")}
+                        action="update"
                       >
-                        <span
-                          className={`w-2 h-2 rounded-full ${activeItem.isAvailable ? "bg-emerald-500" : "bg-gray-400"}`}
-                        />
-                        <span>
-                          {activeItem.isAvailable ? "Available" : "Sold Out"}
-                        </span>
-                      </div>
+                        <div
+                          role="switch"
+                          aria-checked={!!activeItem.isAvailable}
+                          aria-disabled={!canUpdateMenu("menu")}
+                          onClick={() => {
+                            if (!canUpdateMenu("menu")) return;
+                            handleToggleItemAvailability(
+                              activeItem._id,
+                              activeItem.isAvailable,
+                              activeItem.name,
+                            );
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold cursor-pointer transition select-none ${
+                            activeItem.isAvailable
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100"
+                              : "bg-[#e6e1e1] text-[#5e5e5e] border-[#e7e5e4] hover:bg-[#ddd9d8]"
+                          }`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full ${activeItem.isAvailable ? "bg-emerald-500" : "bg-gray-400"}`}
+                          />
+                          <span>
+                            {activeItem.isAvailable ? "Available" : "Sold Out"}
+                          </span>
+                        </div>
+                      </PermissionAction>
 
                       {/* Published switch */}
                       <div className="flex items-center gap-2 pl-2 border-l border-gray-200 select-none">
-                        <div
-                          onClick={() =>
-                            handleToggleItemPublished(
-                              activeItem._id,
-                              !!activeItem.published,
-                              activeItem.name,
-                            )
-                          }
-                          className={`w-9 h-5 rounded-full relative cursor-pointer transition-colors ${
-                            activeItem.published ? "bg-black" : "bg-gray-300"
-                          }`}
+                        <PermissionAction
+                          allowed={canUpdateMenu("menu")}
+                          action="update"
                         >
                           <div
-                            className={`absolute top-[2px] w-4 h-4 bg-white rounded-full transition-transform ${
-                              activeItem.published
-                                ? "right-[2px]"
-                                : "left-[2px]"
+                            role="switch"
+                            aria-checked={!!activeItem.published}
+                            aria-disabled={!canUpdateMenu("menu")}
+                            onClick={() => {
+                              if (!canUpdateMenu("menu")) return;
+                              handleToggleItemPublished(
+                                activeItem._id,
+                                !!activeItem.published,
+                                activeItem.name,
+                              );
+                            }}
+                            className={`w-9 h-5 rounded-full relative cursor-pointer transition-colors ${
+                              activeItem.published ? "bg-black" : "bg-gray-300"
                             }`}
-                          />
-                        </div>
+                          >
+                            <div
+                              className={`absolute top-[2px] w-4 h-4 bg-white rounded-full transition-transform ${
+                                activeItem.published
+                                  ? "right-[2px]"
+                                  : "left-[2px]"
+                              }`}
+                            />
+                          </div>
+                        </PermissionAction>
                         <span className="text-xs font-medium text-gray-700">
                           Published
                         </span>
@@ -6559,19 +6585,23 @@ export default function MenuPage() {
                             );
                           })}
                         </div>
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsMenuDropdownOpen(false);
-                              setIsCreateMenuOpen(true);
-                            }}
-                            className="w-full text-left px-4 py-2.5 text-sm text-[#141010] hover:bg-[#fafafa] flex items-center gap-2 font-medium cursor-pointer"
-                          >
-                            <PlusIcon className="w-4 h-4" />
-                            <span>Create New Menu</span>
-                          </button>
-                        </div>
+                        <PermissionAction allowed={canCreateMenu("menu")} action="create" className="w-full">
+                          <div className="pt-1 w-full">
+                            <button
+                              type="button"
+                              disabled={!canCreateMenu("menu")}
+                              onClick={() => {
+                                if (!canCreateMenu("menu")) return;
+                                setIsMenuDropdownOpen(false);
+                                setIsCreateMenuOpen(true);
+                              }}
+                              className="w-full text-left px-4 py-2.5 text-sm text-[#141010] hover:bg-[#fafafa] flex items-center gap-2 font-medium cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <PlusIcon className="w-4 h-4" />
+                              <span>Create New Menu</span>
+                            </button>
+                          </div>
+                        </PermissionAction>
                       </div>
                     )}
                   </div>
@@ -6580,27 +6610,33 @@ export default function MenuPage() {
                 {/* Action Buttons */}
                 <div className="flex items-center gap-3 font-sans">
                   {activeMenu && (
-                    <button
-                      type="button"
-                      onClick={openEditMenuDrawer}
-                      className="h-10 px-4 rounded-full border border-[#e7e5e4] bg-transparent hover:bg-[#f1edec] text-[#141010] font-medium text-[15px] transition-colors flex items-center gap-2 cursor-pointer shadow-none"
-                    >
-                      <EditPencilIcon className="w-4 h-4 text-[#141010]" />
-                      <span>Edit Details</span>
-                    </button>
+                    <PermissionAction allowed={canUpdateMenu("menu")} action="update">
+                      <button
+                        type="button"
+                        disabled={!canUpdateMenu("menu")}
+                        onClick={() => canUpdateMenu("menu") && openEditMenuDrawer()}
+                        className="h-10 px-4 rounded-full border border-[#e7e5e4] bg-transparent hover:bg-[#f1edec] text-[#141010] font-medium text-[15px] transition-colors flex items-center gap-2 cursor-pointer shadow-none disabled:cursor-not-allowed"
+                      >
+                        <EditPencilIcon className="w-4 h-4 text-[#141010]" />
+                        <span>Edit Details</span>
+                      </button>
+                    </PermissionAction>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setIsCreateMenuOpen(true)}
-                    style={{ backgroundColor: "#0c0a09", color: "#ffffff" }}
-                    className="h-10 px-6 rounded-full bg-[#0c0a09] text-white font-medium text-[15px] hover:bg-[#252626] transition-colors shadow-sm flex items-center gap-2 cursor-pointer"
-                  >
-                    <PlusIcon className="w-4 h-4 text-white" />
-                    <span className="text-white font-medium text-[15px]">
-                      Create Menu
-                    </span>
-                  </button>
+                  <PermissionAction allowed={canCreateMenu("menu")} action="create">
+                    <button
+                      type="button"
+                      disabled={!canCreateMenu("menu")}
+                      onClick={() => canCreateMenu("menu") && setIsCreateMenuOpen(true)}
+                      style={{ backgroundColor: "#0c0a09", color: "#ffffff" }}
+                      className="h-10 px-6 rounded-full bg-[#0c0a09] text-white font-medium text-[15px] hover:bg-[#252626] transition-colors shadow-sm flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <PlusIcon className="w-4 h-4 text-white" />
+                      <span className="text-white font-medium text-[15px]">
+                        Create Menu
+                      </span>
+                    </button>
+                  </PermissionAction>
                 </div>
               </div>
             </div>
@@ -6617,21 +6653,27 @@ export default function MenuPage() {
                   categories (Viral Food, Starters, Mains).
                 </p>
                 <div className="mt-6 flex justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleSeedSample}
-                    style={{ backgroundColor: "#0c0a09", color: "#ffffff" }}
-                    className="rounded-full bg-[#0c0a09] text-white px-6 py-2.5 text-sm font-medium shadow-none hover:bg-[#252626] transition cursor-pointer"
-                  >
-                    Load Sample Menu (Demo)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsCreateMenuOpen(true)}
-                    className="rounded-full border border-[#e7e5e4] bg-transparent px-6 py-2.5 text-sm font-medium text-[#141010] hover:bg-[#f1edec] transition cursor-pointer"
-                  >
-                    + Create Custom Menu
-                  </button>
+                  <PermissionAction allowed={canCreateMenu("menu")} action="create">
+                    <button
+                      type="button"
+                      disabled={!canCreateMenu("menu")}
+                      onClick={() => canCreateMenu("menu") && handleSeedSample()}
+                      style={{ backgroundColor: "#0c0a09", color: "#ffffff" }}
+                      className="rounded-full bg-[#0c0a09] text-white px-6 py-2.5 text-sm font-medium shadow-none hover:bg-[#252626] transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Load Sample Menu (Demo)
+                    </button>
+                  </PermissionAction>
+                  <PermissionAction allowed={canCreateMenu("menu")} action="create">
+                    <button
+                      type="button"
+                      disabled={!canCreateMenu("menu")}
+                      onClick={() => canCreateMenu("menu") && setIsCreateMenuOpen(true)}
+                      className="rounded-full border border-[#e7e5e4] bg-transparent px-6 py-2.5 text-sm font-medium text-[#141010] hover:bg-[#f1edec] transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      + Create Custom Menu
+                    </button>
+                  </PermissionAction>
                 </div>
               </div>
             )}
@@ -6647,19 +6689,23 @@ export default function MenuPage() {
                     <h2 className="text-[18px] font-medium text-[#141010]">
                       Categories
                     </h2>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingCategory(null);
-                        setCategoryName("");
-                        setCategoryPublished(true);
-                        setIsAddCategoryOpen(true);
-                      }}
-                      className="w-8 h-8 rounded-full hover:bg-[#f1edec] flex items-center justify-center text-[#141010] transition-colors cursor-pointer"
-                      title="Add Category"
-                    >
-                      <PlusIcon className="w-5 h-5" />
-                    </button>
+                    <PermissionAction allowed={canCreateMenu("menu")} action="create">
+                      <button
+                        type="button"
+                        disabled={!canCreateMenu("menu")}
+                        onClick={() => {
+                          if (!canCreateMenu("menu")) return;
+                          setEditingCategory(null);
+                          setCategoryName("");
+                          setCategoryPublished(true);
+                          setIsAddCategoryOpen(true);
+                        }}
+                        className="w-8 h-8 rounded-full hover:bg-[#f1edec] flex items-center justify-center text-[#141010] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                        title={canCreateMenu("menu") ? "Add Category" : undefined}
+                      >
+                        <PlusIcon className="w-5 h-5" />
+                      </button>
+                    </PermissionAction>
                   </div>
 
                   <div className="flex-1 overflow-y-auto divide-y divide-[#e7e5e4] max-h-[calc(100vh-300px)]">
@@ -6706,45 +6752,63 @@ export default function MenuPage() {
 
                             <div className="flex items-center gap-3 shrink-0">
                               {/* Toggle */}
-                              <div
-                                onClick={(e) =>
-                                  handleToggleCategory(
-                                    e,
-                                    cat._id,
-                                    cat.published,
-                                    cat.name,
-                                  )
-                                }
-                                className={`w-8 h-4 rounded-full relative cursor-pointer transition-colors ${
-                                  cat.published
-                                    ? "bg-[#0c0a09]"
-                                    : "bg-[#e6e1e1] border border-[#e7e5e4]"
-                                }`}
+                              <PermissionAction
+                                allowed={canUpdateMenu("menu")}
+                                action="update"
                               >
                                 <div
-                                  className={`absolute top-[2px] w-3 h-3 bg-white rounded-full transition-transform ${
+                                  role="switch"
+                                  aria-checked={!!cat.published}
+                                  aria-disabled={!canUpdateMenu("menu")}
+                                  onClick={(e) => {
+                                    if (!canUpdateMenu("menu")) {
+                                      e.stopPropagation();
+                                      return;
+                                    }
+                                    handleToggleCategory(
+                                      e,
+                                      cat._id,
+                                      cat.published,
+                                      cat.name,
+                                    );
+                                  }}
+                                  className={`w-8 h-4 rounded-full relative cursor-pointer transition-colors ${
                                     cat.published
-                                      ? "right-[2px]"
-                                      : "left-[2px] bg-[#5e5e5e]"
+                                      ? "bg-[#0c0a09]"
+                                      : "bg-[#e6e1e1] border border-[#e7e5e4]"
                                   }`}
-                                />
-                              </div>
+                                >
+                                  <div
+                                    className={`absolute top-[2px] w-3 h-3 bg-white rounded-full transition-transform ${
+                                      cat.published
+                                        ? "right-[2px]"
+                                        : "left-[2px] bg-[#5e5e5e]"
+                                    }`}
+                                  />
+                                </div>
+                              </PermissionAction>
 
                               {/* Edit Button */}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingCategory(cat);
-                                  setCategoryName(cat.name);
-                                  setCategoryPublished(cat.published);
-                                  setIsAddCategoryOpen(true);
-                                }}
-                                className="w-6 h-6 rounded hover:bg-[#f1edec] flex items-center justify-center text-[#5e5e5e] opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
-                                title="Edit Category"
-                              >
-                                <EditPencilIcon className="w-3.5 h-3.5" />
-                              </button>
+                              <PermissionAction allowed={canUpdateMenu("menu")} action="update">
+                                <button
+                                  type="button"
+                                  disabled={!canUpdateMenu("menu")}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!canUpdateMenu("menu")) return;
+                                    setEditingCategory(cat);
+                                    setCategoryName(cat.name);
+                                    setCategoryPublished(cat.published);
+                                    setIsAddCategoryOpen(true);
+                                  }}
+                                  className={`w-6 h-6 rounded hover:bg-[#f1edec] flex items-center justify-center text-[#5e5e5e] transition-all cursor-pointer disabled:cursor-not-allowed ${
+                                    canUpdateMenu("menu") ? "opacity-0 group-hover:opacity-100" : "opacity-60"
+                                  }`}
+                                  title={canUpdateMenu("menu") ? "Edit Category" : undefined}
+                                >
+                                  <EditPencilIcon className="w-3.5 h-3.5" />
+                                </button>
+                              </PermissionAction>
                             </div>
                           </div>
                         );
@@ -6777,26 +6841,30 @@ export default function MenuPage() {
 
                         {/* Add Item Dropdown Button */}
                         <div className="relative">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setIsAddItemDropdownOpen(!isAddItemDropdownOpen)
-                            }
-                            style={{
-                              backgroundColor: "#0c0a09",
-                              color: "#ffffff",
-                            }}
-                            className="h-10 px-5 rounded-full bg-[#0c0a09] text-white font-medium text-[15px] hover:bg-[#252626] transition-colors shadow-sm flex items-center gap-2 cursor-pointer"
-                          >
-                            <PlusIcon className="w-4 h-4 text-white" />
-                            <span className="text-white font-medium text-[15px]">
-                              Add Item
-                            </span>
-                            <ChevronDownIcon className="w-4 h-4 ml-1 text-white opacity-80" />
-                          </button>
+                          <PermissionAction allowed={canCreateMenu("menu")} action="create">
+                            <button
+                              type="button"
+                              disabled={!canCreateMenu("menu")}
+                              onClick={() =>
+                                canCreateMenu("menu") &&
+                                setIsAddItemDropdownOpen(!isAddItemDropdownOpen)
+                              }
+                              style={{
+                                backgroundColor: "#0c0a09",
+                                color: "#ffffff",
+                              }}
+                              className="h-10 px-5 rounded-full bg-[#0c0a09] text-white font-medium text-[15px] hover:bg-[#252626] transition-colors shadow-sm flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <PlusIcon className="w-4 h-4 text-white" />
+                              <span className="text-white font-medium text-[15px]">
+                                Add Item
+                              </span>
+                              <ChevronDownIcon className="w-4 h-4 ml-1 text-white opacity-80" />
+                            </button>
+                          </PermissionAction>
 
                           {/* Dropdown Popover */}
-                          {isAddItemDropdownOpen && (
+                          {canCreateMenu("menu") && isAddItemDropdownOpen && (
                             <div className="absolute right-0 top-full mt-2 w-56 rounded-xl bg-white border border-[#e7e5e4] shadow-xl py-1 z-50 divide-y divide-[#e7e5e4] font-sans">
                               <button
                                 type="button"
@@ -6934,49 +7002,62 @@ export default function MenuPage() {
 
                                       {/* Status Toggle */}
                                       <td className="px-4 py-3 text-center">
-                                        <div
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleToggleItemPublished(
-                                              item._id,
-                                              item.published ?? true,
-                                              item.name,
-                                            );
-                                          }}
-                                          className={`w-8 h-4 rounded-full relative cursor-pointer inline-block transition-colors ${
-                                            (item.published ?? true)
-                                              ? "bg-[#0c0a09]"
-                                              : "bg-[#e6e1e1] border border-[#e7e5e4]"
-                                          }`}
-                                          title={
-                                            (item.published ?? true)
-                                              ? "Published (Click to Unpublish)"
-                                              : "Unpublished (Click to Publish)"
-                                          }
-                                        >
+                                        <PermissionAction allowed={canUpdateMenu("menu")} action="update">
                                           <div
-                                            className={`absolute top-[2px] w-3 h-3 bg-white rounded-full transition-transform ${
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              if (!canUpdateMenu("menu")) return;
+                                              handleToggleItemPublished(
+                                                item._id,
+                                                item.published ?? true,
+                                                item.name,
+                                              );
+                                            }}
+                                            className={`w-8 h-4 rounded-full relative inline-block transition-colors ${
+                                              canUpdateMenu("menu") ? "cursor-pointer" : "cursor-not-allowed"
+                                            } ${
                                               (item.published ?? true)
-                                                ? "right-[2px]"
-                                                : "left-[2px] bg-[#5e5e5e]"
+                                                ? "bg-[#0c0a09]"
+                                                : "bg-[#e6e1e1] border border-[#e7e5e4]"
                                             }`}
-                                          />
-                                        </div>
+                                            title={
+                                              canUpdateMenu("menu")
+                                                ? (item.published ?? true)
+                                                  ? "Published (Click to Unpublish)"
+                                                  : "Unpublished (Click to Publish)"
+                                                : undefined
+                                            }
+                                          >
+                                            <div
+                                              className={`absolute top-[2px] w-3 h-3 bg-white rounded-full transition-transform ${
+                                                (item.published ?? true)
+                                                  ? "right-[2px]"
+                                                  : "left-[2px] bg-[#5e5e5e]"
+                                              }`}
+                                            />
+                                          </div>
+                                        </PermissionAction>
                                       </td>
 
                                       {/* Edit Icon on Hover */}
                                       <td className="px-4 py-3 text-right">
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleOpenEditItem(item);
-                                          }}
-                                          className="w-8 h-8 rounded-full hover:bg-[#f1edec] flex items-center justify-center text-[#5e5e5e] transition-colors inline-flex opacity-0 group-hover:opacity-100 cursor-pointer"
-                                          title="Edit Item Details"
-                                        >
-                                          <EditPencilIcon className="w-4 h-4 text-[#141010]" />
-                                        </button>
+                                        <PermissionAction allowed={canUpdateMenu("menu")} action="update">
+                                          <button
+                                            type="button"
+                                            disabled={!canUpdateMenu("menu")}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              if (!canUpdateMenu("menu")) return;
+                                              handleOpenEditItem(item);
+                                            }}
+                                            className={`w-8 h-8 rounded-full hover:bg-[#f1edec] flex items-center justify-center text-[#5e5e5e] transition-colors inline-flex cursor-pointer disabled:cursor-not-allowed ${
+                                              canUpdateMenu("menu") ? "opacity-0 group-hover:opacity-100" : "opacity-60"
+                                            }`}
+                                            title={canUpdateMenu("menu") ? "Edit Item Details" : undefined}
+                                          >
+                                            <EditPencilIcon className="w-4 h-4 text-[#141010]" />
+                                          </button>
+                                        </PermissionAction>
                                       </td>
                                     </tr>
                                   );
@@ -7246,7 +7327,7 @@ export default function MenuPage() {
                     />
                   </div>
 
-                  {editingCategory && (
+                  {editingCategory && canDeleteMenu("menu") && (
                     <div className="pt-4 border-t border-[#e7e5e4]">
                       <button
                         type="button"
@@ -8254,28 +8335,31 @@ export default function MenuPage() {
                       ? "Change unavailability"
                       : "Change unavailability"}
                   </h3>
-                  <div className="relative group inline-flex items-center">
+                  <TooltipWrapper
+                    preferredSide="bottom"
+                    maxWidthClass="max-w-64"
+                    content={
+                      <div className="flex flex-col">
+                        <span className="font-bold text-xs text-white">
+                          {unavailabilityTargetType === "choice"
+                            ? "Customization Item Unavailability"
+                            : "Item Unavailability"}
+                        </span>
+                        <span className="text-[11px] text-gray-300 leading-relaxed mt-1">
+                          {unavailabilityTargetType === "choice"
+                            ? "Temporarily hide this customization item from your online store and customer ordering for a specific duration or shift."
+                            : "Temporarily hide this item from your online store and customer ordering for a specific duration or shift."}
+                        </span>
+                      </div>
+                    }
+                  >
                     <button
                       type="button"
                       className="text-gray-400 hover:text-gray-700 transition p-0.5 rounded cursor-pointer"
                     >
-                      <InfoIcon className="w-4 h-4 text-gray-400 group-hover:text-gray-700 transition-colors" />
+                      <InfoIcon className="w-4 h-4 text-gray-400 hover:text-gray-700 transition-colors" />
                     </button>
-                    {/* Downward Tooltip with arrow */}
-                    <div className="absolute left-0 top-full mt-2 hidden group-hover:flex flex-col w-64 p-3 bg-neutral-900 text-white rounded-lg shadow-xl z-50 pointer-events-none transition-all">
-                      <div className="absolute -top-1 left-2 w-2 h-2 bg-neutral-900 rotate-45" />
-                      <span className="font-bold text-xs text-white">
-                        {unavailabilityTargetType === "choice"
-                          ? "Customization Item Unavailability"
-                          : "Item Unavailability"}
-                      </span>
-                      <span className="text-[11px] text-gray-300 leading-relaxed mt-1">
-                        {unavailabilityTargetType === "choice"
-                          ? "Temporarily hide this customization item from your online store and customer ordering for a specific duration or shift."
-                          : "Temporarily hide this item from your online store and customer ordering for a specific duration or shift."}
-                      </span>
-                    </div>
-                  </div>
+                  </TooltipWrapper>
                 </div>
                 <button
                   type="button"

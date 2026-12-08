@@ -224,4 +224,82 @@ describe("Inventory, Recipes and Procurement Integration Suite", () => {
 
     expect(itemsAfterSale[0].availableStock).toBe(964);
   });
+
+  test("5. Cashier Item Selection Recipe and Inventory Validation", async () => {
+    const t = convexTest(schema, modules);
+
+    const orgId = await t.mutation(api.organizations.create, {
+      name: "Validation Bistro",
+    });
+
+    const flourItem = await t.mutation(api.inventory.createInventoryItem, {
+      organizationId: orgId,
+      name: "Pizza Flour",
+      buyingUnit: "kilogram",
+      servingUnit: "kilogram",
+      minimumStockRefillLevel: 1,
+      initialStock: 1.5, // 1.5 kg available
+      allowNegativeStock: false,
+    });
+
+    const unconfiguredItemId = await t.mutation(api.menu.createItem, {
+      organizationId: orgId,
+      name: "Mystery Dish",
+      price: 12000,
+    });
+
+    // 1. Item without a recipe passes settlement availability check (no deduction required)
+    const noRecipeResult = await t.query(
+      api.inventory.validateCashierItemSelection,
+      {
+        organizationId: orgId,
+        items: [{ itemId: unconfiguredItemId, quantity: 1 }],
+      }
+    );
+    expect(noRecipeResult.valid).toBe(true);
+
+    // 2. Item with configured recipe and sufficient inventory (1 kg <= 1.5 kg) succeeds
+    const pizzaItemId = await t.mutation(api.menu.createItem, {
+      organizationId: orgId,
+      name: "Artisan Pizza",
+      price: 25000,
+    });
+    await t.mutation(api.inventory.linkItemRecipe, {
+      organizationId: orgId,
+      itemId: pizzaItemId,
+      inventoryItemId: flourItem.inventoryItemId,
+      quantity: 1,
+      unit: "kilogram",
+    });
+    await t.mutation(api.inventory.assignRecipeToMenuItem, {
+      organizationId: orgId,
+      sourceRecipeItemId: pizzaItemId,
+      targetItemId: pizzaItemId,
+      portionMultiplier: 1,
+    });
+
+    const validQty1 = await t.query(
+      api.inventory.validateCashierItemSelection,
+      {
+        organizationId: orgId,
+        items: [{ itemId: pizzaItemId, quantity: 1 }],
+      }
+    );
+    expect(validQty1.valid).toBe(true);
+
+    // 3. Quantity-based check: 2 pizzas require 2 kg > 1.5 kg available
+    const insufficientQty2 = await t.query(
+      api.inventory.validateCashierItemSelection,
+      {
+        organizationId: orgId,
+        items: [{ itemId: pizzaItemId, quantity: 2 }],
+      }
+    );
+    expect(insufficientQty2.valid).toBe(false);
+    if (!insufficientQty2.valid) {
+      expect(insufficientQty2.error).toBe(
+        'Ingredient "Pizza Flour" is not available. Please add stock.'
+      );
+    }
+  });
 });

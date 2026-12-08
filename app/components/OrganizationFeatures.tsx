@@ -1,9 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Toast, ToastMessage } from "./Toast";
+import {
+  generateDefxKotPlainString,
+  KotOrder,
+} from "../utils/defxReceiptFormatter";
 
 // ==========================================
 // PIXEL-PERFECT SWITCH / TOGGLE COMPONENT
@@ -289,10 +294,16 @@ function TimingScheduleDisplay({ timings }: { timings: any }) {
   );
 }
 
-type TabType = "general" | "serviceModes" | "cashier";
+type TabType = "general" | "serviceModes" | "cashier" | "kds" | "paymentGateway";
 
 export function OrganizationFeatures() {
-  const [activeTab, setActiveTab] = useState<TabType>("general");
+  const searchParams = useSearchParams();
+  const initialSubtab = (searchParams?.get("subtab") || searchParams?.get("tab")) as TabType | null;
+  const [activeTab, setActiveTab] = useState<TabType>(
+    initialSubtab && ["general", "serviceModes", "cashier", "kds", "paymentGateway"].includes(initialSubtab)
+      ? initialSubtab
+      : "general"
+  );
 
   // Feedback notifications (Standard Toast matching Menu page)
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -325,12 +336,17 @@ export function OrganizationFeatures() {
   const scheduleConfig = useQuery(api.organizationSchedulePickups.get, {});
   const updateScheduleConfig = useMutation(api.organizationSchedulePickups.update);
 
-  // Auto-initialize feature flag defaults if none exist
+  // Auto-initialize feature flag defaults if none exist or if missing KDS defaults
   useEffect(() => {
-    if (featuresList !== undefined && featuresList.length === 0 && org?._id) {
-      initializeDefaults({ organizationId: org._id }).catch((err) => {
-        console.error("Failed to initialize feature defaults:", err);
-      });
+    if (featuresList !== undefined && org?._id) {
+      const hasMissingKds = KDS_FEATURES_CONFIG.some(
+        (cfg) => !featuresList.some((f) => f.featureKey === cfg.key)
+      );
+      if (featuresList.length === 0 || hasMissingKds) {
+        initializeDefaults({ organizationId: org._id }).catch((err) => {
+          console.error("Failed to initialize feature defaults:", err);
+        });
+      }
     }
   }, [featuresList, org?._id, initializeDefaults]);
 
@@ -356,10 +372,19 @@ export function OrganizationFeatures() {
     return featuresList?.find((f) => f.featureKey === key)?.active ?? false;
   }).length;
 
-  // Helper function to get feature flag by key
+  // Helper function to get feature flag by key with proper default fallback
   const getFeatureFlag = (key: string) => {
-    return featuresList?.find((f) => f.featureKey === key)?.active ?? false;
+    const found = featuresList?.find((f) => f.featureKey === key);
+    if (found !== undefined) return found.active;
+    const kdsDef = KDS_FEATURES_CONFIG.find((f) => f.key === key);
+    if (kdsDef !== undefined) return kdsDef.defaultActive;
+    return false;
   };
+
+  // Count active KDS printing flags
+  const activeKdsFlagsCount = KDS_FEATURES_CONFIG.filter((cfg) => {
+    return getFeatureFlag(cfg.key);
+  }).length;
 
   // Helper handler for feature flag toggle
   const handleFeatureToggle = async (featureKey: string, currentActive: boolean) => {
@@ -473,6 +498,10 @@ export function OrganizationFeatures() {
               <span>{activeCashierFlagsCount} of 6 Flags Active</span>
             ) : activeTab === "serviceModes" ? (
               <span>{activeModesCount} of 5 Modes Active</span>
+            ) : activeTab === "kds" ? (
+              <span>{activeKdsFlagsCount} of {KDS_FEATURES_CONFIG.length} Flags Active</span>
+            ) : activeTab === "paymentGateway" ? (
+              <span>1 Active Primary Gateway</span>
             ) : (
               <span>Store Features Active</span>
             )}
@@ -480,11 +509,11 @@ export function OrganizationFeatures() {
         </div>
 
         {/* Horizontal Header Tabs */}
-        <div className="flex items-center gap-8 text-sm font-medium pt-1">
+        <div className="flex items-center gap-8 text-sm font-medium pt-1 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab("general")}
-            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 ${
+            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
               activeTab === "general"
                 ? "text-[#141010] border-b-2 border-[#0c0a09] font-semibold"
                 : "text-[#5e5e5e] hover:text-[#141010]"
@@ -497,7 +526,7 @@ export function OrganizationFeatures() {
           <button
             type="button"
             onClick={() => setActiveTab("serviceModes")}
-            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 ${
+            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
               activeTab === "serviceModes"
                 ? "text-[#141010] border-b-2 border-[#0c0a09] font-semibold"
                 : "text-[#5e5e5e] hover:text-[#141010]"
@@ -510,7 +539,7 @@ export function OrganizationFeatures() {
           <button
             type="button"
             onClick={() => setActiveTab("cashier")}
-            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 ${
+            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
               activeTab === "cashier"
                 ? "text-[#141010] border-b-2 border-[#0c0a09] font-semibold"
                 : "text-[#5e5e5e] hover:text-[#141010]"
@@ -518,6 +547,32 @@ export function OrganizationFeatures() {
           >
             <span>Cashier</span>
             {activeTab === "cashier" && <span className="w-1.5 h-1.5 rounded-full bg-[#0c0a09]" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("kds")}
+            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === "kds"
+                ? "text-[#141010] border-b-2 border-[#0c0a09] font-semibold"
+                : "text-[#5e5e5e] hover:text-[#141010]"
+            }`}
+          >
+            <span>Kitchen & KDS</span>
+            {activeTab === "kds" && <span className="w-1.5 h-1.5 rounded-full bg-[#0c0a09]" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("paymentGateway")}
+            className={`pb-2.5 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === "paymentGateway"
+                ? "text-[#141010] border-b-2 border-[#0c0a09] font-semibold"
+                : "text-[#5e5e5e] hover:text-[#141010]"
+            }`}
+          >
+            <span>Payment Gateway Selection</span>
+            {activeTab === "paymentGateway" && <span className="w-1.5 h-1.5 rounded-full bg-[#0c0a09]" />}
           </button>
         </div>
       </div>
@@ -548,6 +603,18 @@ export function OrganizationFeatures() {
           <CashierSection
             getFeatureFlag={getFeatureFlag}
             handleFeatureToggle={handleFeatureToggle}
+          />
+        )}
+        {activeTab === "kds" && (
+          <KdsPrintingSection
+            getFeatureFlag={getFeatureFlag}
+            handleFeatureToggle={handleFeatureToggle}
+          />
+        )}
+        {activeTab === "paymentGateway" && (
+          <PaymentGatewaySection
+            org={org}
+            showToast={showToast}
           />
         )}
 
@@ -1622,13 +1689,10 @@ function CashierSection({ getFeatureFlag, handleFeatureToggle }: CashierSectionP
           ) : (
             filteredFeatures.map((item) => {
               const active = getFeatureFlag(item.key);
-              const isComingSoon = item.key === "skip_payment_on_cashier_card";
               return (
                 <div
                   key={item.key}
-                  className={`p-5 transition-colors flex items-start justify-between gap-6 ${
-                    isComingSoon ? "opacity-50 select-none bg-stone-50/50" : "hover:bg-neutral-50/50"
-                  }`}
+                  className="p-5 transition-colors flex items-start justify-between gap-6 hover:bg-neutral-50/50"
                 >
                   <div className="flex-1 pr-4">
                     <div className="flex items-center gap-2.5 mb-1 flex-wrap">
@@ -1636,19 +1700,12 @@ function CashierSection({ getFeatureFlag, handleFeatureToggle }: CashierSectionP
                       <span className="px-2 py-0.5 bg-[#f1edec] text-[#5e5e5e] rounded text-[10px] tracking-wider font-mono">
                         {item.key}
                       </span>
-                      {isComingSoon && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 border border-amber-200/80">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                          Coming Soon
-                        </span>
-                      )}
                     </div>
                     <p className="text-xs text-[#5e5e5e] leading-relaxed max-w-2xl">{item.description}</p>
                   </div>
                   <Switch
-                    checked={isComingSoon ? false : active}
-                    onChange={() => !isComingSoon && handleFeatureToggle(item.key, active)}
-                    disabled={isComingSoon}
+                    checked={active}
+                    onChange={() => handleFeatureToggle(item.key, active)}
                   />
                 </div>
               );
@@ -1656,6 +1713,911 @@ function CashierSection({ getFeatureFlag, handleFeatureToggle }: CashierSectionP
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+// ==========================================
+// 4. KITCHEN & KDS PRINTING SECTION
+// ==========================================
+
+export interface KdsFeatureConfigItem {
+  key: string;
+  title: string;
+  category: "Ticket Header & Identification" | "Items & Preparation" | "Automation & Hardware";
+  description: string;
+  defaultActive: boolean;
+}
+
+export const KDS_FEATURES_CONFIG: KdsFeatureConfigItem[] = [
+  // 1. Ticket Header & Details
+  {
+    key: "kds_print_waiter_name",
+    title: "Show Waiter / Server Name",
+    category: "Ticket Header & Identification",
+    description: "Display the server who took the order on the printed KOT so line cooks know who to call.",
+    defaultActive: true,
+  },
+  {
+    key: "kds_print_guest_count",
+    title: "Show Guest Count (Pax)",
+    category: "Ticket Header & Identification",
+    description: "Print the number of seated guests to assist line cooks with bread portions and meal timing.",
+    defaultActive: false,
+  },
+  {
+    key: "kds_print_customer_info",
+    title: "Show Customer Name & Phone",
+    category: "Ticket Header & Identification",
+    description: "Include customer contact details on takeaway and delivery kitchen tickets for packaging verification.",
+    defaultActive: false,
+  },
+  {
+    key: "kds_print_order_type",
+    title: "Highlight Order Type Badge",
+    category: "Ticket Header & Identification",
+    description: "Print high-contrast tags ([DINE-IN], [TAKEAWAY], [DELIVERY]) to immediately orient the kitchen line.",
+    defaultActive: true,
+  },
+  {
+    key: "kds_print_timestamp",
+    title: "Show Fired Time & Seconds",
+    category: "Ticket Header & Identification",
+    description: "Include exact timestamp (HH:MM:SS) so expeditor and kitchen management can monitor ticket age and prep lead times.",
+    defaultActive: true,
+  },
+
+  // 2. Items & Preparation
+  {
+    key: "kds_print_item_modifiers",
+    title: "Show Item Modifiers & Variants",
+    category: "Items & Preparation",
+    description: "Print indented item modifiers (e.g. Extra Spicy, Less Oil, Jain) beneath each dish description.",
+    defaultActive: true,
+  },
+  {
+    key: "kds_print_special_notes",
+    title: "Show Custom Cooking Notes",
+    category: "Items & Preparation",
+    description: "Print custom kitchen instructions and chef preparation requests entered by the waiter or guest.",
+    defaultActive: true,
+  },
+  {
+    key: "kds_print_show_prices",
+    title: "Print Prices on KOT",
+    category: "Items & Preparation",
+    description: "Include individual item prices and subtotal on the ticket (turned OFF by default for standard restaurant KOTs).",
+    defaultActive: false,
+  },
+  {
+    key: "kds_print_combo_breakdown",
+    title: "Expand Combo / Meal Components",
+    category: "Items & Preparation",
+    description: "Print individual combo components indented under the parent combo package for assembly cooks.",
+    defaultActive: true,
+  },
+
+  // 3. Automation & Hardware
+  {
+    key: "kds_auto_print_on_fire",
+    title: "Auto-Print KOT on Order Fired",
+    category: "Automation & Hardware",
+    description: "Automatically dispatch and print KOT ticket to physical kitchen printer when an order arrives on KDS.",
+    defaultActive: false,
+  },
+];
+
+interface KdsPrintingSectionProps {
+  getFeatureFlag: (key: string) => boolean;
+  handleFeatureToggle: (key: string, currentActive: boolean) => void;
+}
+
+function KdsPrintingSection({ getFeatureFlag, handleFeatureToggle }: KdsPrintingSectionProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [showLivePreview, setShowLivePreview] = useState(true);
+
+  const categories = [
+    "All",
+    "Ticket Header & Identification",
+    "Items & Preparation",
+    "Automation & Hardware",
+  ];
+
+  const filteredFeatures = KDS_FEATURES_CONFIG.filter((item) => {
+    const matchesCategory =
+      selectedCategory === "All" || item.category === selectedCategory;
+    if (!matchesCategory) return false;
+
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase().trim();
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.key.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q)
+    );
+  });
+
+  // Sample order for Live KOT Thermal Preview
+  const sampleKotOrder: KotOrder = useMemo(
+    () => ({
+      orderNumber: "ORD#1042",
+      tokenNumber: "18",
+      kotNumber: "KOT-02",
+      orderType: "Dine In",
+      table: {
+        number: "T-04",
+        name: "Table 4",
+        sectionName: "AC Hall",
+      },
+      serverName: "Rahul Sharma",
+      waiterName: "Rahul Sharma",
+      guestCount: 4,
+      customerName: "Priya Sharma",
+      customerPhone: "+91 98765 11223",
+      stationName: "Main Kitchen",
+      createdAt: new Date(),
+      firedAt: new Date(),
+      specialNotes: "Severe peanut & tree nut allergy",
+      allergies: ["Peanuts / Tree Nuts"],
+      items: [
+        {
+          itemName: "Paneer Tikka Butter Masala",
+          quantity: 2,
+          itemPrice: 32000,
+          display_item_price: "Rs.320.00",
+          courseName: "Main Course",
+          categoryName: "Curries",
+          customizations: [
+            { optionName: "Extra Spicy", groupName: "Spice Level" },
+            { optionName: "Less Oil", groupName: "Oil" },
+          ],
+          notes: "Cook gravy thick, green chutney on side",
+          allergies: [],
+        },
+        {
+          itemName: "Butter Naan",
+          quantity: 4,
+          itemPrice: 5500,
+          display_item_price: "Rs.55.00",
+          courseName: "Breads",
+          categoryName: "Tandoor",
+        },
+        {
+          itemName: "Executive Veg Thali Combo",
+          quantity: 1,
+          itemPrice: 35000,
+          display_item_price: "Rs.350.00",
+          courseName: "Combos",
+          subItems: [
+            { name: "Dal Makhani (Small)", quantity: 1 },
+            { name: "Paneer Sabzi (Small)", quantity: 1 },
+            { name: "Jeera Rice", quantity: 1 },
+          ],
+        },
+      ],
+    }),
+    [],
+  );
+
+  const previewKotString = useMemo(() => {
+    return generateDefxKotPlainString(sampleKotOrder, getFeatureFlag, 44);
+  }, [sampleKotOrder, getFeatureFlag]);
+
+  return (
+    <div className="space-y-6">
+      {/* Top Banner & Control Bar */}
+      <div className="bg-white border border-[#e7e5e4] rounded-lg shadow-sm overflow-hidden">
+        <div className="p-6 border-b border-[#e7e5e4] bg-[#fdf8f7]/95 backdrop-blur-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="max-w-xl">
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-semibold text-[#141010]">
+                Kitchen & KDS Printing Customization
+              </h3>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                ESC/POS Ready
+              </span>
+            </div>
+            <p className="text-xs text-[#5e5e5e] mt-1 leading-relaxed">
+              Configure exactly which operational details appear on physical kitchen tickets (KOT) and station screens. Only enabled options are printed on the receipt.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 flex-wrap">
+            {/* Search Input */}
+            <div className="relative min-w-[220px] sm:w-64">
+              <SearchIcon className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5e5e5e]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search KDS printing options..."
+                className="w-full pl-10 pr-4 py-2 bg-white border border-[#e7e5e4] rounded-md text-xs text-[#141010] placeholder:text-[#5e5e5e] focus:outline-none focus:border-[#0c0a09] transition-colors"
+              />
+            </div>
+
+            {/* Toggle Live Preview Button */}
+            <button
+              type="button"
+              onClick={() => setShowLivePreview(!showLivePreview)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer border transition-all flex items-center gap-2 shadow-xs select-none ${
+                showLivePreview
+                  ? "bg-[#1c1917] text-white border-[#1c1917] hover:bg-[#292524]"
+                  : "bg-white text-[#1c1917] border-[#d6d3d1] hover:bg-[#faf8f6] hover:border-[#a8a29e]"
+              }`}
+              style={{
+                backgroundColor: showLivePreview ? "#1c1917" : "#ffffff",
+                color: showLivePreview ? "#ffffff" : "#1c1917",
+              }}
+            >
+              {showLivePreview ? (
+                <svg
+                  className="w-4 h-4 shrink-0"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  style={{ color: "#ffffff" }}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.772M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  className="w-4 h-4 shrink-0 text-[#78716c]"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z"
+                  />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
+                  />
+                </svg>
+              )}
+              <span style={{ color: showLivePreview ? "#ffffff" : "#1c1917" }}>
+                {showLivePreview ? "Hide Ticket Preview" : "Show Ticket Preview"}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Category Pills Navigation */}
+        <div className="px-6 py-3 bg-[#faf8f6] border-b border-[#e7e5e4] flex items-center gap-2 overflow-x-auto">
+          {categories.map((cat) => {
+            const isSelected = selectedCategory === cat;
+            const count =
+              cat === "All"
+                ? KDS_FEATURES_CONFIG.length
+                : KDS_FEATURES_CONFIG.filter((i) => i.category === cat).length;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-all shrink-0 ${
+                  isSelected
+                    ? "bg-[#141010] text-white shadow-sm"
+                    : "bg-white text-[#5e5e5e] border border-[#e7e5e4] hover:text-[#141010] hover:bg-stone-50"
+                }`}
+              >
+                <span>{cat}</span>
+                <span
+                  className={`ml-1.5 text-[10px] px-1.5 py-0.2 rounded-full ${
+                    isSelected ? "bg-white/20 text-white" : "bg-stone-100 text-[#5e5e5e]"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Main Grid: Feature Rows with Optional Live Thermal Ticket Preview */}
+        <div className={`grid ${showLivePreview ? "grid-cols-1 xl:grid-cols-12 gap-0" : "grid-cols-1"}`}>
+          {/* Feature Flags List */}
+          <div className={`${showLivePreview ? "xl:col-span-7 border-r border-[#e7e5e4]" : "col-span-12"} divide-y divide-[#e7e5e4]/60`}>
+            {filteredFeatures.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#5e5e5e]">
+                No KDS printing features matching "{searchQuery}"
+              </div>
+            ) : (
+              filteredFeatures.map((item) => {
+                const active = getFeatureFlag(item.key);
+                return (
+                  <div
+                    key={item.key}
+                    className="p-5 hover:bg-neutral-50/60 transition-colors flex items-start justify-between gap-5"
+                  >
+                    <div className="flex-1 pr-3">
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                        <span className="text-sm font-semibold text-[#141010] font-sans">
+                          {item.title}
+                        </span>
+                        <span className="px-2 py-0.5 bg-[#f1edec] text-[#5e5e5e] rounded text-[10px] tracking-wider font-mono">
+                          {item.key}
+                        </span>
+                        <span className="px-2 py-0.5 bg-stone-100 text-[#78716c] rounded text-[10px] font-medium">
+                          {item.category}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5e5e5e] leading-relaxed max-w-xl">
+                        {item.description}
+                      </p>
+                    </div>
+                    <div className="pt-0.5">
+                      <Switch
+                        checked={active}
+                        onChange={() => handleFeatureToggle(item.key, active)}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Live Thermal Receipt Monospace Preview */}
+          {showLivePreview && (
+            <div className="xl:col-span-5 p-6 bg-[#f7f5f3] flex flex-col items-center justify-start overflow-y-auto max-h-[850px]">
+              <div className="w-full max-w-sm">
+                <div className="flex items-center justify-between mb-3 text-xs text-[#5e5e5e]">
+                  <span className="font-semibold text-[#141010] flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                    Live 80mm / 44-col Thermal Output
+                  </span>
+                  <span className="font-mono text-[10px] text-[#78716c]">ESC/POS Simulation</span>
+                </div>
+
+                {/* Thermal Ticket Paper Card */}
+                <div className="bg-white border border-[#d6d3d1] shadow-md rounded-t-md p-5 font-mono text-[11px] leading-[1.3] text-[#1c1917] whitespace-pre select-text overflow-x-auto relative">
+                  {/* Serrated tear line at top */}
+                  <div className="absolute top-0 left-0 right-0 h-1 bg-repeat-x border-b border-dashed border-[#a8a29e]" />
+                  {previewKotString}
+                  {/* Serrated tear blade bottom border */}
+                  <div className="mt-4 pt-2 border-t border-dashed border-[#a8a29e] text-center text-[10px] text-[#a8a29e]">
+                    --- [ AUTO CUT BLADE ] ---
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-[#78716c] text-center mt-3 leading-relaxed">
+                  Toggle any option on the left to watch this live kitchen ticket adapt in real time!
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
+// 5. PAYMENT GATEWAY SELECTION SECTION
+// ==========================================
+
+interface PaymentGatewaySectionProps {
+  org: any;
+  showToast: (text: string, type?: "success" | "error") => void;
+}
+
+function PaymentGatewaySection({ org, showToast }: PaymentGatewaySectionProps) {
+  const router = useRouter();
+  const gatewayData = useQuery(
+    api.paymentGateways.getActivePaymentGateway,
+    org?._id ? { organizationId: org._id } : {}
+  );
+  const setActiveGatewayMutation = useMutation(api.paymentGateways.setActivePaymentGateway);
+
+  const [pendingGateway, setPendingGateway] = useState<"razorpay" | "stripe" | "phonepe" | null>(null);
+  const [isSwitching, setIsSwitching] = useState(false);
+
+  const activeGateway = gatewayData?.activeGateway ?? (org?.activePaymentGateway as "razorpay" | "stripe" | "phonepe" | null) ?? null;
+  const razorpayConn = gatewayData?.razorpay;
+  const stripeConn = gatewayData?.stripe;
+  const phonepeConn = gatewayData?.phonepe;
+
+  const isRazorpayConnected = Boolean(
+    razorpayConn?.status === "connected" ||
+    (org?.razorPayKeyId && org?.razorPayApiKey)
+  );
+  const isStripeConnected = Boolean(
+    stripeConn?.status === "connected" ||
+    (org?.stripePublishableKey && org?.stripeSecretKey)
+  );
+  const isPhonePeConnected = Boolean(phonepeConn?.status === "connected");
+
+  const handleActivateClick = (target: "razorpay" | "stripe" | "phonepe") => {
+    if (target === "razorpay" && !isRazorpayConnected) {
+      showToast("Cannot activate Razorpay: gateway is not connected. Please connect credentials first.", "error");
+      return;
+    }
+    if (target === "stripe" && !isStripeConnected) {
+      showToast("Cannot activate Stripe: gateway is not connected. Please connect credentials first.", "error");
+      return;
+    }
+    if (target === "phonepe" && !isPhonePeConnected) {
+      showToast("Cannot activate PhonePe: gateway is not connected. Please connect credentials in Marketplace first.", "error");
+      return;
+    }
+
+    if (activeGateway === target) {
+      return;
+    }
+
+    // If switching from one active gateway to another, prompt confirmation
+    if (activeGateway && activeGateway !== target) {
+      setPendingGateway(target);
+      return;
+    }
+
+    executeActivation(target);
+  };
+
+  const getGatewayDisplayName = (g: string | null) => {
+    if (g === "stripe") return "Stripe";
+    if (g === "phonepe") return "PhonePe PG";
+    if (g === "razorpay") return "Razorpay";
+    return "None";
+  };
+
+  const executeActivation = async (provider: "razorpay" | "stripe" | "phonepe" | "none") => {
+    setIsSwitching(true);
+    try {
+      await setActiveGatewayMutation({
+        organizationId: org?._id,
+        provider,
+      });
+      showToast(
+        provider === "none"
+          ? "Customer online payment gateway deactivated."
+          : `Active customer payment gateway switched to ${getGatewayDisplayName(provider)}.`
+      );
+      setPendingGateway(null);
+    } catch (err: any) {
+      showToast(err.message || "Failed to update payment gateway selection", "error");
+    } finally {
+      setIsSwitching(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-4xl pb-12 font-sans">
+      {/* Header Description */}
+      <div className="p-5 bg-white border border-[#e7e5e4] rounded-lg shadow-xs">
+        <div className="flex items-center gap-2.5 mb-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-[#141010]" />
+          <h2 className="text-base font-semibold text-[#141010] tracking-tight">
+            Customer Checkout Gateway Selection
+          </h2>
+        </div>
+        <p className="text-xs text-[#5e5e5e] leading-relaxed">
+          Configure which connected payment gateway is used for online customer ordering and tableside checkout in pos-user.
+          Only one primary payment gateway can be active at a time for your store. Historical transactions, refunds, and payouts remain fully accessible regardless of the active selection.
+        </p>
+      </div>
+
+      {/* Neither Connected Warning */}
+      {!isRazorpayConnected && !isStripeConnected && !isPhonePeConnected && (
+        <div className="p-5 bg-[#fff8f5] border border-[#e0d8d5] rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-8 h-8 rounded-full bg-[#faebe3] text-[#9e2a2b] flex items-center justify-center shrink-0 mt-0.5">
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[#141010]">No Payment Gateways Connected</p>
+              <p className="text-xs text-[#5e5e5e] mt-0.5">
+                Connect your PhonePe, Razorpay, or Stripe merchant account through the Marketplace before selecting a primary gateway.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => router.push("/marketplace?category=Payments")}
+              className="px-3 py-1.5 bg-[#141010] text-white rounded text-xs font-semibold hover:bg-black transition-colors cursor-pointer"
+            >
+              Open Marketplace
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Gateway Cards Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        {/* ============================================================ */}
+        {/* CARD 1: RAZORPAY */}
+        {/* ============================================================ */}
+        <div
+          className={`p-6 bg-white rounded-lg border transition-all relative flex flex-col justify-between ${
+            activeGateway === "razorpay"
+              ? "border-[#141010] ring-1 ring-[#141010] shadow-sm"
+              : "border-[#e7e5e4] hover:border-[#a8a29e]"
+          }`}
+        >
+          {activeGateway === "razorpay" && (
+            <span className="absolute top-3.5 right-3.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#141010] text-white uppercase tracking-wider">
+              <svg className="w-3 h-3 text-white" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+              </svg>
+              Active Gateway
+            </span>
+          )}
+
+          <div>
+            {/* Header info */}
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-lg bg-[#141010] text-white flex items-center justify-center font-bold text-base font-serif shadow-xs">
+                R
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#141010]">Razorpay</h3>
+                <p className="text-[11px] text-[#78716c]">UPI, Indian Credit/Debit Cards, Netbanking & Wallets</p>
+              </div>
+            </div>
+
+            {/* Status pills */}
+            <div className="flex items-center gap-2 mb-4">
+              {isRazorpayConnected ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#ecfdf5] border border-[#a7f3d0] text-emerald-800 text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                  Connected
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-stone-100 border border-stone-200 text-[#78716c] text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+                  Not Connected
+                </span>
+              )}
+
+              {isRazorpayConnected && (
+                <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider border ${
+                  razorpayConn?.accountMode === "live"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }`}>
+                  {razorpayConn?.accountMode === "live" ? "Live Mode" : "Test Mode"}
+                </span>
+              )}
+            </div>
+
+            {/* Merchant Details */}
+            <div className="space-y-1.5 py-3 border-t border-b border-[#f5f5f4] text-xs text-[#5e5e5e] mb-4">
+              <div className="flex justify-between">
+                <span>Account Name:</span>
+                <span className="font-mono text-[#141010] font-medium">
+                  {razorpayConn?.merchantName || org?.name || "Connected Merchant"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Account ID:</span>
+                <span className="font-mono text-[#141010]">
+                  {razorpayConn?.maskedKeyId || (org?.razorPayKeyId ? `rzp_...${org.razorPayKeyId.slice(-4)}` : "—")}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Supported Currencies:</span>
+                <span className="text-[#141010]">India (INR ₹)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Action button */}
+          <div className="pt-2">
+            {activeGateway === "razorpay" ? (
+              <div className="w-full py-2.5 bg-[#f5f5f4] text-[#141010] border border-[#e7e5e4] rounded text-xs font-semibold text-center flex items-center justify-center gap-1.5">
+                <svg className="w-4 h-4 text-emerald-600" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                </svg>
+                Currently Active Checkout Gateway
+              </div>
+            ) : isRazorpayConnected ? (
+              <button
+                type="button"
+                onClick={() => handleActivateClick("razorpay")}
+                disabled={isSwitching}
+                className="w-full py-2.5 bg-[#141010] text-white hover:bg-black rounded text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                <span>Select as Active Gateway</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => router.push("/marketplace?category=Payments")}
+                className="w-full py-2.5 border border-[#e7e5e4] bg-[#fafaf9] text-[#141010] hover:bg-white rounded text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5 text-[#78716c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+                <span>Connect in Marketplace</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* ============================================================ */}
+        {/* CARD 2: STRIPE */}
+        {/* ============================================================ */}
+        <div
+          className={`p-6 bg-white rounded-lg border transition-all relative flex flex-col justify-between ${
+            activeGateway === "stripe"
+              ? "border-[#141010] ring-1 ring-[#141010] shadow-sm"
+              : "border-[#e7e5e4] hover:border-[#a8a29e]"
+          }`}
+        >
+          {activeGateway === "stripe" && (
+            <span className="absolute top-3.5 right-3.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#141010] text-white uppercase tracking-wider">
+              <svg className="w-3 h-3 text-white" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+              </svg>
+              Active Gateway
+            </span>
+          )}
+
+          <div>
+            {/* Header info */}
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-lg bg-[#141010] text-white flex items-center justify-center font-bold text-base font-serif shadow-xs">
+                S
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#141010]">Stripe</h3>
+                <p className="text-[11px] text-[#78716c]">Global Credit/Debit Cards, Apple Pay, Google Pay</p>
+              </div>
+            </div>
+
+            {/* Status pills */}
+            <div className="flex items-center gap-2 mb-4">
+              {isStripeConnected ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#ecfdf5] border border-[#a7f3d0] text-emerald-800 text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                  Connected
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-stone-100 border border-stone-200 text-[#78716c] text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+                  Not Connected
+                </span>
+              )}
+
+              {isStripeConnected && (
+                <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider border ${
+                  stripeConn?.accountMode === "live"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }`}>
+                  {stripeConn?.accountMode === "live" ? "Live Mode" : "Test Mode"}
+                </span>
+              )}
+            </div>
+
+            {/* Merchant Details */}
+            <div className="space-y-1.5 py-3 border-t border-b border-[#f5f5f4] text-xs text-[#5e5e5e] mb-4">
+              <div className="flex justify-between">
+                <span>Account Name:</span>
+                <span className="font-mono text-[#141010] font-medium">
+                  {stripeConn?.merchantName || org?.name || "Connected Merchant"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Account ID:</span>
+                <span className="font-mono text-[#141010]">
+                  {stripeConn?.providerAccountId || (org?.stripePublishableKey ? `pk_...${org.stripePublishableKey.slice(-4)}` : "—")}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Supported Currencies:</span>
+                <span className="text-[#141010]">Multi-Currency (USD, EUR, GBP, INR)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Action button */}
+          <div className="pt-2">
+            {activeGateway === "stripe" ? (
+              <div className="w-full py-2.5 bg-[#f5f5f4] text-[#141010] border border-[#e7e5e4] rounded text-xs font-semibold text-center flex items-center justify-center gap-1.5">
+                <svg className="w-4 h-4 text-emerald-600" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                </svg>
+                Currently Active Checkout Gateway
+              </div>
+            ) : isStripeConnected ? (
+              <button
+                type="button"
+                onClick={() => handleActivateClick("stripe")}
+                disabled={isSwitching}
+                className="w-full py-2.5 bg-[#141010] text-white hover:bg-black rounded text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                <span>Select as Active Gateway</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => router.push("/marketplace/stripe")}
+                className="w-full py-2.5 border border-[#e7e5e4] bg-[#fafaf9] text-[#141010] hover:bg-white rounded text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5 text-[#78716c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+                <span>Connect in Marketplace</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* ============================================================ */}
+        {/* CARD 3: PHONEPE */}
+        {/* ============================================================ */}
+        <div
+          className={`p-6 bg-white rounded-lg border transition-all relative flex flex-col justify-between ${
+            activeGateway === "phonepe"
+              ? "border-[#141010] ring-1 ring-[#141010] shadow-sm"
+              : "border-[#e7e5e4] hover:border-[#a8a29e]"
+          }`}
+        >
+          {activeGateway === "phonepe" && (
+            <span className="absolute top-3.5 right-3.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#141010] text-white uppercase tracking-wider">
+              <svg className="w-3 h-3 text-white" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+              </svg>
+              Active Gateway
+            </span>
+          )}
+
+          <div>
+            {/* Header info */}
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-lg bg-[#5f259f] text-white flex items-center justify-center font-bold text-base shadow-xs">
+                पे
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#141010]">PhonePe PG</h3>
+                <p className="text-[11px] text-[#78716c]">Direct UPI Intent, Dynamic QR, NetBanking & Cards</p>
+              </div>
+            </div>
+
+            {/* Status pills */}
+            <div className="flex items-center gap-2 mb-4">
+              {isPhonePeConnected ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#ecfdf5] border border-[#a7f3d0] text-emerald-800 text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                  Connected
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-stone-100 border border-stone-200 text-[#78716c] text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+                  Not Connected
+                </span>
+              )}
+
+              {isPhonePeConnected && (
+                <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider border ${
+                  phonepeConn?.accountMode === "live"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }`}>
+                  {phonepeConn?.accountMode === "live" ? "Live Mode" : "Test Mode"}
+                </span>
+              )}
+            </div>
+
+            {/* Merchant Details */}
+            <div className="space-y-1.5 py-3 border-t border-b border-[#f5f5f4] text-xs text-[#5e5e5e] mb-4">
+              <div className="flex justify-between">
+                <span>Account Name:</span>
+                <span className="font-mono text-[#141010] font-medium">
+                  {phonepeConn?.merchantName || org?.name || "Connected Merchant"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Merchant ID (MID):</span>
+                <span className="font-mono text-[#141010]">
+                  {phonepeConn?.providerAccountId || phonepeConn?.maskedKeyId || "—"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Supported Currencies:</span>
+                <span className="text-[#141010]">India (INR ₹)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Action button */}
+          <div className="pt-2">
+            {activeGateway === "phonepe" ? (
+              <div className="w-full py-2.5 bg-[#f5f5f4] text-[#141010] border border-[#e7e5e4] rounded text-xs font-semibold text-center flex items-center justify-center gap-1.5">
+                <svg className="w-4 h-4 text-emerald-600" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                </svg>
+                Currently Active Checkout Gateway
+              </div>
+            ) : isPhonePeConnected ? (
+              <button
+                type="button"
+                onClick={() => handleActivateClick("phonepe")}
+                disabled={isSwitching}
+                className="w-full py-2.5 bg-[#141010] text-white hover:bg-black rounded text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                <span>Select as Active Gateway</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => router.push("/marketplace?category=Payments")}
+                className="w-full py-2.5 border border-[#e7e5e4] bg-[#fafaf9] text-[#141010] hover:bg-white rounded text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5 text-[#78716c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+                <span>Connect in Marketplace</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Confirmation Modal for Gateway Switch */}
+      {pendingGateway && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white border border-[#e7e5e4] rounded-xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#141010]">
+                  Switch Active Payment Gateway?
+                </h3>
+                <p className="text-xs text-[#78716c]">
+                  Active checkout gateway will change to {getGatewayDisplayName(pendingGateway)}.
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#5e5e5e] leading-relaxed">
+              Switching from <strong>{getGatewayDisplayName(activeGateway)}</strong> to{" "}
+              <strong>{getGatewayDisplayName(pendingGateway)}</strong> will immediately route all customer checkouts in <code>pos-user</code> through {getGatewayDisplayName(pendingGateway)}.
+              Historical payments, refunds, and reconciliation data for your previous gateway will remain fully preserved in your ledger.
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingGateway(null)}
+                disabled={isSwitching}
+                className="px-4 py-2 border border-[#e7e5e4] text-[#141010] hover:bg-[#fafaf9] rounded text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => executeActivation(pendingGateway)}
+                disabled={isSwitching}
+                className="px-4 py-2 bg-[#141010] hover:bg-black text-white rounded text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isSwitching ? "Activating..." : `Activate ${getGatewayDisplayName(pendingGateway)}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,11 +1,50 @@
 "use client";
 
-import { ConvexReactClient, useQuery, useMutation } from "convex/react";
+import { ConvexReactClient, useQuery, useMutation, useConvexAuth } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { useAuth, useClerk } from "@clerk/nextjs";
-import { ReactNode, useEffect, useMemo, useState } from "react";
-import { usePathname } from "next/navigation";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { api } from "../convex/_generated/api";
+import {
+  DESIGNATION_META,
+  buildEmployeePermissionProfile,
+  canAccessRoute,
+  getEmployeeLandingPage,
+} from "../lib/rbac";
+import {
+  AcceptanceStage,
+  executeInvitationAcceptance,
+} from "./lib/invitationAcceptance";
+
+export type InitPhase =
+  | "loading_identity"
+  | "loading_memberships"
+  | "selecting_store"
+  | "initializing_store"
+  | "loading_permissions"
+  | "ready"
+  | "no_active_memberships"
+  | "error";
+
+import {
+  AvailableStore,
+  StoreResolutionContextValue,
+  StoreResolutionContext,
+  useStoreResolution,
+} from "./context/StoreResolutionContext";
+
+export type { AvailableStore, StoreResolutionContextValue };
+export { StoreResolutionContext, useStoreResolution };
 
 interface StoreResolutionData {
   organization?: {
@@ -18,25 +57,55 @@ interface StoreResolutionData {
     role: string;
     status: string;
   };
+  availableStores?: AvailableStore[];
 }
 
-function StoreSessionGuard({ children }: { children: ReactNode }) {
+function StoreSessionGuard({
+  children,
+  hasResolvedStore,
+  isPendingMasterInvite,
+}: {
+  children: ReactNode;
+  hasResolvedStore: boolean;
+  isPendingMasterInvite: boolean;
+}) {
   const pathname = usePathname();
-  const { signOut } = useClerk();
+  const currentPath =
+    pathname ||
+    (typeof window !== "undefined" ? window.location.pathname : "");
+
+  const isOnboardingRoute =
+    currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
 
   const isAuthPage =
-    pathname === "/sign-in" ||
-    pathname.startsWith("/sign-in/") ||
-    pathname === "/sign-up" ||
-    pathname.startsWith("/sign-up/") ||
-    pathname === "/login" ||
-    pathname.startsWith("/login/");
+    currentPath === "/sign-in" ||
+    currentPath.startsWith("/sign-in/") ||
+    currentPath === "/sign-up" ||
+    currentPath.startsWith("/sign-up/") ||
+    currentPath === "/login" ||
+    currentPath.startsWith("/login/") ||
+    (isOnboardingRoute && !hasResolvedStore && !isPendingMasterInvite);
 
   if (isAuthPage) {
     return <>{children}</>;
   }
 
-  const organizations = useQuery(api.organizations.list);
+  return <AuthenticatedStoreSessionGuard>{children}</AuthenticatedStoreSessionGuard>;
+}
+
+function AuthenticatedStoreSessionGuard({ children }: { children: ReactNode }) {
+  const { signOut } = useClerk();
+  const router = useRouter();
+  const pathname = usePathname();
+  const currentPath =
+    pathname ||
+    (typeof window !== "undefined" ? window.location.pathname : "/");
+  const { isAuthenticated, isLoading: isConvexAuthLoading } = useConvexAuth();
+
+  const organizations = useQuery(
+    api.organizations.list,
+    isAuthenticated ? {} : "skip"
+  );
   const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
   const currentMembership = useQuery(
     api.organizationUsers.getCurrentMembership,
@@ -45,6 +114,8 @@ function StoreSessionGuard({ children }: { children: ReactNode }) {
   const acceptInvitationMutation = useMutation(api.organizationUsers.acceptInvitation);
   const [isAccepting, setIsAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [acceptanceStage, setAcceptanceStage] = useState<AcceptanceStage>("invitation_verified");
+  const [storeActivatedPendingSync, setStoreActivatedPendingSync] = useState(false);
 
   const [hasTicket, setHasTicket] = useState(false);
   useEffect(() => {
@@ -61,48 +132,81 @@ function StoreSessionGuard({ children }: { children: ReactNode }) {
     currentMembership?.userId &&
     currentMembership.userId === activeOrg.ownerClerkId
   );
+
+  const permissionProfile = useMemo(() => {
+    if (!currentMembership) return null;
+    return buildEmployeePermissionProfile({
+      userType: currentMembership.userType,
+      primaryDesignation: (currentMembership as any).primaryDesignation,
+      enabledModules: (currentMembership as any).enabledModules,
+      userPermission: currentMembership.userPermission,
+      isUnrestrictedAdmin: (currentMembership as any).isUnrestrictedAdmin,
+      permissionVersion: (currentMembership as any).permissionVersion,
+      isOwner,
+    });
+  }, [currentMembership, isOwner]);
+
+  const landingRoute = useMemo(
+    () => getEmployeeLandingPage(permissionProfile),
+    [permissionProfile]
+  );
+
+  useEffect(() => {
+    if (currentPath === "/" && permissionProfile && landingRoute) {
+      router.replace(landingRoute);
+    }
+  }, [currentPath, permissionProfile, landingRoute, router]);
+
   const isPendingInvitation = !isOwner && Boolean(
     currentMembership && (
       (currentMembership as any).status === "invited" ||
-      (!(currentMembership as any).status && !(currentMembership as any).userType?.includes("admin"))
+      !(currentMembership as any).status
     )
   );
 
-  // Only auto-sync invitation acceptance IF user came directly from email invitation ticket
+  const syncedActiveSlugRef = useRef<string | null>(null);
   useEffect(() => {
-    let isMounted = true;
-    if (isPendingInvitation && hasTicket && activeOrg?._id && !isAccepting && !acceptError) {
-      setIsAccepting(true);
-      acceptInvitationMutation({ organizationId: activeOrg._id })
-        .catch((err: any) => {
-          if (isMounted) {
-            console.error("Auto-sync invitation error:", err);
-            setAcceptError(err?.message || "Failed to sync invitation. Please try again.");
-          }
-        })
-        .finally(() => {
-          if (isMounted) {
-            setIsAccepting(false);
-          }
-        });
+    if (
+      !isPendingInvitation &&
+      activeOrg?.slug &&
+      currentMembership &&
+      ((currentMembership as any).status === "active" || isOwner) &&
+      syncedActiveSlugRef.current !== activeOrg.slug
+    ) {
+      syncedActiveSlugRef.current = activeOrg.slug;
+      fetch("/api/staff/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: activeOrg.slug, status: "active" }),
+      }).catch(() => {});
     }
-    return () => {
-      isMounted = false;
-    };
-  }, [isPendingInvitation, hasTicket, activeOrg?._id, acceptError, isAccepting]);
+  }, [isPendingInvitation, activeOrg?.slug, currentMembership, isOwner]);
 
-  if (organizations === undefined || (activeOrg && currentMembership === undefined)) {
+  if (
+    isConvexAuthLoading ||
+    !isAuthenticated ||
+    organizations === undefined ||
+    (activeOrg && currentMembership === undefined)
+  ) {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#ff5722] border-t-transparent" />
-          <p className="text-sm font-medium text-stone-600">Verifying store access...</p>
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
+          <p className="text-sm font-medium text-stone-600">Verifying store access and permissions...</p>
         </div>
       </div>
     );
   }
 
   if (organizations.length === 0 || currentMembership === null) {
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname;
+      if (currentPath !== "/onboarding" && !currentPath.startsWith("/onboarding/")) {
+        window.location.href = "/onboarding";
+        return null;
+      }
+    }
+
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
         <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-8 shadow-sm text-center">
@@ -177,33 +281,17 @@ function StoreSessionGuard({ children }: { children: ReactNode }) {
     );
   }
 
-  if (isPendingInvitation) {
+  if (isPendingInvitation || storeActivatedPendingSync) {
     const branchName = activeOrg?.name || "Flagship Main Store";
 
-    if (hasTicket && !acceptError) {
-      return (
-        <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
-          <div className="w-full max-w-md rounded-2xl border border-amber-100 bg-white p-8 shadow-sm text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600">
-              <svg className="h-7 w-7 animate-spin text-amber-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-              </svg>
-            </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-3">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              Invitation Verified
-            </span>
-            <h2 className="text-xl font-bold text-stone-900">
-              Welcome to {branchName}
-            </h2>
-            <p className="mt-2 text-sm text-stone-600 leading-relaxed">
-              Activating your workspace and entering store...
-            </p>
-          </div>
-        </div>
-      );
-    }
+    const stageLabel =
+      acceptanceStage === "activating_employee"
+        ? "Activating store membership..."
+        : acceptanceStage === "syncing_master_membership"
+        ? "Synchronizing central workspace..."
+        : acceptanceStage === "initializing_store" || acceptanceStage === "completed"
+        ? "Initializing workspace..."
+        : "Accept Invitation & Enter Store";
 
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
@@ -224,10 +312,17 @@ function StoreSessionGuard({ children }: { children: ReactNode }) {
               />
             </svg>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 mb-3">
-            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-            Invitation Pending
-          </span>
+          {hasTicket ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-3">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              Invitation Verified
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 mb-3">
+              <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+              Invitation Pending
+            </span>
+          )}
           <h2 className="text-xl font-bold text-stone-900">
             Welcome to {branchName}
           </h2>
@@ -246,22 +341,59 @@ function StoreSessionGuard({ children }: { children: ReactNode }) {
               type="button"
               disabled={isAccepting}
               onClick={async () => {
-                if (!activeOrg) return;
+                if (!activeOrg || isAccepting) return;
                 setIsAccepting(true);
                 setAcceptError(null);
                 try {
-                  await acceptInvitationMutation({ organizationId: activeOrg._id });
-                } catch (err: any) {
-                  setAcceptError(
-                    err?.message || "Failed to accept invitation. Please try again."
-                  );
+                  const result = await executeInvitationAcceptance({
+                    organizationId: activeOrg._id,
+                    slug: activeOrg.slug,
+                    alreadyActiveInStore: storeActivatedPendingSync,
+                    onStageChange: setAcceptanceStage,
+                    acceptStoreInvitation: () =>
+                      acceptInvitationMutation({ organizationId: activeOrg._id }),
+                    syncMasterStatus: async (slug) => {
+                      const statusRes = await fetch("/api/staff/status", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ slug, status: "active" }),
+                        signal: AbortSignal.timeout(10000),
+                      });
+                      const statusData = await statusRes.json().catch(() => ({}));
+                      return {
+                        ok: statusRes.ok && Boolean(statusData?.success),
+                        error: statusData?.error,
+                      };
+                    },
+                    onCompleteNavigate: () => {
+                      setStoreActivatedPendingSync(false);
+                      if (typeof window !== "undefined") {
+                        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+                          const key = sessionStorage.key(i);
+                          if (key && key.startsWith("prest_session_store_chosen_")) {
+                            sessionStorage.removeItem(key);
+                          }
+                        }
+                        window.location.href = "/";
+                      }
+                    },
+                  });
+
+                  if (!result.ok) {
+                    if (result.storeActivated && !result.masterSynced) {
+                      setStoreActivatedPendingSync(true);
+                    }
+                    setAcceptError(
+                      result.error || "Failed to accept invitation. Please try again."
+                    );
+                  }
                 } finally {
                   setIsAccepting(false);
                 }
               }}
               className="w-full inline-flex items-center justify-center rounded-xl bg-stone-900 py-3 text-sm font-semibold text-white shadow hover:bg-stone-800 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {isAccepting ? "Activating account..." : "Accept Invitation & Enter Store"}
+              {isAccepting ? stageLabel : acceptError ? "Retry Activation" : "Accept Invitation & Enter Store"}
             </button>
             <button
               type="button"
@@ -276,12 +408,209 @@ function StoreSessionGuard({ children }: { children: ReactNode }) {
     );
   }
 
+  if (currentPath === "/" && permissionProfile) {
+    if (landingRoute) {
+      return (
+        <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
+          <div className="flex flex-col items-center gap-3">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
+            <p className="text-sm font-medium text-stone-600">Opening your workspace...</p>
+          </div>
+        </div>
+      );
+    }
+  }
+
+  if (permissionProfile && (!canAccessRoute(permissionProfile, currentPath) || (currentPath === "/" && !landingRoute))) {
+    const roleLabel = permissionProfile.designation
+      ? DESIGNATION_META[permissionProfile.designation]?.label ||
+        permissionProfile.designation
+      : "Staff";
+
+    return (
+      <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
+        <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-neutral-100 text-neutral-900 border border-neutral-200">
+            <svg
+              className="h-6 w-6"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" strokeWidth={2} />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-neutral-100 text-neutral-700 border border-neutral-200 mb-3 uppercase tracking-wider">
+            {roleLabel} • Access Restricted
+          </span>
+          <h2 className="text-xl font-bold text-neutral-900">
+            {landingRoute ? "Access Denied" : "No Workspace Assigned"}
+          </h2>
+          <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+            {landingRoute ? (
+              <>
+                You do not have permission to access{" "}
+                <span className="font-mono text-xs bg-neutral-100 px-1.5 py-0.5 rounded">
+                  {currentPath}
+                </span>
+                . Contact your store administrator if you need access.
+              </>
+            ) : (
+              "No POS workspace or module has been assigned to your account. Please contact your store administrator."
+            )}
+          </p>
+          <div className="mt-6 flex flex-col gap-2">
+            {landingRoute && (
+              <button
+                type="button"
+                onClick={() => router.replace(landingRoute)}
+                className="w-full rounded-xl bg-black py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 transition cursor-pointer inline-flex items-center justify-center"
+              >
+                Go to Permitted Workspace
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => signOut({ redirectUrl: "/sign-in" })}
+              className="w-full rounded-xl border border-neutral-200 py-2.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 transition cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return <>{children}</>;
 }
 
+function StoreSelectorModal({
+  stores,
+  currentOrgId,
+  onSelect,
+  isSwitching,
+}: {
+  stores: AvailableStore[];
+  currentOrgId?: string;
+  onSelect: (orgId: string) => Promise<void>;
+  isSwitching: boolean;
+}) {
+  const { signOut } = useClerk();
+
+  return (
+    <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+      <div className="w-full max-w-lg rounded-2xl bg-white p-6 sm:p-8 shadow-2xl border border-[#e7e5e4]">
+        <div className="flex items-center justify-between border-b border-[#e7e5e4] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-[#f1edec] border border-[#e7e5e4] flex items-center justify-center font-serif font-bold text-lg text-[#141010] shrink-0">
+              P
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-[#141010] tracking-tight">Select Your Store</h2>
+              <p className="text-xs text-[#78716c]">Choose which restaurant you want to access</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => signOut({ redirectUrl: "/sign-in" })}
+            className="text-xs font-medium text-[#78716c] hover:text-[#141010] px-2.5 py-1.5 rounded-lg hover:bg-[#f1edec] transition-colors cursor-pointer"
+          >
+            Sign Out
+          </button>
+        </div>
+
+        <div className="mt-5 space-y-2.5 max-h-72 overflow-y-auto pr-1">
+          {stores.map((store) => {
+            const isCurrent = store.id === currentOrgId;
+            return (
+              <button
+                key={store.id}
+                type="button"
+                disabled={isSwitching}
+                onClick={() => onSelect(store.id)}
+                className={`w-full flex items-center justify-between p-4 rounded-xl border transition-all text-left cursor-pointer group ${
+                  isCurrent
+                    ? "border-2 border-[#141010] bg-[#faf9f8] shadow-xs"
+                    : "border-[#e7e5e4] bg-white hover:border-[#141010] hover:bg-[#faf9f8]"
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {store.logoUrl ? (
+                    <img
+                      src={store.logoUrl}
+                      alt={store.name}
+                      className="w-9 h-9 rounded-full object-cover shrink-0 border border-[#e7e5e4]"
+                    />
+                  ) : (
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center font-serif font-bold text-sm shrink-0 border ${
+                        isCurrent
+                          ? "bg-[#141010] text-white border-[#141010]"
+                          : "bg-[#f1edec] text-[#141010] border-[#e7e5e4] group-hover:bg-[#e7e5e4]"
+                      }`}
+                    >
+                      {store.name.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-semibold text-sm text-[#141010] truncate">
+                      {store.name}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#78716c]">
+                      <span className="capitalize">
+                        Designation: <strong className="font-medium text-[#141010]">{store.role}</strong>
+                      </span>
+                      <span className="text-[#d6d3d1]">•</span>
+                      <span className="capitalize">
+                        Status: <strong className="font-medium text-emerald-700">{store.status || "Active"}</strong>
+                      </span>
+                    </div>
+                    {store.location && (
+                      <span className="text-[11px] text-[#78716c] truncate mt-0.5">
+                        {store.location}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {isCurrent && (
+                    <span className="text-[10px] font-semibold tracking-wide uppercase text-white bg-[#141010] px-2.5 py-0.5 rounded-full">
+                      Current
+                    </span>
+                  )}
+                  <span
+                    className={`text-xs font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform ${
+                      isCurrent
+                        ? "text-[#141010]"
+                        : "text-[#78716c] group-hover:text-[#141010]"
+                    }`}
+                  >
+                    {isSwitching ? "Opening..." : "Enter →"}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="mt-4 text-center text-xs text-[#a8a29e]">
+          You can also switch restaurants at any time from the top header bar inside the POS.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function DynamicConvexProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const { isLoaded, isSignedIn, userId } = useAuth();
   const { signOut } = useClerk();
+  const lastResolvedUserIdRef = useRef<string | null>(null);
+  const [isSwitching, setIsSwitching] = useState(false);
+  const [storeSelectionPrompt, setStoreSelectionPrompt] = useState(false);
 
   const [resolutionState, setResolutionState] = useState<{
     loading: boolean;
@@ -295,6 +624,69 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     data: null,
   });
 
+  const switchStore = useCallback(
+    async (orgId: string) => {
+      if (typeof window !== "undefined" && userId) {
+        sessionStorage.setItem(`prest_session_store_chosen_${userId}`, orgId);
+        localStorage.setItem(`prest_active_store_${userId}`, orgId);
+      }
+      setIsSwitching(true);
+      setResolutionState((prev) => ({ ...prev, loading: true, error: null }));
+      try {
+        const res = await fetch(
+          `/api/auth/resolve-store?organizationId=${encodeURIComponent(orgId)}`,
+          {
+            method: "GET",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            signal: AbortSignal.timeout(12000),
+            cache: "no-store",
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.deploymentUrl) {
+          lastResolvedUserIdRef.current = userId ?? null;
+          setResolutionState({
+            loading: false,
+            error: null,
+            errorCode: null,
+            data: {
+              organization: data.organization,
+              deploymentUrl: data.deploymentUrl,
+              user: data.user,
+              availableStores: data.availableStores || [],
+            },
+          });
+          setStoreSelectionPrompt(false);
+          if (typeof window !== "undefined") {
+            window.location.href = "/";
+          }
+        } else {
+          setResolutionState((prev) => ({
+            ...prev,
+            loading: false,
+            error: data.error || "Failed to switch store.",
+            errorCode: data.code || "SWITCH_FAILED",
+          }));
+        }
+      } catch (err: any) {
+        const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
+        setResolutionState((prev) => ({
+          ...prev,
+          loading: false,
+          error: isTimeout
+            ? "Switching store timed out. Please try again."
+            : err?.message || "Failed to switch store.",
+          errorCode: isTimeout ? "GATEWAY_TIMEOUT" : "NETWORK_ERROR",
+        }));
+      } finally {
+        setIsSwitching(false);
+      }
+    },
+    [userId]
+  );
+
   useEffect(() => {
     let isCancelled = false;
 
@@ -302,6 +694,15 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
       if (!isLoaded) return;
 
       if (!isSignedIn || !userId) {
+        lastResolvedUserIdRef.current = null;
+        if (typeof window !== "undefined") {
+          for (let i = sessionStorage.length - 1; i >= 0; i--) {
+            const key = sessionStorage.key(i);
+            if (key && key.startsWith("prest_session_store_chosen_")) {
+              sessionStorage.removeItem(key);
+            }
+          }
+        }
         setResolutionState({
           loading: false,
           error: null,
@@ -311,15 +712,47 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      // If store is already resolved for this user, do not re-fetch and unmount on every internal route navigation
+      if (resolutionState.data?.deploymentUrl && lastResolvedUserIdRef.current === userId) {
+        return;
+      }
+
       setResolutionState((prev) => ({ ...prev, loading: true, error: null }));
 
       try {
-        const search = typeof window !== "undefined" ? window.location.search : "";
+        if (typeof window !== "undefined") {
+          localStorage.removeItem("prest_active_store_org_id");
+        }
+
+        const userKey = `prest_active_store_${userId}`;
+        const sessionKey = `prest_session_store_chosen_${userId}`;
+        const sessionChosenOrgId =
+          typeof window !== "undefined" ? sessionStorage.getItem(sessionKey) : null;
+
+        const currentSearch = typeof window !== "undefined" ? window.location.search : "";
+        const searchParams = new URLSearchParams(currentSearch);
+        const rawUrlTarget =
+          searchParams.get("organizationId") ||
+          searchParams.get("orgId") ||
+          searchParams.get("slug") ||
+          searchParams.get("store");
+
+        // If the URL has an explicit target (?slug=... or ?organizationId=...), prioritize it!
+        // Otherwise, if the user already chose a store during this active browser session, use that.
+        // If neither, do NOT auto-inject storedOrgId into the request so that Master returns all available stores
+        // and we can prompt the user to choose their store!
+        if (sessionChosenOrgId && !rawUrlTarget) {
+          searchParams.set("organizationId", sessionChosenOrgId);
+        }
+
+        const search = searchParams.toString() ? `?${searchParams.toString()}` : "";
+
         const res = await fetch(`/api/auth/resolve-store${search}`, {
           method: "GET",
           headers: {
             "Content-Type": "application/json",
           },
+          signal: AbortSignal.timeout(12000),
           cache: "no-store",
         });
 
@@ -328,6 +761,31 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
         if (isCancelled) return;
 
         if (!res.ok || !data.success || !data.deploymentUrl) {
+          const isStoreNotAssigned =
+            data.code === "STORE_NOT_ASSIGNED" || res.status === 404;
+          const currentPath =
+            pathname ||
+            (typeof window !== "undefined" ? window.location.pathname : "");
+          const isOnboarding =
+            currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
+
+          // If the store is not assigned for this user, automatically redirect them to /onboarding
+          // so they can set up and provision their restaurant!
+          if (isStoreNotAssigned) {
+            if (!isOnboarding && typeof window !== "undefined") {
+              window.location.href = "/onboarding";
+              return;
+            }
+
+            setResolutionState({
+              loading: false,
+              error: null,
+              errorCode: null,
+              data: null,
+            });
+            return;
+          }
+
           let errorMsg = data.error || "Failed to resolve your store database.";
           if (data.code === "STORE_NOT_ASSIGNED") {
             errorMsg =
@@ -338,6 +796,9 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
           } else if (data.code === "DEPLOYMENT_UNAVAILABLE") {
             errorMsg =
               "Your store database is currently provisioning or deploying. Please wait a few moments.";
+          } else if (data.code === "GATEWAY_TIMEOUT") {
+            errorMsg =
+              "Connecting to store directory timed out. Please click Retry Connection.";
           }
 
           setResolutionState({
@@ -349,6 +810,28 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
           return;
         }
 
+        lastResolvedUserIdRef.current = userId ?? null;
+        const availableStores: AvailableStore[] = data.availableStores || [];
+        const activeAvailableStores = availableStores.filter(
+          (s) => s.status === "active"
+        );
+
+        // If user belongs to multiple active stores, and did NOT arrive with an explicit link (?slug or ?orgId),
+        // and hasn't chosen a store in this session -> prompt them to choose!
+        if (activeAvailableStores.length > 1 && !rawUrlTarget && !sessionChosenOrgId) {
+          setStoreSelectionPrompt(true);
+        } else {
+          setStoreSelectionPrompt(false);
+          if (
+            data.organization?.id &&
+            data.user?.status !== "invited" &&
+            typeof window !== "undefined"
+          ) {
+            sessionStorage.setItem(sessionKey, data.organization.id);
+            localStorage.setItem(userKey, data.organization.id);
+          }
+        }
+
         setResolutionState({
           loading: false,
           error: null,
@@ -357,14 +840,18 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             organization: data.organization,
             deploymentUrl: data.deploymentUrl,
             user: data.user,
+            availableStores,
           },
         });
       } catch (err: any) {
         if (isCancelled) return;
+        const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
         setResolutionState({
           loading: false,
-          error: "Unable to reach store resolution service. Check your connection.",
-          errorCode: "NETWORK_ERROR",
+          error: isTimeout
+            ? "Connecting to store database timed out. Please click Retry Connection."
+            : "Unable to reach store resolution service. Check your connection.",
+          errorCode: isTimeout ? "GATEWAY_TIMEOUT" : "NETWORK_ERROR",
           data: null,
         });
       }
@@ -378,19 +865,47 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
   }, [isLoaded, isSignedIn, userId]);
 
   const resolvedUrl = resolutionState.data?.deploymentUrl;
-  const staticFallbackUrl = process.env.NEXT_PUBLIC_CONVEX_URL || null;
-  const activeConvexUrl = isSignedIn ? resolvedUrl : (staticFallbackUrl || resolvedUrl);
+  const staticFallbackUrl =
+    process.env.NEXT_PUBLIC_CONVEX_URL ||
+    "https://gregarious-chicken-229.convex.cloud";
+
+  // Fallback to static Convex URL if resolution fails or if user is on onboarding/setting up their store
+  const activeConvexUrl =
+    resolvedUrl || staticFallbackUrl;
 
   const convex = useMemo(() => {
     if (!activeConvexUrl) return null;
-    return new ConvexReactClient(activeConvexUrl);
+    return new ConvexReactClient(activeConvexUrl, {
+      logger: {
+        logVerbose: (...args: any[]) => console.debug(...args),
+        log: (...args: any[]) => console.log(...args),
+        warn: (...args: any[]) => console.warn(...args),
+        error: (...args: any[]) => {
+          // If it's an application-level business logic ConvexError (e.g. out of stock, validation failure),
+          // log as console.warn so Next.js Turbopack dev overlay does not pop up a full-screen modal,
+          // while still remaining visible in developer console.
+          const isAppError = args.some(
+            (a) =>
+              typeof a === "string" &&
+              (a.includes("ConvexError") ||
+                a.includes("Server Error\nUncaught ConvexError") ||
+                a.includes("Uncaught ConvexError"))
+          );
+          if (isAppError) {
+            console.warn(...args);
+          } else {
+            console.error(...args);
+          }
+        },
+      },
+    });
   }, [activeConvexUrl]);
 
   if (!isLoaded) {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#ff5722] border-t-transparent" />
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
           <p className="text-sm font-medium text-stone-600">Initializing POS session...</p>
         </div>
       </div>
@@ -412,14 +927,28 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#ff5722] border-t-transparent" />
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
           <p className="text-sm font-medium text-stone-700">Connecting to store database...</p>
         </div>
       </div>
     );
   }
 
-  if (resolutionState.error || !convex) {
+  const currentPath =
+    pathname ||
+    (typeof window !== "undefined" ? window.location.pathname : "");
+  const isOnboardingPage =
+    currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
+
+  if (
+    resolutionState.error &&
+    !(isOnboardingPage && resolutionState.errorCode === "STORE_NOT_ASSIGNED")
+  ) {
+    if (resolutionState.errorCode === "STORE_NOT_ASSIGNED" && !isOnboardingPage && typeof window !== "undefined") {
+      window.location.href = "/onboarding";
+      return null;
+    }
+
     const isUnassigned = resolutionState.errorCode === "STORE_NOT_ASSIGNED";
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
@@ -440,20 +969,25 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
               />
             </svg>
           </div>
-          <h2 className="text-xl font-semibold text-stone-900">{isUnassigned ? "No Store Assigned" : "Store Access Denied"}</h2>
+          <h2 className="text-xl font-semibold text-stone-900">{isUnassigned ? "No Store Assigned" : "Store Connection Error"}</h2>
           <p className="mt-2 text-sm text-stone-600 leading-relaxed">
-            {resolutionState.error || "Unable to locate an authorized store database for your account."}
+            {resolutionState.error}
           </p>
           <div className="mt-6 flex flex-col gap-2">
             {!isUnassigned && (
               <button
-                onClick={() => window.location.reload()}
-                className="w-full rounded-xl bg-stone-900 py-2.5 text-sm font-medium text-white transition hover:bg-stone-800"
+                type="button"
+                onClick={() => {
+                  lastResolvedUserIdRef.current = null;
+                  window.location.reload();
+                }}
+                className="w-full rounded-xl bg-stone-900 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-800 cursor-pointer shadow"
               >
                 Retry Connection
               </button>
             )}
             <button
+              type="button"
               onClick={() => signOut({ redirectUrl: "/sign-in" })}
               className="w-full rounded-xl border border-stone-200 py-2.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50 cursor-pointer"
             >
@@ -465,12 +999,105 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     );
   }
 
+  const activeSelectableStores = (resolutionState.data?.availableStores || []).filter(
+    (s) => s.status === "active"
+  );
+
+  const initPhase: InitPhase = !isLoaded
+    ? "loading_identity"
+    : isSwitching
+    ? "initializing_store"
+    : resolutionState.loading
+    ? "loading_memberships"
+    : resolutionState.errorCode === "STORE_NOT_ASSIGNED"
+    ? "no_active_memberships"
+    : resolutionState.error
+    ? "error"
+    : storeSelectionPrompt && activeSelectableStores.length > 1
+    ? "selecting_store"
+    : !convex
+    ? "initializing_store"
+    : "ready";
+
+  if (isSwitching) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
+          <p className="text-sm font-medium text-stone-700">Switching restaurant workspace...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // CRITICAL: Block ALL store-specific routes (including /onboarding and /dashboard)
+  // until the employee selects a store when multiple active memberships exist.
+  if (storeSelectionPrompt && activeSelectableStores.length > 1) {
+    return (
+      <StoreResolutionContext.Provider
+        value={{
+          activeOrganization: resolutionState.data?.organization || null,
+          availableStores: resolutionState.data?.availableStores || [],
+          switchStore,
+          openStoreSelector: () => setStoreSelectionPrompt(true),
+          isSwitching,
+          initPhase,
+        }}
+      >
+        <StoreSelectorModal
+          stores={activeSelectableStores}
+          currentOrgId={resolutionState.data?.organization?.id}
+          onSelect={async (orgId) => {
+            if (typeof window !== "undefined" && userId) {
+              sessionStorage.setItem(`prest_session_store_chosen_${userId}`, orgId);
+              localStorage.setItem(`prest_active_store_${userId}`, orgId);
+            }
+            setStoreSelectionPrompt(false);
+            if (resolutionState.data?.organization?.id === orgId) {
+              if (typeof window !== "undefined") {
+                window.location.href = "/";
+              }
+            } else {
+              await switchStore(orgId);
+            }
+          }}
+          isSwitching={isSwitching}
+        />
+      </StoreResolutionContext.Provider>
+    );
+  }
+
+  if (!convex) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#141010] border-t-transparent" />
+          <p className="text-sm font-medium text-stone-600">Initializing store database...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-      <StoreSessionGuard>
-        {children}
-      </StoreSessionGuard>
-    </ConvexProviderWithClerk>
+    <StoreResolutionContext.Provider
+      value={{
+        activeOrganization: resolutionState.data?.organization || null,
+        availableStores: resolutionState.data?.availableStores || [],
+        switchStore,
+        openStoreSelector: () => setStoreSelectionPrompt(true),
+        isSwitching,
+        initPhase,
+      }}
+    >
+      <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+        <StoreSessionGuard
+          hasResolvedStore={Boolean(resolutionState.data?.organization)}
+          isPendingMasterInvite={resolutionState.data?.user?.status === "invited"}
+        >
+          {children}
+        </StoreSessionGuard>
+      </ConvexProviderWithClerk>
+    </StoreResolutionContext.Provider>
   );
 }
 

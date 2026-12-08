@@ -1,6 +1,18 @@
 import { mutation, query, MutationCtx, QueryCtx } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
+import { requirePermission } from "./rbac";
+import type { CrudAction } from "../lib/rbac";
+
+async function enforceInventoryPermission(
+  ctx: QueryCtx | MutationCtx,
+  action: CrudAction,
+  organizationId?: Id<"organizations">
+) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return;
+  await requirePermission(ctx, "inventory", action, organizationId);
+}
 
 // ==========================================
 // 0. UNIT CONVERSION CONSTANTS & ENGINE
@@ -96,6 +108,7 @@ export const createSupplier = mutation({
     state: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await enforceInventoryPermission(ctx, "create", args.organizationId);
     const now = Date.now();
     const id = await ctx.db.insert("suppliers", {
       organizationId: args.organizationId,
@@ -319,6 +332,7 @@ export const createInventoryItem = mutation({
     supplierIds: v.optional(v.array(v.id("suppliers"))),
   },
   handler: async (ctx, args) => {
+    await enforceInventoryPermission(ctx, "create", args.organizationId);
     const now = Date.now();
     const availableStock = args.initialStock ?? 0;
 
@@ -374,6 +388,7 @@ export const updateInventoryItem = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item) throw new Error("Inventory item not found");
+    await enforceInventoryPermission(ctx, "update", item.organizationId);
 
     const patch: any = { updatedAt: Date.now() };
     if (args.name !== undefined) patch.name = args.name;
@@ -401,6 +416,8 @@ export const deleteInventoryItem = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item) throw new Error("Inventory item not found");
+    await enforceInventoryPermission(ctx, "update", item.organizationId);
+    await enforceInventoryPermission(ctx, "delete", item.organizationId);
 
     // Remove linked recipes
     const recipes = await ctx.db
@@ -419,6 +436,7 @@ export const deleteInventoryItem = mutation({
 export const listInventoryItems = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
+    await enforceInventoryPermission(ctx, "read", args.organizationId);
     const items = await ctx.db
       .query("inventoryItems")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -435,6 +453,7 @@ export const listInventoryItems = query({
 export const getLowStockItems = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
+    await enforceInventoryPermission(ctx, "read", args.organizationId);
     const items = await ctx.db
       .query("inventoryItems")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -1366,6 +1385,7 @@ export const listPurchaseOrders = query({
   },
   handler: async (ctx, args) => {
     if (!args.organizationId) return [];
+    await enforceInventoryPermission(ctx, "read", args.organizationId);
     const allPOs = await ctx.db
       .query("purchaseOrders")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId!))
@@ -1705,6 +1725,7 @@ export const logDeadStock = mutation({
 export const listDeadStock = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
+    await enforceInventoryPermission(ctx, "read", args.organizationId);
     const all = await ctx.db
       .query("inventoryItemStocks")
       .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
@@ -2034,6 +2055,27 @@ export const getItemStockHistory = query({
   },
 });
 
+async function resolveActiveItemRecipeAssignment(
+  ctx: MutationCtx | QueryCtx,
+  itemId: Id<"items">
+) {
+  const itemAssignments = await ctx.db
+    .query("recipeAssignments")
+    .withIndex("by_target_item", (q) => q.eq("targetItemId", itemId))
+    .collect();
+
+  if (itemAssignments.length === 0) return null;
+  if (itemAssignments.length === 1) return itemAssignments[0];
+
+  itemAssignments.sort((a, b) => {
+    const aIsDedicated = String(a.sourceRecipeItemId) !== String(a.targetItemId) ? 1 : 0;
+    const bIsDedicated = String(b.sourceRecipeItemId) !== String(b.targetItemId) ? 1 : 0;
+    if (aIsDedicated !== bIsDedicated) return bIsDedicated - aIsDedicated;
+    return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+  });
+  return itemAssignments[0];
+}
+
 /**
  * Validates that all required ingredients for the given items are in stock,
  * unless allowNegativeStock is explicitly true for that ingredient.
@@ -2058,23 +2100,7 @@ export async function checkInventoryAvailabilityForItems(
     if (!oi.quantity || oi.quantity <= 0) continue;
 
     // 1. Menu Item assigned master recipes (via explicit recipeAssignments only)
-    const itemAssignments = await ctx.db
-      .query("recipeAssignments")
-      .withIndex("by_target_item", (q) => q.eq("targetItemId", oi.itemId))
-      .collect();
-
-    let activeAssignment = null;
-    if (itemAssignments.length === 1) {
-      activeAssignment = itemAssignments[0];
-    } else if (itemAssignments.length > 1) {
-      itemAssignments.sort((a, b) => {
-        const aIsDedicated = String(a.sourceRecipeItemId) !== String(a.targetItemId) ? 1 : 0;
-        const bIsDedicated = String(b.sourceRecipeItemId) !== String(b.targetItemId) ? 1 : 0;
-        if (aIsDedicated !== bIsDedicated) return bIsDedicated - aIsDedicated;
-        return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
-      });
-      activeAssignment = itemAssignments[0];
-    }
+    const activeAssignment = await resolveActiveItemRecipeAssignment(ctx, oi.itemId);
 
     if (activeAssignment) {
       const masterRecipes = await ctx.db
@@ -2185,6 +2211,38 @@ export async function validateInventoryAvailabilityForItems(
     throw new ConvexError(err);
   }
 }
+
+/**
+ * Validates a cashier item selection before adding/updating it in the cart
+ * using the exact same availability check as order settlement.
+ */
+export const validateCashierItemSelection = query({
+  args: {
+    organizationId: v.id("organizations"),
+    items: v.array(
+      v.object({
+        itemId: v.id("items"),
+        quantity: v.number(),
+        customizations: v.optional(v.array(v.any())),
+      })
+    ),
+  },
+  handler: async (ctx, args) => {
+    const stockError = await checkInventoryAvailabilityForItems(
+      ctx,
+      args.items,
+      args.organizationId
+    );
+    if (stockError) {
+      return {
+        valid: false as const,
+        error: stockError,
+      };
+    }
+
+    return { valid: true as const };
+  },
+});
 
 export async function deductInventoryForOrderInternal(
   ctx: MutationCtx,

@@ -2,6 +2,7 @@ import { mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireAuth, resolveStoreOrganization, getCallerMembership, requireMember } from "./organizationUsers";
+import { requirePermission } from "./rbac";
 
 // ----------------------------------------------------
 // AUTHORIZATION HELPERS
@@ -138,7 +139,7 @@ export const list = query({
     queueNumber: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireMember(ctx);
+    await requirePermission(ctx, "queue", "read");
 
     let items = await ctx.db.query("organizationQueues").collect();
 
@@ -203,7 +204,7 @@ export const list = query({
 export const get = query({
   args: { id: v.id("organizationQueues") },
   handler: async (ctx, args) => {
-    await requireMember(ctx);
+    await requirePermission(ctx, "queue", "read");
 
     const queue = await ctx.db.get(args.id);
     if (!queue || queue.deletedAt !== undefined) {
@@ -320,7 +321,7 @@ export const create = mutation({
     userId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { identity } = await requireAdminOrCashier(ctx);
+    const { identity } = await requirePermission(ctx, "queue", "create");
 
     // 1. Verify Queue Off Restrictions for Date
     const existingDateQueues = await ctx.db
@@ -440,7 +441,7 @@ export const update = mutation({
     tableId: v.optional(v.id("organizationTables")),
   },
   handler: async (ctx, args) => {
-    const { identity } = await requireAdminOrCashier(ctx);
+    const { identity } = await requirePermission(ctx, "queue", "update");
 
     const queue = await ctx.db.get(args.id);
     if (!queue || queue.deletedAt !== undefined) {
@@ -499,7 +500,7 @@ export const assignTable = mutation({
     layoutId: v.optional(v.id("organizationLayouts")),
   },
   handler: async (ctx, args) => {
-    const { identity } = await requireAdminOrCashier(ctx);
+    const { identity } = await requirePermission(ctx, "queue", "update");
 
     const queue = await ctx.db.get(args.id);
     if (!queue || queue.deletedAt !== undefined) {
@@ -542,7 +543,7 @@ export const assignTable = mutation({
 export const remove = mutation({
   args: { id: v.id("organizationQueues") },
   handler: async (ctx, args) => {
-    const { identity } = await requireAdminOrCashier(ctx);
+    const { identity } = await requirePermission(ctx, "queue", "delete");
 
     const queue = await ctx.db.get(args.id);
     if (!queue || queue.deletedAt !== undefined) {

@@ -29,6 +29,7 @@ import {
   PorterQuoteRequest,
   PorterCreateOrderPayload,
 } from "./deliveryProvider";
+import { logFromAction, captureActionException } from "./telemetry";
 
 // ----------------------------------------------------
 // AUTHORIZATION HELPERS
@@ -425,19 +426,37 @@ export const fetchDeliveryQuote = action({
     }),
   },
   handler: async (ctx, args) => {
-    const quoteReq: PorterQuoteRequest = {
-      pickup: args.pickup,
-      drop: args.drop,
-      customer: {
-        name: args.customer.name,
-        mobile: {
-          country_code: (args.customer.countryCode || "91").replace("+", ""),
-          number: args.customer.phone,
+    try {
+      const quoteReq: PorterQuoteRequest = {
+        pickup: args.pickup,
+        drop: args.drop,
+        customer: {
+          name: args.customer.name,
+          mobile: {
+            country_code: (args.customer.countryCode || "91").replace("+", ""),
+            number: args.customer.phone,
+          },
         },
-      },
-    };
+      };
 
-    return await requestPorterQuote(quoteReq);
+      const result = await requestPorterQuote(quoteReq);
+      await logFromAction({
+        severityText: "INFO",
+        operation: "fetchDeliveryQuote",
+        functionName: "orderDelivers:fetchDeliveryQuote",
+        message: "Fetched Porter delivery quote successfully",
+        attributes: {
+          hasQuote: Boolean(result),
+        },
+      });
+      return result;
+    } catch (err) {
+      await captureActionException(err, {
+        operation: "fetchDeliveryQuote",
+        functionName: "orderDelivers:fetchDeliveryQuote",
+      });
+      throw err;
+    }
   },
 });
 
@@ -545,8 +564,27 @@ export const createPorterDispatch = action({
         apiResponseSnapshot: sanitizedRes,
       });
 
+      await logFromAction({
+        severityText: "INFO",
+        operation: "createPorterDispatch",
+        functionName: "orderDelivers:createPorterDispatch",
+        message: "Porter dispatch order created successfully",
+        attributes: {
+          deliveryId: args.deliveryId,
+          providerOrderId: response.order_id || "",
+        },
+      });
+
       return { success: true, data: response };
     } catch (err: any) {
+      await captureActionException(err, {
+        operation: "createPorterDispatch",
+        functionName: "orderDelivers:createPorterDispatch",
+        attributes: {
+          deliveryId: args.deliveryId,
+        },
+      });
+
       await ctx.runMutation(internal.orderDelivers.finalizePorterDispatchFailure, {
         deliveryId: args.deliveryId,
         failureReason: err?.message || "Porter order dispatch failed.",

@@ -80,6 +80,8 @@ export default defineSchema({
     receiptPrintCount: v.number(),
     menuBasedPrintToken: v.boolean(),
     showQrCode: v.boolean(),
+    autoCutPaper: v.optional(v.boolean()),
+    popCashDrawer: v.optional(v.boolean()),
 
     // Branding Configuration
     primaryColor: v.optional(v.string()),
@@ -154,6 +156,7 @@ export default defineSchema({
     chargebeeCustomerId: v.optional(v.string()),
     whatsappIntegration: v.boolean(),
     prestWhatsappIntegration: v.boolean(),
+    activePaymentGateway: v.optional(v.string()),
     whatsappPhoneNumber: v.optional(v.string()),
     whatsappAccessToken: v.optional(v.string()),
 
@@ -161,6 +164,20 @@ export default defineSchema({
     ownerClerkId: v.optional(v.string()),
     provisioningToken: v.optional(v.string()),
     timestamp: v.optional(v.number()),
+
+    // Onboarding State & Attributes
+    onboardingCompleted: v.optional(v.boolean()),
+    onboardingStep: v.optional(v.number()),
+    onboardingCompletedAt: v.optional(v.number()),
+    businessType: v.optional(v.string()), // "fsg" | "qsr" | "fc" | "cafe" | "bakery" | "bar" | "truck" | "ghost" | "other"
+    locationsCount: v.optional(v.string()), // "one" | "multiple"
+    floorModel: v.optional(v.string()), // "table" | "counter" | "hybrid"
+    deliveryFleetType: v.optional(v.string()), // "inhouse" | "thirdparty" | "blended"
+    operatingHoursTemplate: v.optional(v.string()), // "standard" | "custom" | "later"
+    suiteUnit: v.optional(v.string()),
+    language: v.optional(v.string()),
+    onboardingDismissedBanner: v.optional(v.boolean()),
+    onboardingChecklist: v.optional(v.array(v.number())),
   })
     .index("by_legacy_id", ["legacyId"])
     .index("by_slug", ["slug"]),
@@ -223,6 +240,11 @@ export default defineSchema({
     avatarUrl: v.optional(v.string()),
     userType: v.array(v.string()),
     userPermission: v.optional(v.any()),
+    primaryDesignation: v.optional(v.string()),
+    enabledModules: v.optional(v.array(v.string())),
+    isUnrestrictedAdmin: v.optional(v.boolean()),
+    permissionVersion: v.optional(v.number()),
+    permissionsUpdatedAt: v.optional(v.number()),
     status: v.optional(v.string()), // "invited" | "active" | "inactive" | "suspended"
     createdAt: v.optional(v.number()),
     updatedAt: v.number(),
@@ -1132,6 +1154,10 @@ postpaidOrderRequests: defineTable({
     deliveryCharge: v.optional(v.number()),
     totalAmount: v.number(),
 
+    // Historical Currency Integrity Snapshot
+    currency: v.optional(v.string()),
+    currencySymbol: v.optional(v.string()),
+
     // Delivery Address Details
     userAddressId: v.optional(v.id("userAddresses")),
     deliveryAddress: v.optional(
@@ -1218,7 +1244,8 @@ postpaidOrderRequests: defineTable({
     .index("by_order", ["orderId"])
     .index("by_org", ["organizationId"])
     .index("by_station", ["stationId"])
-    .index("by_org_station", ["organizationId", "stationId"]),
+    .index("by_org_station", ["organizationId", "stationId"])
+    .index("by_created_at", ["organizationId", "createdAt"]),
 
   orderActivities: defineTable({
     legacyId: v.optional(v.string()),
@@ -1248,9 +1275,14 @@ postpaidOrderRequests: defineTable({
     amount: v.number(),
     payAmount: v.optional(v.number()),
     refundAmount: v.optional(v.number()),
+    currency: v.optional(v.string()),
+    currencySymbol: v.optional(v.string()),
     transactionReference: v.optional(v.string()),
     createdAt: v.number(),
-  }).index("by_order", ["orderId"]),
+  })
+    .index("by_order", ["orderId"])
+    .index("by_org", ["organizationId"])
+    .index("by_org_created_at", ["organizationId", "createdAt"]),
 
   // Inventory, Suppliers, Recipes & Purchase Orders Domain Entities
   suppliers: defineTable({
@@ -1572,6 +1604,14 @@ postpaidOrderRequests: defineTable({
         lessThanOrEqualTo: v.optional(v.number()),
       })
     ),
+    ratingDisplayMode: v.optional(
+      v.union(v.literal("stars"), v.literal("numeric"))
+    ),
+    lowLabel: v.optional(v.string()),
+    highLabel: v.optional(v.string()),
+    frequency: v.optional(
+      v.union(v.literal("once_per_order"), v.literal("per_order_item"))
+    ),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -1586,6 +1626,9 @@ postpaidOrderRequests: defineTable({
     customerId: v.optional(v.string()),
     published: v.boolean(),
     submittedAt: v.optional(v.number()),
+    flaggedForMeeting: v.optional(v.boolean()),
+    overallRating: v.optional(v.number()),
+    source: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -1600,6 +1643,8 @@ postpaidOrderRequests: defineTable({
     legacyId: v.optional(v.string()),
     attemptId: v.id("surveyAttempts"),
     questionId: v.id("surveyQuestions"),
+    orderItemId: v.optional(v.string()),
+    orderItemName: v.optional(v.string()),
     answerText: v.optional(v.string()),
     selectedOptions: v.optional(v.array(v.string())),
     numericValue: v.optional(v.number()),
@@ -1683,5 +1728,1192 @@ postpaidOrderRequests: defineTable({
     updatedAt: v.number(),
   })
     .index("by_org_terminal", ["organizationId", "terminalId"]),
+
+  // ==========================================
+  // MODULAR WIDGET-DRIVEN DASHBOARD DOMAIN
+  // ==========================================
+
+  dashboards: defineTable({
+    organizationId: v.id("organizations"),
+    userId: v.string(), // Clerk subject ID, or "system" / "store_default"
+    name: v.string(),
+    description: v.optional(v.string()),
+    scope: v.union(
+      v.literal("user"),
+      v.literal("store_default"),
+      v.literal("template")
+    ),
+    templateKey: v.optional(v.string()), // e.g. "executive_dinner_peak", "breakfast_buffet_bakery", etc.
+    revision: v.number(), // Optimistic concurrency tracking
+    isDefault: v.optional(v.boolean()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    deletedAt: v.optional(v.number()),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_user", ["organizationId", "userId"])
+    .index("by_org_scope", ["organizationId", "scope"])
+    .index("by_org_template", ["organizationId", "templateKey"]),
+
+  dashboardPlacements: defineTable({
+    organizationId: v.id("organizations"),
+    dashboardId: v.id("dashboards"),
+    widgetId: v.string(),
+    gridRow: v.number(),
+    gridCol: v.number(), // 0 to 11 in a 12-col grid
+    width: v.number(), // Col span (e.g. 4, 6, 8, 12)
+    height: v.number(), // Row span / height units
+    displayOrder: v.number(),
+    isEnabled: v.boolean(),
+    configuration: v.optional(v.any()),
+    configurationVersion: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_dashboard", ["dashboardId"])
+    .index("by_dashboard_widget", ["dashboardId", "widgetId"])
+    .index("by_org", ["organizationId"]),
+
+  dashboardDrafts: defineTable({
+    organizationId: v.id("organizations"),
+    dashboardId: v.id("dashboards"),
+    userId: v.string(),
+    baseRevision: v.number(),
+    placements: v.array(
+      v.object({
+        widgetId: v.string(),
+        gridRow: v.number(),
+        gridCol: v.number(),
+        width: v.number(),
+        height: v.number(),
+        displayOrder: v.number(),
+        isEnabled: v.boolean(),
+        configuration: v.optional(v.any()),
+        configurationVersion: v.number(),
+      })
+    ),
+    updatedAt: v.number(),
+  })
+    .index("by_org_user_dashboard", ["organizationId", "userId", "dashboardId"])
+    .index("by_dashboard", ["dashboardId"]),
+
+  dashboardPreferences: defineTable({
+    organizationId: v.id("organizations"),
+    userId: v.string(),
+    activeDashboardId: v.optional(v.id("dashboards")),
+    autoAlign: v.optional(v.boolean()),
+    gridResolution: v.optional(v.string()), // e.g. "1440px Fluid", "Compact 1200px"
+    selectedTemplateKey: v.optional(v.string()),
+    updatedAt: v.number(),
+  })
+    .index("by_org_user", ["organizationId", "userId"]),
+
+  // -------------------------------------------------------------------------
+  // Marketplace Domain Tables
+  // -------------------------------------------------------------------------
+  marketplaceListings: defineTable({
+    slug: v.string(),
+    title: v.string(),
+    subtitle: v.string(),
+    vendor: v.string(),
+    category: v.string(),
+    description: v.string(),
+    badge: v.optional(v.string()),
+    iconName: v.string(),
+    rating: v.optional(v.string()),
+    version: v.optional(v.string()),
+    statusText: v.string(),
+    statusType: v.string(),
+    priceText: v.string(),
+    priceAmount: v.number(),
+    isOneTime: v.optional(v.boolean()),
+    actionText: v.string(),
+    actionType: v.string(),
+    practicalFeatures: v.optional(
+      v.array(
+        v.object({
+          icon: v.string(),
+          title: v.string(),
+          description: v.string(),
+        })
+      )
+    ),
+    prerequisites: v.optional(
+      v.array(
+        v.object({
+          icon: v.string(),
+          title: v.string(),
+          detail: v.string(),
+        })
+      )
+    ),
+    permissions: v.optional(v.array(v.string())),
+    terms: v.optional(
+      v.object({
+        licenseType: v.string(),
+        platformSurcharge: v.string(),
+        taxes: v.string(),
+      })
+    ),
+    isPublished: v.boolean(),
+    displayOrder: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_slug", ["slug"])
+    .index("by_category", ["category"])
+    .index("by_published", ["isPublished"])
+    .index("by_display_order", ["displayOrder"]),
+
+  marketplaceInstallations: defineTable({
+    organizationId: v.id("organizations"),
+    listingId: v.id("marketplaceListings"),
+    appSlug: v.string(),
+    status: v.string(), // "installed" | "live" | "attention" | "uninstalled"
+    statusText: v.optional(v.string()),
+    actionType: v.optional(v.string()),
+    isPaid: v.boolean(),
+    licenseType: v.string(), // "one_time" | "subscription" | "free"
+    purchasedAt: v.optional(v.number()),
+    installedAt: v.number(),
+    uninstalledAt: v.optional(v.number()),
+    installedByUserId: v.string(),
+    configuration: v.optional(v.any()),
+    lastSyncedAt: v.optional(v.number()),
+    errorMessage: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_app", ["organizationId", "appSlug"])
+    .index("by_org_and_listing", ["organizationId", "listingId"])
+    .index("by_status", ["organizationId", "status"]),
+
+  marketplaceWallets: defineTable({
+    organizationId: v.id("organizations"),
+    balance: v.number(),
+    escrowId: v.string(),
+    currency: v.string(),
+    autoTopupEnabled: v.boolean(),
+    autoTopupThreshold: v.number(),
+    autoTopupAmount: v.number(),
+    status: v.string(), // "active" | "suspended" | "locked"
+    lastTopupAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"]),
+
+  marketplaceTransactions: defineTable({
+    organizationId: v.id("organizations"),
+    walletId: v.id("marketplaceWallets"),
+    code: v.string(), // e.g. "TXN-994820"
+    type: v.string(), // "topup" | "purchase" | "subscription" | "refund"
+    typeLabel: v.string(),
+    amount: v.number(), // positive for credit, negative for debit
+    balanceBefore: v.number(),
+    balanceAfter: v.number(),
+    description: v.string(),
+    detail: v.optional(v.string()),
+    status: v.string(), // "confirmed" | "pending" | "failed"
+    statusLabel: v.string(),
+    actionText: v.string(),
+    appSlug: v.optional(v.string()),
+    paymentMethod: v.optional(v.string()),
+    idempotencyKey: v.optional(v.string()),
+    razorpayOrderId: v.optional(v.string()),
+    razorpayPaymentId: v.optional(v.string()),
+    razorpaySignature: v.optional(v.string()),
+    initiatedByUserId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_wallet", ["walletId"])
+    .index("by_org_and_type", ["organizationId", "type"])
+    .index("by_org_and_code", ["organizationId", "code"])
+    .index("by_idempotency", ["organizationId", "idempotencyKey"])
+    .index("by_razorpay_order_id", ["organizationId", "razorpayOrderId"])
+    .index("by_razorpay_payment_id", ["organizationId", "razorpayPaymentId"])
+    .index("by_created_at", ["organizationId", "createdAt"]),
+
+  // =========================================================================
+  // POLYMORPHIC PAYMENT GATEWAYS DOMAIN (Razorpay, Stripe, PayPal, etc.)
+  // Shared normalized data model supporting multiple payment providers
+  // =========================================================================
+
+  payment_gateway_connections: defineTable({
+    organizationId: v.id("organizations"),
+    provider: v.string(), // "razorpay" | "stripe" | "paypal"
+    connectionType: v.union(v.literal("api_key"), v.literal("oauth")),
+    providerAccountId: v.optional(v.string()), // Merchant ID or account identifier
+    merchantName: v.optional(v.string()),
+    accountMode: v.union(v.literal("test"), v.literal("live")),
+    status: v.union(
+      v.literal("pending"),
+      v.literal("connected"),
+      v.literal("needs_attention"),
+      v.literal("disconnected"),
+      v.literal("error")
+    ),
+    encryptedCredentials: v.optional(v.string()), // AES-256-GCM authenticated payload
+    encryptionKeyVersion: v.optional(v.number()),
+    credentialsUpdatedAt: v.optional(v.number()),
+    connectedAt: v.optional(v.number()),
+    disconnectedAt: v.optional(v.number()),
+    lastVerifiedAt: v.optional(v.number()),
+    lastSyncAt: v.optional(v.number()),
+    lastErrorCode: v.optional(v.string()),
+    lastErrorMessage: v.optional(v.string()),
+    isDefault: v.boolean(),
+    metadata: v.optional(v.any()), // Non-sensitive provider metadata
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_provider", ["provider"])
+    .index("by_org_and_provider", ["organizationId", "provider"])
+    .index("by_status", ["status"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_provider_account", ["providerAccountId"])
+    .index("by_org_provider_account", ["organizationId", "provider", "providerAccountId"]),
+
+  payment_transactions: defineTable({
+    organizationId: v.id("organizations"),
+    connectionId: v.id("payment_gateway_connections"),
+    provider: v.string(),
+    providerPaymentId: v.string(), // e.g. "pay_29QQoUBi66xm2f"
+    providerOrderId: v.optional(v.string()),
+    internalOrderId: v.optional(v.id("orders")),
+    customerId: v.optional(v.id("customers")),
+    customerName: v.optional(v.string()),
+    customerEmail: v.optional(v.string()),
+    customerPhone: v.optional(v.string()),
+    amountMinor: v.number(), // Integer minor currency units (paise / cents)
+    currency: v.string(), // ISO 4217 code (e.g. "INR", "USD")
+    paymentMethod: v.string(), // "upi" | "card" | "netbanking" | "wallet" | "emi"
+    status: v.union(
+      v.literal("created"),
+      v.literal("authorized"),
+      v.literal("captured"),
+      v.literal("failed"),
+      v.literal("pending"),
+      v.literal("refunded"),
+      v.literal("partially_refunded"),
+      v.literal("cancelled")
+    ),
+    providerStatus: v.string(), // Raw provider status (e.g. "captured", "succeeded")
+    paidAt: v.optional(v.number()),
+    failedAt: v.optional(v.number()),
+    errorCode: v.optional(v.string()),
+    errorMessage: v.optional(v.string()),
+    refundedAmountMinor: v.optional(v.number()),
+    source: v.optional(v.string()), // "prest_checkout" | "webhook" | "sync" | "diagnostic_test_ping" | "provider_test"
+    environment: v.optional(v.string()), // "test" | "live"
+    transactionType: v.optional(v.string()), // "customer_payment" | "diagnostic" | "webhook_health_check" | "provider_test" | "unlinked_reconciliation"
+    reconciliationStatus: v.optional(v.string()), // "linked" | "unlinked" | "reconciled" | "excluded"
+    providerMethodDetails: v.optional(v.any()), // Raw provider payment instrument details (bank, vpa, card brand/last4, etc.)
+    metadata: v.optional(v.any()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_connection", ["connectionId"])
+    .index("by_provider", ["provider"])
+    .index("by_provider_payment_id", ["providerPaymentId"])
+    .index("by_provider_order_id", ["providerOrderId"])
+    .index("by_internal_order", ["internalOrderId"])
+    .index("by_customer", ["customerId"])
+    .index("by_status", ["status"])
+    .index("by_paid_at", ["paidAt"])
+    .index("by_created_at", ["createdAt"])
+    .index("by_connection_and_provider_payment", ["connectionId", "providerPaymentId"])
+    .index("by_provider_and_payment_id", ["provider", "providerPaymentId"])
+    .index("by_org_and_created_at", ["organizationId", "createdAt"])
+    .index("by_connection_and_created_at", ["connectionId", "createdAt"])
+    .index("by_connection_and_status", ["connectionId", "status"]),
+
+  payment_refunds: defineTable({
+    organizationId: v.id("organizations"),
+    connectionId: v.id("payment_gateway_connections"),
+    transactionId: v.optional(v.id("payment_transactions")),
+    provider: v.string(),
+    providerRefundId: v.string(),
+    providerPaymentId: v.string(),
+    amountMinor: v.number(), // Integer minor units
+    currency: v.string(), // ISO 4217
+    reason: v.optional(v.string()),
+    speed: v.optional(v.string()),
+    status: v.union(
+      v.literal("pending"),
+      v.literal("processed"),
+      v.literal("failed"),
+      v.literal("cancelled")
+    ),
+    providerStatus: v.string(),
+    initiatedAt: v.number(),
+    processedAt: v.optional(v.number()),
+    errorCode: v.optional(v.string()),
+    errorMessage: v.optional(v.string()),
+    metadata: v.optional(v.any()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_connection", ["connectionId"])
+    .index("by_provider", ["provider"])
+    .index("by_provider_refund_id", ["providerRefundId"])
+    .index("by_transaction", ["transactionId"])
+    .index("by_provider_payment_id", ["providerPaymentId"])
+    .index("by_status", ["status"])
+    .index("by_connection_and_provider_refund", ["connectionId", "providerRefundId"])
+    .index("by_org_and_initiated_at", ["organizationId", "initiatedAt"])
+    .index("by_connection_and_initiated_at", ["connectionId", "initiatedAt"])
+    .index("by_connection_and_status", ["connectionId", "status"]),
+
+  payment_settlements: defineTable({
+    organizationId: v.id("organizations"),
+    connectionId: v.id("payment_gateway_connections"),
+    provider: v.string(),
+    providerSettlementId: v.string(),
+    amountMinor: v.number(), // Gross amount in minor units
+    currency: v.string(), // ISO 4217
+    feesMinor: v.optional(v.number()),
+    taxMinor: v.optional(v.number()),
+    netAmountMinor: v.number(), // Net payout in minor units
+    status: v.union(
+      v.literal("pending"),
+      v.literal("processed"),
+      v.literal("failed"),
+      v.literal("partially_processed")
+    ),
+    providerStatus: v.string(),
+    settlementDate: v.number(),
+    utrOrReference: v.optional(v.string()),
+    metadata: v.optional(v.any()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_connection", ["connectionId"])
+    .index("by_provider", ["provider"])
+    .index("by_provider_settlement_id", ["providerSettlementId"])
+    .index("by_settlement_date", ["settlementDate"])
+    .index("by_status", ["status"])
+    .index("by_connection_and_provider_settlement", ["connectionId", "providerSettlementId"])
+    .index("by_connection_and_settlement_date", ["connectionId", "settlementDate"])
+    .index("by_connection_and_status", ["connectionId", "status"]),
+
+  payment_webhook_events: defineTable({
+    organizationId: v.id("organizations"),
+    connectionId: v.optional(v.id("payment_gateway_connections")),
+    provider: v.string(),
+    providerEventId: v.string(),
+    eventType: v.string(),
+    eventCategory: v.optional(v.string()),
+    payload: v.string(), // Sanitized JSON string
+    signatureVerified: v.boolean(),
+    processingStatus: v.union(
+      v.literal("received"),
+      v.literal("verified"),
+      v.literal("processing"),
+      v.literal("processed"),
+      v.literal("failed"),
+      v.literal("ignored")
+    ),
+    attemptCount: v.number(),
+    receivedAt: v.number(),
+    processedAt: v.optional(v.number()),
+    lastError: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_connection", ["connectionId"])
+    .index("by_provider", ["provider"])
+    .index("by_provider_event_id", ["providerEventId"])
+    .index("by_provider_and_event_id", ["provider", "providerEventId"])
+    .index("by_event_type", ["eventType"])
+    .index("by_processing_status", ["processingStatus"])
+    .index("by_org_and_status", ["organizationId", "processingStatus"])
+    .index("by_received_at", ["receivedAt"]),
+
+  payment_sync_runs: defineTable({
+    organizationId: v.id("organizations"),
+    connectionId: v.id("payment_gateway_connections"),
+    provider: v.string(),
+    resourceType: v.union(
+      v.literal("transactions"),
+      v.literal("refunds"),
+      v.literal("settlements")
+    ),
+    syncType: v.union(
+      v.literal("initial"),
+      v.literal("incremental"),
+      v.literal("manual"),
+      v.literal("scheduled")
+    ),
+    status: v.union(
+      v.literal("pending"),
+      v.literal("running"),
+      v.literal("completed"),
+      v.literal("partial"),
+      v.literal("failed")
+    ),
+    startedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    recordsFetched: v.number(),
+    recordsCreated: v.number(),
+    recordsUpdated: v.number(),
+    recordsSkipped: v.number(),
+    errorCount: v.number(),
+    lastError: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_connection", ["connectionId"])
+    .index("by_provider", ["provider"])
+    .index("by_resource_type", ["resourceType"])
+    .index("by_status", ["status"])
+    .index("by_started_at", ["startedAt"])
+    .index("by_connection_and_resource", ["connectionId", "resourceType"]),
+
+  payment_sync_cursors: defineTable({
+    organizationId: v.id("organizations"),
+    connectionId: v.id("payment_gateway_connections"),
+    provider: v.string(),
+    resourceType: v.union(
+      v.literal("transactions"),
+      v.literal("refunds"),
+      v.literal("settlements")
+    ),
+    cursor: v.optional(v.string()),
+    lastSuccessfulSyncAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_connection", ["connectionId"])
+    .index("by_provider", ["provider"])
+    .index("by_resource_type", ["resourceType"])
+    .index("by_connection_and_resource", ["connectionId", "resourceType"]),
+
+  // =========================================================================
+  // LOYALTY & REWARDS DOMAIN
+  // =========================================================================
+  loyalty_programs: defineTable({
+    organizationId: v.id("organizations"),
+    programName: v.string(),
+    currencyName: v.string(),
+    earnRateRupees: v.number(),
+    earnPoints: v.number(),
+    redeemRatePoints: v.number(),
+    redeemValueRupees: v.number(),
+    firstOrderBonus: v.optional(v.number()),
+    birthdayBonus: v.optional(v.number()),
+    specialDayMultiplier: v.optional(v.number()),
+    maxDiscountPercent: v.optional(v.number()),
+    pointsExpiryDays: v.optional(v.number()),
+    setupMode: v.union(v.literal("pending_setup"), v.literal("configured"), v.literal("deferred")),
+    status: v.union(v.literal("draft"), v.literal("active"), v.literal("disabled")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["status"]),
+
+  // =========================================================================
+  // VOUCHERS & GIFT CARDS MODULE DOMAIN (Subtask 01)
+  // Omnichannel Organization-Scoped Voucher & Gift Card Engine
+  // =========================================================================
+
+  voucherModuleSettings: defineTable({
+    organizationId: v.id("organizations"),
+    status: v.union(
+      v.literal("uninstalled"),
+      v.literal("purchase_pending"),
+      v.literal("active"),
+      v.literal("suspended")
+    ),
+    defaultCurrency: v.string(),
+    defaultCurrencySymbol: v.string(),
+    enabledFunctionality: v.object({
+      gifting: v.boolean(),
+      promotionalBonus: v.boolean(),
+      partialRedemption: v.boolean(),
+      multiVoucherPerOrder: v.boolean(),
+    }),
+    defaultVoucherPreferences: v.optional(
+      v.object({
+        validityType: v.string(),
+        defaultValidityDays: v.number(),
+        allowGifting: v.boolean(),
+      })
+    ),
+    policyConfig: v.optional(
+      v.object({
+        validityUnit: v.string(),
+        allowCampaignOverrides: v.boolean(),
+        usageType: v.string(),
+        purchaseMode: v.string(),
+        redemptionTouchpoints: v.array(v.string()),
+        minBillRequirementPaise: v.number(),
+        maxPerOrderUsagePaise: v.number(),
+        allowStacking: v.boolean(),
+        allowMultipleVouchers: v.boolean(),
+        allowPartialRedemption: v.boolean(),
+        applicableOrderTypes: v.array(v.string()),
+        branchScope: v.string(),
+        selectedBranches: v.array(v.string()),
+        menuScope: v.string(),
+      })
+    ),
+    moduleIdentifier: v.string(), // "vouchers-gift-cards"
+    installationId: v.optional(v.id("marketplaceInstallations")),
+    purchaseReference: v.optional(v.string()),
+    billingReference: v.optional(v.string()),
+    activatedAt: v.optional(v.number()),
+    activatedByUserId: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["organizationId", "status"]),
+
+  loyalty_rules: defineTable({
+    organizationId: v.id("organizations"),
+    ruleName: v.string(),
+    description: v.optional(v.string()),
+    customerSegment: v.string(),
+    actionType: v.string(),
+    actionConfig: v.any(),
+    orderScope: v.any(),
+    conditions: v.optional(v.any()),
+    limits: v.optional(v.any()),
+    currentStep: v.number(),
+    status: v.union(v.literal("draft"), v.literal("active"), v.literal("scheduled"), v.literal("paused"), v.literal("archived")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_status", ["status"]),
+
+  loyalty_members: defineTable({
+    organizationId: v.id("organizations"),
+    phone: v.string(),
+    customerName: v.optional(v.string()),
+    currentBalance: v.number(),
+    totalEarned: v.number(),
+    totalRedeemed: v.number(),
+    tier: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_org", ["organizationId"]),
+
+  loyalty_ledger: defineTable({
+    organizationId: v.id("organizations"),
+    orderId: v.optional(v.id("orders")),
+    phone: v.string(),
+    type: v.union(v.literal("earn"), v.literal("burn"), v.literal("adjustment"), v.literal("bonus")),
+    points: v.number(),
+    currencyValue: v.optional(v.number()),
+    ruleId: v.optional(v.id("loyalty_rules")),
+    ruleName: v.optional(v.string()),
+    burnRewardId: v.optional(v.id("loyalty_burn_rewards")),
+    burnRewardTitle: v.optional(v.string()),
+    burnCategory: v.optional(v.string()),
+    burnVoucherId: v.optional(v.id("loyalty_burn_vouchers")),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
+    balanceAfter: v.number(),
+    notes: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_order", ["orderId"])
+    .index("by_org", ["organizationId"])
+    .index("by_burn_reward", ["burnRewardId"]),
+
+  loyalty_burn_rewards: defineTable({
+    organizationId: v.id("organizations"),
+    title: v.string(),
+    description: v.optional(v.string()),
+    badgeLabel: v.optional(v.string()),
+    passTheme: v.optional(
+      v.union(
+        v.literal("noir"),
+        v.literal("amber"),
+        v.literal("emerald"),
+        v.literal("navy")
+      )
+    ),
+    rewardCategory: v.union(
+      v.literal("item_redemption"),
+      v.literal("discount_reward")
+    ),
+    // Item Redemption fields (Screen 2)
+    itemSelectionMode: v.optional(
+      v.union(
+        v.literal("specific_item"),
+        v.literal("from_category"),
+        v.literal("multi_choice_bundle")
+      )
+    ),
+    selectedItemIds: v.optional(v.array(v.string())),
+    selectedCategoryNames: v.optional(v.array(v.string())),
+    bundlePickCount: v.optional(v.number()),
+    visualAssetSource: v.optional(
+      v.union(v.literal("pos_item_photo"), v.literal("custom_banner"))
+    ),
+    customAssetUrl: v.optional(v.string()),
+    // Discount Reward fields (Screens 3 & 4)
+    discountMode: v.optional(
+      v.union(v.literal("percentage"), v.literal("flat"))
+    ),
+    discountValue: v.optional(v.number()),
+    hasMaxCap: v.optional(v.boolean()),
+    maxDiscountCap: v.optional(v.number()),
+    minSpendAmount: v.optional(v.number()),
+    discountScope: v.optional(
+      v.union(v.literal("entire_folio"), v.literal("specific_categories"))
+    ),
+    eligibleCategories: v.optional(v.array(v.string())),
+    // Steps 2-6 & Screen 1 Cap/Schedule fields
+    pointsCost: v.optional(v.number()),
+    currentStep: v.number(),
+    status: v.union(
+      v.literal("draft"),
+      v.literal("active"),
+      v.literal("scheduled"),
+      v.literal("paused"),
+      v.literal("ended"),
+      v.literal("archived")
+    ),
+    unlimitedClaims: v.optional(v.boolean()),
+    maxTotalClaims: v.optional(v.number()),
+    resetCadence: v.optional(v.string()),
+    scheduledStartAt: v.optional(v.number()),
+    scheduledEndAt: v.optional(v.number()),
+    audienceSegment: v.optional(v.string()),
+    limits: v.optional(v.any()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    archivedAt: v.optional(v.number()),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_status", ["status"]),
+
+  loyalty_burn_vouchers: defineTable({
+    organizationId: v.id("organizations"),
+    rewardId: v.id("loyalty_burn_rewards"),
+    phone: v.string(),
+    customerName: v.optional(v.string()),
+    voucherCode: v.string(),
+    rewardTitle: v.string(),
+    rewardCategory: v.union(
+      v.literal("item_redemption"),
+      v.literal("discount_reward")
+    ),
+    pointsBurned: v.number(),
+    benefitSummary: v.optional(v.string()),
+    claimChannel: v.union(v.literal("qr"), v.literal("cashier")),
+    status: v.union(
+      v.literal("claimed"),
+      v.literal("redeemed"),
+      v.literal("expired"),
+      v.literal("cancelled")
+    ),
+    claimedAt: v.number(),
+    expiresAt: v.number(),
+    redeemedAt: v.optional(v.number()),
+    redeemedOrderId: v.optional(v.id("orders")),
+    redeemedChannel: v.optional(v.union(v.literal("qr"), v.literal("cashier"))),
+    otpVerificationId: v.optional(v.id("customerPhoneVerifications")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_phone", ["organizationId", "phone"])
+    .index("by_org_and_code", ["organizationId", "voucherCode"])
+    .index("by_reward", ["rewardId"])
+    .index("by_order", ["redeemedOrderId"]),
+
+  voucherOffers: defineTable({
+    organizationId: v.id("organizations"),
+    offerId: v.string(), // Unique human-readable business ID (e.g. "VO-1732525000-XYZ")
+    internalName: v.string(),
+    customerDisplayName: v.string(),
+    internalDescription: v.optional(v.string()),
+    customerDescription: v.optional(v.string()),
+    voucherImageUrl: v.optional(v.string()),
+    voucherImageAssetId: v.optional(v.id("organization_assets")),
+    voucherImageStorageId: v.optional(v.id("_storage")),
+    category: v.string(), // "promotional" | "seasonal" | "gift" | "loyalty" | "event" | "general"
+    status: v.union(
+      v.literal("draft"),
+      v.literal("scheduled"),
+      v.literal("active"),
+      v.literal("paused"),
+      v.literal("expired"),
+      v.literal("archived")
+    ),
+    currentPublishedVersion: v.optional(v.number()),
+    currentPublishedVersionId: v.optional(v.id("voucherOfferVersions")),
+    latestDraftVersion: v.number(),
+
+    // Financial Values (safe integers in minor units: paise, cents, fils)
+    purchasePrice: v.number(),
+    baseVoucherValue: v.number(),
+    bonusValue: v.number(),
+    totalVoucherValue: v.number(), // base + bonus (backend calculated & enforced)
+    currency: v.string(),
+
+    // Redemption Configuration
+    redemptionConfig: v.object({
+      partialRedemption: v.boolean(),
+      multipleRedemptions: v.boolean(),
+      minimumOrderValue: v.optional(v.number()),
+      minimumRedemptionAmount: v.optional(v.number()),
+      maximumRedemptionAmountPerOrder: v.optional(v.number()),
+      multipleVouchersPerOrder: v.boolean(),
+      allowWithOtherPromotions: v.boolean(),
+      allowWithCoupons: v.boolean(),
+      entireStoreEligible: v.boolean(),
+      applicableBranches: v.array(v.string()),
+      applicableSalesChannels: v.array(v.string()),
+      selectedCategoryIds: v.optional(v.array(v.id("categories"))),
+      selectedItemIds: v.optional(v.array(v.id("items"))),
+      excludedCategoryIds: v.optional(v.array(v.id("categories"))),
+      excludedItemIds: v.optional(v.array(v.id("items"))),
+    }),
+
+    // Validity and Purchase Limits
+    validityConfig: v.object({
+      offerStartDate: v.number(),
+      offerEndDate: v.optional(v.number()),
+      offerStartTime: v.optional(v.string()),
+      offerEndTime: v.optional(v.string()),
+      validityType: v.union(
+        v.literal("relative"),
+        v.literal("fixed"),
+        v.literal("no_expiry")
+      ),
+      validityDurationDays: v.optional(v.number()),
+      fixedExpiryDate: v.optional(v.number()),
+      totalIssueLimit: v.optional(v.number()),
+      maxPurchasesPerCustomer: v.optional(v.number()),
+      maxVouchersPerOrder: v.optional(v.number()),
+      customerEligibility: v.string(), // "all" | "new_customers" | "vip" | "registered_only"
+    }),
+
+    // Gifting Configuration
+    giftingConfig: v.object({
+      selfPurchaseEnabled: v.boolean(),
+      giftingEnabled: v.boolean(),
+      bothEnabled: v.boolean(),
+      recipientRestrictions: v.optional(v.string()),
+    }),
+
+    // Analytics foundation counters (zero initially, updated as real vouchers are sold/redeemed)
+    stats: v.object({
+      totalIssued: v.number(),
+      totalRedeemed: v.number(),
+      totalValueIssued: v.number(),
+      totalValueRedeemed: v.number(),
+    }),
+
+    createdBy: v.string(),
+    updatedBy: v.string(),
+    publishedAt: v.optional(v.number()),
+    scheduledAt: v.optional(v.number()),
+    pausedAt: v.optional(v.number()),
+    expiredAt: v.optional(v.number()),
+    archivedAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_offer_id", ["organizationId", "offerId"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_org_and_created", ["organizationId", "createdAt"])
+    .index("by_org_and_updated", ["organizationId", "updatedAt"])
+    .index("by_status", ["status"]),
+
+  voucherOfferVersions: defineTable({
+    organizationId: v.id("organizations"),
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    version: v.number(),
+    publishedAt: v.number(),
+    publishedBy: v.string(),
+    changeSummary: v.optional(v.string()),
+
+    financialSnapshot: v.object({
+      purchasePrice: v.number(),
+      baseVoucherValue: v.number(),
+      bonusValue: v.number(),
+      totalVoucherValue: v.number(),
+      currency: v.string(),
+    }),
+
+    redemptionConfig: v.object({
+      partialRedemption: v.boolean(),
+      multipleRedemptions: v.boolean(),
+      minimumOrderValue: v.optional(v.number()),
+      minimumRedemptionAmount: v.optional(v.number()),
+      maximumRedemptionAmountPerOrder: v.optional(v.number()),
+      multipleVouchersPerOrder: v.boolean(),
+      allowWithOtherPromotions: v.boolean(),
+      allowWithCoupons: v.boolean(),
+      entireStoreEligible: v.boolean(),
+      applicableBranches: v.array(v.string()),
+      applicableSalesChannels: v.array(v.string()),
+      selectedCategoryIds: v.optional(v.array(v.id("categories"))),
+      selectedItemIds: v.optional(v.array(v.id("items"))),
+      excludedCategoryIds: v.optional(v.array(v.id("categories"))),
+      excludedItemIds: v.optional(v.array(v.id("items"))),
+    }),
+
+    validityConfig: v.object({
+      offerStartDate: v.number(),
+      offerEndDate: v.optional(v.number()),
+      offerStartTime: v.optional(v.string()),
+      offerEndTime: v.optional(v.string()),
+      validityType: v.union(
+        v.literal("relative"),
+        v.literal("fixed"),
+        v.literal("no_expiry")
+      ),
+      validityDurationDays: v.optional(v.number()),
+      fixedExpiryDate: v.optional(v.number()),
+      totalIssueLimit: v.optional(v.number()),
+      maxPurchasesPerCustomer: v.optional(v.number()),
+      maxVouchersPerOrder: v.optional(v.number()),
+      customerEligibility: v.string(),
+    }),
+
+    giftingConfig: v.object({
+      selfPurchaseEnabled: v.boolean(),
+      giftingEnabled: v.boolean(),
+      bothEnabled: v.boolean(),
+      recipientRestrictions: v.optional(v.string()),
+    }),
+
+    metadataSnapshot: v.object({
+      internalName: v.string(),
+      customerDisplayName: v.string(),
+      category: v.string(),
+      voucherImageUrl: v.optional(v.string()),
+      voucherImageAssetId: v.optional(v.id("organization_assets")),
+      voucherImageStorageId: v.optional(v.id("_storage")),
+      internalDescription: v.optional(v.string()),
+      customerDescription: v.optional(v.string()),
+    }),
+
+    createdAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_offer_doc", ["offerDocId"])
+    .index("by_offer_and_version", ["offerDocId", "version"])
+    .index("by_org_and_offer_id", ["organizationId", "offerId"]),
+
+  voucherAuditLogs: defineTable({
+    organizationId: v.id("organizations"),
+    actorUserId: v.string(),
+    actorName: v.optional(v.string()),
+    actorRole: v.optional(v.string()),
+    action: v.string(),
+    entityType: v.string(), // "module" | "offer" | "offer_version" | "settings" | "voucher" | "purchase" | "redemption"
+    entityId: v.string(),
+    versionReference: v.optional(v.number()),
+    previousState: v.optional(v.any()),
+    newState: v.optional(v.any()),
+    metadata: v.optional(v.any()),
+    timestamp: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_action", ["organizationId", "action"])
+    .index("by_org_and_entity", ["organizationId", "entityType", "entityId"])
+    .index("by_timestamp", ["organizationId", "timestamp"]),
+
+  // =========================================================================
+  // VOUCHER TRANSACTIONS, ISSUANCE & REDEMPTIONS (Subtask 02)
+  // Omnichannel Administration, Monitoring & Analytics Domain
+  // =========================================================================
+
+  voucherPurchases: defineTable({
+    organizationId: v.id("organizations"),
+    purchaseId: v.string(), // e.g. "PUR-1732525000-1234"
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    offerVersion: v.number(),
+    offerVersionId: v.optional(v.id("voucherOfferVersions")),
+    offerName: v.string(),
+    buyerCustomerId: v.optional(v.id("customers")),
+    buyerName: v.string(),
+    buyerPhone: v.string(),
+    buyerEmail: v.optional(v.string()),
+
+    // Gifting details
+    isGift: v.boolean(),
+    recipientName: v.optional(v.string()),
+    recipientPhone: v.optional(v.string()),
+    recipientEmail: v.optional(v.string()),
+    giftMessage: v.optional(v.string()),
+
+    // Financial Values (safe integers in minor units)
+    purchaseAmount: v.number(), // Customer paid amount
+    baseVoucherValue: v.number(),
+    bonusValue: v.number(),
+    totalVoucherValue: v.number(), // base + bonus
+    currency: v.string(),
+
+    paymentMethod: v.string(), // "upi" | "card" | "netbanking" | "wallet" | "cash" | "razorpay" | "stripe"
+    paymentStatus: v.union(
+      v.literal("successful"),
+      v.literal("pending"),
+      v.literal("failed"),
+      v.literal("refunded")
+    ),
+    paymentReference: v.optional(v.string()),
+    voucherCode: v.optional(v.string()),
+    issuedVoucherId: v.optional(v.id("issuedVouchers")),
+    purchasedAt: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_purchase_id", ["organizationId", "purchaseId"])
+    .index("by_org_and_offer", ["organizationId", "offerId"])
+    .index("by_org_and_status", ["organizationId", "paymentStatus"])
+    .index("by_org_and_buyer_phone", ["organizationId", "buyerPhone"])
+    .index("by_org_and_purchased_at", ["organizationId", "purchasedAt"]),
+
+  issuedVouchers: defineTable({
+    organizationId: v.id("organizations"),
+    voucherCode: v.string(), // Unique code e.g. "VCHR-1732525000-5678"
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    offerVersion: v.number(),
+    offerVersionId: v.optional(v.id("voucherOfferVersions")),
+    offerName: v.string(),
+    purchaseId: v.string(),
+    purchaseDocId: v.optional(v.id("voucherPurchases")),
+
+    // Financial Values (safe integers in minor units)
+    originalValue: v.number(), // base + bonus
+    baseValue: v.number(),
+    bonusValue: v.number(),
+    redeemedValue: v.number(), // Cumulative redeemed minor units
+    remainingBalance: v.number(), // originalValue - redeemedValue
+    currency: v.string(),
+
+    // Voucher Lifecycle Status
+    status: v.union(
+      v.literal("active"),
+      v.literal("unused"),
+      v.literal("partially_redeemed"),
+      v.literal("fully_redeemed"),
+      v.literal("expired"),
+      v.literal("blocked")
+    ),
+    isBlocked: v.boolean(),
+    blockedReason: v.optional(v.string()),
+    blockedAt: v.optional(v.number()),
+    blockedByUserId: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+
+    // Distinct Customer Identities
+    buyerCustomerId: v.optional(v.id("customers")),
+    buyerName: v.string(),
+    buyerPhone: v.string(),
+    buyerEmail: v.optional(v.string()),
+
+    // Gifting & Claiming Relationships
+    isGift: v.boolean(),
+    giftedByCustomerId: v.optional(v.id("customers")),
+    giftedByName: v.optional(v.string()),
+    recipientName: v.optional(v.string()),
+    recipientPhone: v.optional(v.string()),
+    recipientEmail: v.optional(v.string()),
+    giftMessage: v.optional(v.string()),
+    giftDeliveryStatus: v.optional(v.string()), // "delivered" | "pending" | "failed"
+    deliveryChannel: v.optional(v.string()), // "whatsapp" | "sms" | "manual"
+    claimToken: v.optional(v.string()), // Unique secure random hex string for claiming
+    claimStatus: v.optional(v.string()), // "unclaimed" | "claimed"
+    claimedAt: v.optional(v.number()),
+    claimedByCustomerId: v.optional(v.id("customers")),
+    claimedByName: v.optional(v.string()),
+    claimedByPhone: v.optional(v.string()),
+
+    // Claim OTP verification security
+    otpHash: v.optional(v.string()),
+    otpExpiresAt: v.optional(v.number()),
+    otpAttempts: v.optional(v.number()),
+    otpCooldownUntil: v.optional(v.number()),
+
+    // Current Voucher Owner
+    currentOwnerCustomerId: v.optional(v.id("customers")),
+    currentOwnerName: v.string(),
+    currentOwnerPhone: v.string(),
+
+    // Redemption Aggregates
+    redemptionCount: v.number(),
+    lastRedeemedAt: v.optional(v.number()),
+    lastRedeemerName: v.optional(v.string()),
+
+    // Scoping copied from published terms
+    applicableBranches: v.array(v.string()),
+    applicableSalesChannels: v.array(v.string()),
+
+    issuedAt: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_code", ["organizationId", "voucherCode"])
+    .index("by_org_and_offer", ["organizationId", "offerId"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_org_and_buyer_phone", ["organizationId", "buyerPhone"])
+    .index("by_org_and_owner_phone", ["organizationId", "currentOwnerPhone"])
+    .index("by_org_and_recipient_phone", ["organizationId", "recipientPhone"])
+    .index("by_org_and_purchase_id", ["organizationId", "purchaseId"])
+    .index("by_org_and_expires_at", ["organizationId", "expiresAt"])
+    .index("by_org_and_issued_at", ["organizationId", "issuedAt"])
+    .index("by_claim_token", ["claimToken"])
+    .index("by_voucher_code", ["voucherCode"]),
+
+  voucherRedemptions: defineTable({
+    organizationId: v.id("organizations"),
+    redemptionId: v.string(), // e.g. "RDM-1732525000-9876"
+    voucherCode: v.string(),
+    voucherDocId: v.id("issuedVouchers"),
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    offerVersion: v.number(),
+    offerName: v.string(),
+    orderId: v.optional(v.string()),
+    orderDocId: v.optional(v.id("orders")),
+
+    // Financial Reconciliation (safe integers in minor units)
+    redeemedAmount: v.number(),
+    previousBalance: v.number(),
+    remainingBalance: v.number(), // previousBalance - redeemedAmount
+    currency: v.string(),
+
+    // Distinct Customer Identities
+    originalBuyerName: v.string(),
+    originalBuyerPhone: v.string(),
+    currentOwnerName: v.string(),
+    currentOwnerPhone: v.string(),
+    redeemedByCustomerId: v.optional(v.id("customers")),
+    redeemedByName: v.string(),
+    redeemedByPhone: v.string(),
+
+    branch: v.string(),
+    channel: v.string(), // "DineIn" | "TakeAway" | "Delivery" | "QROrdering" | "POS"
+    status: v.union(
+      v.literal("completed"),
+      v.literal("pending"),
+      v.literal("failed"),
+      v.literal("reversed")
+    ),
+
+    redeemedAt: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_redemption_id", ["organizationId", "redemptionId"])
+    .index("by_org_and_voucher", ["organizationId", "voucherCode"])
+    .index("by_org_and_voucher_doc", ["organizationId", "voucherDocId"])
+    .index("by_org_and_offer", ["organizationId", "offerId"])
+    .index("by_org_and_redeemer_phone", ["organizationId", "redeemedByPhone"])
+    .index("by_org_and_order_id", ["organizationId", "orderId"])
+    .index("by_org_and_branch", ["organizationId", "branch"])
+    .index("by_org_and_status", ["organizationId", "status"])
+    .index("by_org_and_redeemed_at", ["organizationId", "redeemedAt"])
+    .index("by_voucher_doc_id", ["voucherDocId"]),
+
+  // Temporary redemption hold/reservation during order building before final payment confirmation
+  voucherRedemptionReservations: defineTable({
+    organizationId: v.id("organizations"),
+    reservationId: v.string(), // "RES-1732525000-1234"
+    voucherCode: v.string(),
+    voucherDocId: v.id("issuedVouchers"),
+    customerPhone: v.string(),
+    reservedAmount: v.number(), // minor units held
+    currency: v.string(),
+    channel: v.string(), // "POS" | "QROrdering" | "web"
+    cashierUserId: v.optional(v.string()),
+    cashierName: v.optional(v.string()),
+    orderId: v.optional(v.string()),
+    cartSessionId: v.optional(v.string()), // links to active cashier cart / session
+    status: v.union(
+      v.literal("active"),
+      v.literal("committed"),
+      v.literal("released"),
+      v.literal("expired")
+    ),
+    otpVerified: v.boolean(),
+    otpHash: v.optional(v.string()),
+    otpExpiresAt: v.optional(v.number()),
+    otpAttempts: v.optional(v.number()),
+    expiresAt: v.number(), // 15-minute reservation TTL
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_reservation_id", ["organizationId", "reservationId"])
+    .index("by_org_and_voucher", ["organizationId", "voucherCode"])
+    .index("by_org_and_phone", ["organizationId", "customerPhone"])
+    .index("by_voucher_doc_and_status", ["voucherDocId", "status"])
+    .index("by_status_and_expires", ["status", "expiresAt"]),
+
+  // Immutable financial ledger entries for every balance mutation (issuance, redemption, reversal, expiry)
+  voucherLedgerEntries: defineTable({
+    organizationId: v.id("organizations"),
+    entryId: v.string(), // "VLE-1732525000-1234"
+    voucherCode: v.string(),
+    voucherDocId: v.id("issuedVouchers"),
+    offerId: v.string(),
+    offerDocId: v.id("voucherOffers"),
+    transactionType: v.union(
+      v.literal("purchase"),
+      v.literal("issuance"),
+      v.literal("bonus_issuance"),
+      v.literal("gift_transfer"),
+      v.literal("claim"),
+      v.literal("redemption"),
+      v.literal("partial_redemption"),
+      v.literal("reversal"),
+      v.literal("refund"),
+      v.literal("expiry")
+    ),
+    amount: v.number(), // positive for additions, negative for deductions (minor units)
+    previousBalance: v.number(),
+    balanceAfter: v.number(),
+    currency: v.string(),
+    channel: v.string(), // "POS" | "QROrdering" | "CUSTOMER_WEBSITE" | "system"
+    orderId: v.optional(v.string()),
+    purchaseId: v.optional(v.string()),
+    redemptionId: v.optional(v.string()),
+    reversalReason: v.optional(v.string()),
+    actorCustomerId: v.optional(v.id("customers")),
+    actorPhone: v.optional(v.string()),
+    actorName: v.optional(v.string()),
+    actorUserId: v.optional(v.string()),
+    actorRole: v.optional(v.string()), // "cashier" | "customer" | "system"
+    timestamp: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_org", ["organizationId"])
+    .index("by_org_and_entry_id", ["organizationId", "entryId"])
+    .index("by_org_and_voucher", ["organizationId", "voucherCode"])
+    .index("by_org_and_phone", ["organizationId", "actorPhone"])
+    .index("by_org_and_order", ["organizationId", "orderId"])
+    .index("by_org_and_timestamp", ["organizationId", "timestamp"])
+    .index("by_voucher_doc", ["voucherDocId"]),
+
 }, { schemaValidation: false });
 

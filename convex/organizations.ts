@@ -546,8 +546,8 @@ function resolveCurrencyAndSymbol(
   }
 
   return {
-    defaultCurrency: explicitCurrency || "USD",
-    defaultCurrencySymbol: explicitSymbol || "$",
+    defaultCurrency: explicitCurrency || "INR",
+    defaultCurrencySymbol: explicitSymbol || "₹",
   };
 }
 
@@ -942,6 +942,7 @@ export const create = mutation({
     transferHoldTime: v.optional(v.number()),
 
     // Payment Gateway Secrets
+    activePaymentGateway: v.optional(v.string()),
     razorPayKeyId: v.optional(v.string()),
     razorPayApiKey: v.optional(v.string()),
     stripePublishableKey: v.optional(v.string()),
@@ -1145,7 +1146,7 @@ export const create = mutation({
       isWorkstation: args.isWorkstation ?? false,
       isCashier: args.isCashier ?? true,
       isSettings: args.isSettings ?? true,
-      onlineStore: args.onlineStore ?? false,
+      onlineStore: args.onlineStore ?? true,
       isDelivery,
       isMenu: args.isMenu ?? false,
       isQueue: args.isQueue ?? true,
@@ -1415,6 +1416,8 @@ export const update = mutation({
     receiptPrintCount: v.optional(v.number()),
     menuBasedPrintToken: v.optional(v.boolean()),
     showQrCode: v.optional(v.boolean()),
+    autoCutPaper: v.optional(v.boolean()),
+    popCashDrawer: v.optional(v.boolean()),
 
     // Branding
     primaryColor: v.optional(v.string()),
@@ -1473,6 +1476,7 @@ export const update = mutation({
     transferHoldTime: v.optional(v.number()),
 
     // Payment Gateway Secrets
+    activePaymentGateway: v.optional(v.string()),
     razorPayKeyId: v.optional(v.string()),
     razorPayApiKey: v.optional(v.string()),
     stripePublishableKey: v.optional(v.string()),
@@ -1505,16 +1509,6 @@ export const update = mutation({
         throw new Error("Name can't be blank");
       }
       updates.name = updates.name.trim();
-    }
-
-    // 2. Online Store Lock Restriction
-    if (
-      existing.published === true &&
-      existing.isTest === false &&
-      updates.onlineStore !== undefined &&
-      updates.onlineStore !== existing.onlineStore
-    ) {
-      throw new Error("Please contact support");
     }
 
     // 3. Phone Validation if updated
@@ -1933,38 +1927,9 @@ export const initializeStore = mutation({
       await ctx.db.patch(args.id, patchPayload);
     }
 
-    // 1. Prep Stations Seeding (Idempotent)
-    const existingStations = await ctx.db
-      .query("stations")
-      .withIndex("by_org", (q) => q.eq("organizationId", args.id))
-      .collect();
-
-    if (existingStations.length === 0) {
-      await ctx.db.insert("stations", {
-        organizationId: args.id,
-        name: "Main",
-        isMain: true,
-        createdAt: now,
-      });
-    }
-
-    // 3. Payment Modes Seeding (Idempotent)
-    const existingPaymentModes = await ctx.db
-      .query("paymentModes")
-      .withIndex("by_org", (q) => q.eq("organizationId", args.id))
-      .collect();
-
-    if (existingPaymentModes.length === 0) {
-      const modes = ["Cash", "Credit Card", "Debit Card", "UPI"];
-      for (const mode of modes) {
-        await ctx.db.insert("paymentModes", {
-          organizationId: args.id,
-          name: mode,
-          active: true,
-          createdAt: now,
-        });
-      }
-    }
+    // Note: Stations and Payment Modes are NOT auto-seeded here.
+    // They are left empty so that the onboarding setup checklist reflects
+    // actual user configuration, with country-specific quick suggestions provided in Settings.
 
     // 4. Inventory Categories Seeding (Idempotent)
     const existingCategories = await ctx.db
@@ -2132,16 +2097,17 @@ export async function seedDefaultSurvey(
     updatedAt: now,
   });
 
-  // Question 1: Numeric rating (1-10 NPS)
+  // Question 1: 5-Star Overall Dining Experience Rating
   await ctx.db.insert("surveyQuestions", {
     surveyId,
     type: "numeric",
-    questionText: `On a scale of 1-10, How likely are you to recommend ${nameToUse} to your friends & family?`,
+    ratingDisplayMode: "stars",
+    questionText: `How was your overall dining experience at ${nameToUse}?`,
     position: 1,
     validationRules: {
       presence: true,
       greaterThanOrEqualTo: 1,
-      lessThanOrEqualTo: 10,
+      lessThanOrEqualTo: 5,
     },
     createdAt: now,
     updatedAt: now,
@@ -2296,3 +2262,135 @@ export const getStorageUrl = query({
     });
   },
 });
+
+export const saveOnboarding = mutation({
+  args: {
+    id: v.id("organizations"),
+    step: v.number(),
+    completed: v.optional(v.boolean()),
+
+    // Step 1: Organisation & Restaurant
+    organizationName: v.optional(v.string()),
+    restaurantName: v.optional(v.string()),
+    businessType: v.optional(v.string()),
+    locationsCount: v.optional(v.string()),
+
+    // Step 2: Location Information & Regional Preferences
+    addressLine1: v.optional(v.string()),
+    suiteUnit: v.optional(v.string()),
+    city: v.optional(v.string()),
+    state: v.optional(v.string()),
+    zipCode: v.optional(v.string()),
+    country: v.optional(v.string()),
+    phone: v.optional(v.string()),
+    currency: v.optional(v.string()),
+    language: v.optional(v.string()),
+    organizationTimeZone: v.optional(v.string()),
+
+    // Step 3: Operations & Fulfillment
+    isDineIn: v.optional(v.boolean()),
+    isTakeAway: v.optional(v.boolean()),
+    isDelivery: v.optional(v.boolean()),
+    deliveryFleetType: v.optional(v.string()),
+    operatingHoursTemplate: v.optional(v.string()),
+    operationTiming: v.optional(v.any()),
+  },
+  handler: async (ctx, args) => {
+    const org = await ctx.db.get(args.id);
+    if (!org || org.deletedAt !== undefined) {
+      throw new Error("Organization not found");
+    }
+
+    const updates: Record<string, any> = {
+      updatedAt: Date.now(),
+      onboardingStep: args.step,
+    };
+
+    if (args.completed !== undefined) {
+      updates.onboardingCompleted = args.completed;
+      if (args.completed) {
+        updates.onboardingCompletedAt = Date.now();
+      }
+    }
+
+    // Step 1 mappings
+    if (args.organizationName && args.organizationName.trim()) {
+      updates.legalEntityName = args.organizationName.trim();
+    }
+    if (args.restaurantName && args.restaurantName.trim()) {
+      updates.name = args.restaurantName.trim();
+    }
+    if (args.businessType) {
+      updates.businessType = args.businessType;
+    }
+    if (args.locationsCount) {
+      updates.locationsCount = args.locationsCount;
+    }
+
+    // Step 2 mappings
+    if (args.addressLine1 !== undefined) updates.addressLine1 = args.addressLine1;
+    if (args.suiteUnit !== undefined) updates.suiteUnit = args.suiteUnit;
+    if (args.city !== undefined) updates.city = args.city;
+    if (args.state !== undefined) updates.state = args.state;
+    if (args.zipCode !== undefined) updates.zipCode = args.zipCode;
+    if (args.country !== undefined) {
+      updates.country = args.country;
+      const curr = getCurrencyForCountry(args.country);
+      updates.defaultCurrency = args.currency || curr.code;
+      updates.defaultCurrencySymbol = curr.symbol;
+    } else if (args.currency) {
+      updates.defaultCurrency = args.currency;
+    }
+    if (args.phone !== undefined) updates.phone = args.phone;
+    if (args.language !== undefined) updates.language = args.language;
+    if (args.organizationTimeZone !== undefined) {
+      updates.organizationTimeZone = args.organizationTimeZone;
+    }
+
+    // Step 3 mappings (Service Modes & Operating Timings)
+    if (args.isDineIn !== undefined) updates.isDineIn = args.isDineIn;
+    if (args.isTakeAway !== undefined) updates.isTakeAway = args.isTakeAway;
+    if (args.isDelivery !== undefined) updates.isDelivery = args.isDelivery;
+    if (args.deliveryFleetType !== undefined) updates.deliveryFleetType = args.deliveryFleetType;
+    if (args.operatingHoursTemplate !== undefined) {
+      updates.operatingHoursTemplate = args.operatingHoursTemplate;
+    }
+    if (args.operationTiming !== undefined) {
+      updates.operationTiming = args.operationTiming;
+    }
+
+    await ctx.db.patch(args.id, updates);
+    return { success: true, onboardingCompleted: updates.onboardingCompleted ?? org.onboardingCompleted ?? false };
+  },
+});
+
+export const updateOnboardingChecklist = mutation({
+  args: {
+    id: v.id("organizations"),
+    completedItems: v.optional(v.array(v.number())),
+    dismissedBanner: v.optional(v.boolean()),
+    markCompleted: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const org = await ctx.db.get(args.id);
+    if (!org) throw new Error("Organization not found");
+
+    const updates: Record<string, any> = {
+      updatedAt: Date.now(),
+    };
+    if (args.completedItems !== undefined) {
+      updates.onboardingChecklist = args.completedItems;
+    }
+    if (args.dismissedBanner !== undefined) {
+      updates.onboardingDismissedBanner = args.dismissedBanner;
+    }
+    if (args.markCompleted === true) {
+      updates.onboardingCompleted = true;
+      updates.onboardingCompletedAt = Date.now();
+    }
+
+    await ctx.db.patch(args.id, updates);
+    return { success: true };
+  },
+});
+

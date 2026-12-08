@@ -2,13 +2,19 @@
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useQuery, useMutation } from "convex/react";
 import { PosShell } from "../components/PosShell";
+import { usePermissions } from "../lib/usePermissions";
+import { PermissionAction } from "../components/PermissionAction";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import EditOrderDrawer from "../components/orders/EditOrderDrawer";
 import { openReceiptPdfInNewTab } from "../utils/generateReceiptPdf";
-import { generateDefxReceiptPlainString } from "../utils/defxReceiptFormatter";
+import {
+  generateDefxReceiptPlainString,
+  printThermalReceiptDocument,
+} from "../utils/defxReceiptFormatter";
 
 import {
   formatPhoneNumberWithCountryCode,
@@ -18,6 +24,7 @@ import {
   formatStoreTime,
   formatStoreDateTime,
   getTimezoneForCountry,
+  resolveOrganizationCurrency,
 } from "../../lib/constants/countries";
 
 function formatOrderPhoneDisplay(phone?: string): string {
@@ -40,18 +47,18 @@ function getOrderTableDisplay(
     orderType?: string;
   } | null,
 ): string {
-  if (order?.table && order.table.number) {
-    return formatTableDisplay(order.table.number);
-  }
   const type = order?.orderType;
-  if (type === "DineIn") {
-    return "Direct Dine-In";
-  }
   if (type === "Delivery" || type === "ScheduledDelivery") {
     return "Delivery";
   }
   if (type === "TakeAway" || type === "ScheduledPickup") {
     return "Counter / Takeaway";
+  }
+  if (order?.table && order.table.number) {
+    return formatTableDisplay(order.table.number);
+  }
+  if (type === "DineIn") {
+    return "Direct Dine-In";
   }
   return "N/A";
 }
@@ -77,10 +84,12 @@ function getOrderWaiterDisplay(
 
 function formatOrderTypeLabel(type?: string): string {
   if (!type) return "Dine-In";
-  if (type === "ScheduledPickup") return "Scheduled Pickup";
-  if (type === "ScheduledDelivery") return "Scheduled Delivery";
-  if (type === "TakeAway") return "Takeaway";
-  if (type === "DineIn") return "Dine-In";
+  const normalized = type.toLowerCase().replace(/[-_\s]/g, "");
+  if (normalized === "scheduledpickup") return "Scheduled Pickup";
+  if (normalized === "scheduleddelivery") return "Scheduled Delivery";
+  if (normalized.includes("take") || normalized.includes("pickup")) return "Takeaway";
+  if (normalized.includes("deliv")) return "Delivery";
+  if (normalized.includes("dine")) return "Dine-In";
   return type.replace(/([A-Z])/g, " $1").trim();
 }
 
@@ -541,6 +550,7 @@ const DATE_RANGE_OPTIONS = [
 
 export default function OrdersPage() {
   const router = useRouter();
+  const { canUpdate: canUpdateOrders, canDelete: canDeleteOrders } = usePermissions();
 
   // Query Organization
   const organizations = useQuery(api.organizations.list);
@@ -551,16 +561,9 @@ export default function OrdersPage() {
   const storeTz =
     (activeOrg as any)?.timezone || getTimezoneForCountry(countryCode);
 
-  const currencySymbol =
-    activeOrg?.defaultCurrencySymbol ||
-    (activeOrg?.country
-      ? getCurrencyForCountry(activeOrg.country).symbol
-      : "$");
-  const currencyCode =
-    activeOrg?.defaultCurrency ||
-    (activeOrg?.country
-      ? getCurrencyForCountry(activeOrg.country).code
-      : "USD");
+  const orgCurrency = resolveOrganizationCurrency(activeOrg);
+  const currencySymbol = orgCurrency.symbol;
+  const currencyCode = orgCurrency.code;
 
   // Query Real Store Order Processes from DB
   const dbProcesses = useQuery(api.organizationOrderProcesses.list, {
@@ -622,7 +625,7 @@ export default function OrdersPage() {
               if (isMounted) setPrinterStatus("connected");
               return;
             }
-          } catch {}
+          } catch { }
         }
         if (isMounted) setPrinterStatus("disconnected");
         return;
@@ -651,10 +654,13 @@ export default function OrdersPage() {
     };
 
     checkStatus();
-    const interval = setInterval(checkStatus, 30000);
+
+    const handleFocus = () => { if (isMounted) checkStatus(); };
+    window.addEventListener("focus", handleFocus);
+
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      window.removeEventListener("focus", handleFocus);
     };
   }, [printers]);
 
@@ -664,7 +670,7 @@ export default function OrdersPage() {
     try {
       const saved = sessionStorage.getItem("pos_orders_filters_v1");
       if (saved) return JSON.parse(saved);
-    } catch (e) {}
+    } catch (e) { }
     return null;
   }, []);
 
@@ -822,7 +828,7 @@ export default function OrdersPage() {
         "pos_orders_filters_v1",
         JSON.stringify(stateToSave),
       );
-    } catch (e) {}
+    } catch (e) { }
   }, [
     activeStage,
     searchQuery,
@@ -841,18 +847,18 @@ export default function OrdersPage() {
     api.orders.listOrders,
     activeOrg?._id
       ? {
-          organizationId: activeOrg._id,
-          startDate: getStartOfDay(appliedStartDate).getTime(),
-          endDate: getEndOfDay(appliedEndDate).getTime(),
-          stage: activeStage !== "All" ? activeStage : undefined,
-          search: searchQuery.trim() || undefined,
-          minPrice: priceFrom
-            ? Math.round(parseFloat(priceFrom) * 100)
-            : undefined,
-          maxPrice: priceTo ? Math.round(parseFloat(priceTo) * 100) : undefined,
-          page: currentPage,
-          pageSize,
-        }
+        organizationId: activeOrg._id,
+        startDate: getStartOfDay(appliedStartDate).getTime(),
+        endDate: getEndOfDay(appliedEndDate).getTime(),
+        stage: activeStage !== "All" ? activeStage : undefined,
+        search: searchQuery.trim() || undefined,
+        minPrice: priceFrom
+          ? Math.round(parseFloat(priceFrom) * 100)
+          : undefined,
+        maxPrice: priceTo ? Math.round(parseFloat(priceTo) * 100) : undefined,
+        page: currentPage,
+        pageSize,
+      }
       : "skip",
   );
 
@@ -987,9 +993,9 @@ export default function OrdersPage() {
     totalOrdersCount === 0
       ? 0
       : Math.min(
-          totalOrdersCount,
-          (currentPage - 1) * pageSize + displayedOrders.length,
-        );
+        totalOrdersCount,
+        (currentPage - 1) * pageSize + displayedOrders.length,
+      );
 
   const toggleSort = (field: "createdAt" | "totalAmount") => {
     if (sortField === field) {
@@ -1179,11 +1185,10 @@ export default function OrdersPage() {
                 key={idx}
                 type="button"
                 onClick={() => handleDateCellClick(cell.date)}
-                className={`w-7 h-7 flex items-center justify-center mx-auto text-xs cursor-pointer transition-colors ${bgClass} ${textClass} ${
-                  isToday && !isSelectedStart && !isSelectedEnd
+                className={`w-7 h-7 flex items-center justify-center mx-auto text-xs cursor-pointer transition-colors ${bgClass} ${textClass} ${isToday && !isSelectedStart && !isSelectedEnd
                     ? "border border-[#0c0a09] font-bold"
                     : ""
-                }`}
+                  }`}
               >
                 {cell.dayNum}
               </button>
@@ -1318,16 +1323,39 @@ export default function OrdersPage() {
   };
 
   // Print Thermal Receipt
-  const handlePrintReceipt = () => {
-    showToast("Opening print dialogue for thermal receipt...");
-    if (typeof window !== "undefined") {
-      const origTitle = document.title;
-      document.title = "";
-      window.print();
-      setTimeout(() => {
-        document.title = origTitle;
-      }, 1000);
+  const handlePrintReceipt = async () => {
+    const order = selectedOrderDetails;
+    if (!order) return;
+
+    if (!printers || printers.length === 0) {
+      showToast("No printer configured. Please connect a printer first in Settings > Printers.");
+      return;
     }
+
+    if (printerStatus === "checking") {
+      // Allow attempt while checking
+    }
+
+    showToast("Printing thermal receipt...");
+
+    const targetPrinter =
+      printers?.find((p) => p.printerUseFor === "Cashier") ||
+      printers?.find((p) => p.printerUseFor === "Station") ||
+      printers?.[0];
+
+    const receiptStr = generateDefxReceiptPlainString(order, activeOrg, 48);
+    await printThermalReceiptDocument(
+      receiptStr,
+      `Receipt ${order.orderNumber || ""}`,
+      targetPrinter
+        ? {
+          printerType: targetPrinter.printerType,
+          printerUrl: targetPrinter.printerUrl,
+          printerPort: targetPrinter.printerPort,
+          stationId: targetPrinter.stationId,
+        }
+        : undefined,
+    );
   };
 
   // Download PDF Receipt (Opens real PDF in native Chrome/Edge PDF viewer)
@@ -1354,12 +1382,12 @@ export default function OrdersPage() {
     const currentProcessColor =
       currentProcess?.processColor ||
       (order?.orderStatusName === "Cancelled" ||
-      order?.orderStatusName === "Cancelled / Refunded" ||
-      order?.isRejected
+        order?.orderStatusName === "Cancelled / Refunded" ||
+        order?.isRejected
         ? "#e11d48"
         : order?.orderStatusName === "Completed" ||
-            order?.orderStatusName === "Delivered" ||
-            order?.isCompleted
+          order?.orderStatusName === "Delivered" ||
+          order?.isCompleted
           ? "#219653"
           : "#EA9C1B");
 
@@ -1483,27 +1511,27 @@ export default function OrdersPage() {
                         {(dbProcesses && dbProcesses.length > 0
                           ? dbProcesses
                           : [
-                              {
-                                _id: "p1" as any,
-                                name: "Accepted",
-                                processColor: "#262626",
-                              },
-                              {
-                                _id: "p2" as any,
-                                name: "In progress",
-                                processColor: "#EA9C1B",
-                              },
-                              {
-                                _id: "p3" as any,
-                                name: "Ready to deliver",
-                                processColor: "#FC8019",
-                              },
-                              {
-                                _id: "p4" as any,
-                                name: "Delivered",
-                                processColor: "#219653",
-                              },
-                            ]
+                            {
+                              _id: "p1" as any,
+                              name: "Accepted",
+                              processColor: "#262626",
+                            },
+                            {
+                              _id: "p2" as any,
+                              name: "In progress",
+                              processColor: "#EA9C1B",
+                            },
+                            {
+                              _id: "p3" as any,
+                              name: "Ready to deliver",
+                              processColor: "#FC8019",
+                            },
+                            {
+                              _id: "p4" as any,
+                              name: "Delivered",
+                              processColor: "#219653",
+                            },
+                          ]
                         ).map((proc) => {
                           const isCurrent =
                             (order?.orderStatusName || "")
@@ -1516,11 +1544,10 @@ export default function OrdersPage() {
                               onClick={() =>
                                 handleUpdateStatus(proc._id, proc.name)
                               }
-                              className={`w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-left transition-colors cursor-pointer hover:bg-[#fdf8f7] ${
-                                isCurrent
+                              className={`w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-left transition-colors cursor-pointer hover:bg-[#fdf8f7] ${isCurrent
                                   ? "bg-[#f1edec] font-semibold text-[#0c0a09]"
                                   : "text-[#44403c]"
-                              }`}
+                                }`}
                             >
                               <div className="flex items-center gap-2">
                                 <span
@@ -1643,27 +1670,27 @@ export default function OrdersPage() {
                 order?.orderType === "ScheduledDelivery" ||
                 order?.scheduledDeliveryDate ||
                 order?.scheduledDeliveryTime) && (
-                <div className="bg-amber-50 border border-amber-200/90 rounded-xl p-3.5 px-5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
-                    <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                  <div className="bg-amber-50 border border-amber-200/90 rounded-xl p-3.5 px-5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
+                      <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                        {order?.orderType === "ScheduledDelivery"
+                          ? "Scheduled Delivery Timing:"
+                          : "Scheduled Pickup Timing:"}
+                      </span>
+                      <span className="text-sm font-extrabold text-[#0c0a09] bg-white px-3 py-1 rounded-lg border border-amber-200 shadow-2xs">
+                        {order?.scheduledDeliveryDate || formattedOrderDate}
+                        {" • "}
+                        {order?.scheduledDeliveryTime || formattedOrderTime}
+                      </span>
+                    </div>
+                    <span className="text-xs font-semibold text-amber-800">
                       {order?.orderType === "ScheduledDelivery"
-                        ? "Scheduled Delivery Timing:"
-                        : "Scheduled Pickup Timing:"}
-                    </span>
-                    <span className="text-sm font-extrabold text-[#0c0a09] bg-white px-3 py-1 rounded-lg border border-amber-200 shadow-2xs">
-                      {order?.scheduledDeliveryDate || formattedOrderDate}
-                      {" • "}
-                      {order?.scheduledDeliveryTime || formattedOrderTime}
+                        ? "Requested Customer Delivery Slot"
+                        : "Requested Customer Pickup Slot"}
                     </span>
                   </div>
-                  <span className="text-xs font-semibold text-amber-800">
-                    {order?.orderType === "ScheduledDelivery"
-                      ? "Requested Customer Delivery Slot"
-                      : "Requested Customer Pickup Slot"}
-                  </span>
-                </div>
-              )}
+                )}
 
               {/* BEGIN: TwoColumnLayout */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1807,22 +1834,22 @@ export default function OrdersPage() {
                                     item.prepPreferences.length > 0) ||
                                     (item.chefPrepPreferences &&
                                       item.chefPrepPreferences.length > 0)) && (
-                                    <span className="text-xs text-[#0c0a09] font-medium block mt-0.5">
-                                      Chef Prep:{" "}
-                                      {(
-                                        item.prepPreferences ||
-                                        item.chefPrepPreferences
-                                      )
-                                        .map((p: any) => p.name)
-                                        .join(", ")}
-                                    </span>
-                                  )}
+                                      <span className="text-xs text-[#0c0a09] font-medium block mt-0.5">
+                                        Chef Prep:{" "}
+                                        {(
+                                          item.prepPreferences ||
+                                          item.chefPrepPreferences
+                                        )
+                                          .map((p: any) => p.name)
+                                          .join(", ")}
+                                      </span>
+                                    )}
                                 </td>
                                 <td className="py-3.5 px-4 text-right text-xs font-medium text-[#7a716b] align-top">
                                   {currencySymbol}
                                   {formatCurrencyAmount(
                                     item.display_item_price ??
-                                      (item.itemPrice || 0) / 100,
+                                    (item.itemPrice || 0) / 100,
                                     activeOrg?.country,
                                   )}
                                 </td>
@@ -1835,7 +1862,7 @@ export default function OrdersPage() {
                                   {currencySymbol}
                                   {formatCurrencyAmount(
                                     item.display_total_price ??
-                                      (item.totalPrice || 0) / 100,
+                                    (item.totalPrice || 0) / 100,
                                     activeOrg?.country,
                                   )}
                                 </td>
@@ -1865,7 +1892,7 @@ export default function OrdersPage() {
                               {currencySymbol}
                               {formatCurrencyAmount(
                                 order?.display_sub_total ??
-                                  (order?.subTotal || 0) / 100,
+                                (order?.subTotal || 0) / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -1938,19 +1965,19 @@ export default function OrdersPage() {
 
                           {parseFloat(order?.display_discount_amount || "0") >
                             0 && (
-                            <div className="flex justify-between items-center text-emerald-700">
-                              <span className="font-medium">
-                                Discount Applied
-                              </span>
-                              <span className="font-semibold">
-                                -{currencySymbol}
-                                {formatCurrencyAmount(
-                                  order?.display_discount_amount,
-                                  activeOrg?.country,
-                                )}
-                              </span>
-                            </div>
-                          )}
+                              <div className="flex justify-between items-center text-emerald-700">
+                                <span className="font-medium">
+                                  Discount Applied
+                                </span>
+                                <span className="font-semibold">
+                                  -{currencySymbol}
+                                  {formatCurrencyAmount(
+                                    order?.display_discount_amount,
+                                    activeOrg?.country,
+                                  )}
+                                </span>
+                              </div>
+                            )}
 
                           <div className="border-t border-[#e7e5e4] pt-2.5 mt-2.5 flex justify-between items-baseline">
                             <div className="flex flex-col">
@@ -1965,7 +1992,7 @@ export default function OrdersPage() {
                               {currencySymbol}
                               {formatCurrencyAmount(
                                 order?.display_total_amount ??
-                                  (order?.totalAmount || 0) / 100,
+                                (order?.totalAmount || 0) / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -2057,13 +2084,12 @@ export default function OrdersPage() {
                                   </td>
                                   <td className="py-2.5">
                                     <span
-                                      className={`px-2 py-0.5 rounded text-xs font-semibold ${
-                                        p.paymentModeName === "UPI"
+                                      className={`px-2 py-0.5 rounded text-xs font-semibold ${p.paymentModeName === "UPI"
                                           ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
                                           : p.paymentModeName === "Card"
                                             ? "bg-purple-50 text-purple-700 border border-purple-200"
                                             : "bg-gray-100 text-gray-800"
-                                      }`}
+                                        }`}
                                     >
                                       {p.paymentModeName || "Cash"}
                                     </span>
@@ -2121,7 +2147,7 @@ export default function OrdersPage() {
                           {currencySymbol}
                           {formatCurrencyAmount(
                             order?.display_sub_total ??
-                              (order?.subTotal || 0) / 100,
+                            (order?.subTotal || 0) / 100,
                             activeOrg?.country,
                           )}
                         </span>
@@ -2192,17 +2218,17 @@ export default function OrdersPage() {
                       })()}
                       {parseFloat(order?.display_discount_amount || "0") >
                         0 && (
-                        <div className="flex justify-between items-center text-emerald-700 text-xs">
-                          <span className="font-medium">Discount</span>
-                          <span className="font-semibold">
-                            -{currencySymbol}
-                            {formatCurrencyAmount(
-                              order?.display_discount_amount,
-                              activeOrg?.country,
-                            )}
-                          </span>
-                        </div>
-                      )}
+                          <div className="flex justify-between items-center text-emerald-700 text-xs">
+                            <span className="font-medium">Discount</span>
+                            <span className="font-semibold">
+                              -{currencySymbol}
+                              {formatCurrencyAmount(
+                                order?.display_discount_amount,
+                                activeOrg?.country,
+                              )}
+                            </span>
+                          </div>
+                        )}
                       <div className="border-t-2 border-[#0c0a09] pt-3 mt-4 flex justify-between items-baseline">
                         <div>
                           <span className="block text-xs uppercase tracking-widest font-semibold text-[#7a716b]">
@@ -2216,7 +2242,7 @@ export default function OrdersPage() {
                           {currencySymbol}
                           {formatCurrencyAmount(
                             order?.display_total_amount ??
-                              (order?.totalAmount || 0) / 100,
+                            (order?.totalAmount || 0) / 100,
                             activeOrg?.country,
                           )}
                         </span>
@@ -2243,12 +2269,12 @@ export default function OrdersPage() {
                           {currencySymbol}
                           {formatCurrencyAmount(
                             order?.display_refundable_amount ??
-                              Math.max(
-                                0,
-                                ((order?.totalCredit || 0) -
-                                  (order?.totalDebit || 0)) /
-                                  100,
-                              ),
+                            Math.max(
+                              0,
+                              ((order?.totalCredit || 0) -
+                                (order?.totalDebit || 0)) /
+                              100,
+                            ),
                             activeOrg?.country,
                           )}
                         </div>
@@ -2264,7 +2290,7 @@ export default function OrdersPage() {
                               0,
                               ((order?.totalCredit || 0) -
                                 (order?.totalDebit || 0)) /
-                                100,
+                              100,
                             ).toFixed(2);
                           setRefundAmountInput(remainingRefundable);
                           setDrawerTab("refund");
@@ -2288,75 +2314,92 @@ export default function OrdersPage() {
                       Order Actions
                     </h3>
 
-                    {/* 2-Column Action Grid */}
-                    <div className="grid grid-cols-2 gap-2.5 mb-5">
+                    {/* Responsive Balanced Action Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-5">
                       {/* Edit Order */}
-                      <button
-                        type="button"
-                        onClick={() => setIsEditOrderOpen(true)}
-                        style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
-                        className="flex items-center justify-center gap-2 px-3 py-2.5 bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95"
-                      >
-                        <EditIcon className="w-3.5 h-3.5 !text-white text-white" />
-                        <span className="!text-white text-white font-semibold text-xs">
-                          Edit Order
-                        </span>
-                      </button>
+                      <PermissionAction allowed={canUpdateOrders("orders")} action="update" className="w-full">
+                        <button
+                          type="button"
+                          disabled={!canUpdateOrders("orders")}
+                          onClick={() => canUpdateOrders("orders") && setIsEditOrderOpen(true)}
+                          style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
+                          className="w-full flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center disabled:cursor-not-allowed"
+                        >
+                          <EditIcon className="w-4 h-4 shrink-0 !text-white text-white" />
+                          <span className="!text-white text-white font-semibold text-xs truncate">
+                            Edit Order
+                          </span>
+                        </button>
+                      </PermissionAction>
 
-                      {/* Cancel Order */}
                       {(() => {
                         const hasPayment = Boolean(
                           order?.paymentStatus === "Paid" ||
                           (order?.netPaid && order.netPaid > 0) ||
                           (order?.totalCredit && order.totalCredit > 0) ||
-                          (order?.payments && order.payments.length > 0),
+                          (order?.payments && order.payments.length > 0)
                         );
+                        const canCancel = canDeleteOrders("orders") && !hasPayment;
                         return (
+                          <PermissionAction allowed={canDeleteOrders("orders")} action="delete" className="w-full">
                           <button
                             type="button"
-                            onClick={() =>
-                              !hasPayment && setIsDeleteDialogOpen(true)
-                            }
-                            disabled={hasPayment}
-                            title={
-                              hasPayment
-                                ? "Cannot cancel an order with completed payments. Issue a refund first."
-                                : undefined
-                            }
+                            onClick={() => canCancel && setIsDeleteDialogOpen(true)}
+                            disabled={!canCancel}
+                            title={hasPayment ? "Cannot cancel an order with completed payments. Issue a refund first." : undefined}
                             style={{
-                              backgroundColor: hasPayment
-                                ? "#292524"
-                                : "#1c1917",
-                              color: "#ffffff",
+                              backgroundColor: hasPayment ? "#292524" : "#1c1917",
+                              color: "#ffffff"
                             }}
-                            className={`flex items-center justify-center gap-2 px-3 py-2.5 !text-white text-white text-xs font-semibold rounded-lg transition-colors shadow-xs ${
-                              hasPayment
+                            className={`w-full flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] !text-white text-white text-xs font-semibold rounded-lg transition-colors shadow-xs text-center ${!canCancel
                                 ? "opacity-40 cursor-not-allowed select-none bg-[#292524]"
                                 : "bg-[#1c1917] hover:bg-black cursor-pointer hover:opacity-95"
-                            }`}
+                              }`}
                           >
-                            <TrashIcon className="w-3.5 h-3.5 !text-white text-white" />
-                            <span className="!text-white text-white font-semibold text-xs">
+                            <TrashIcon className="w-4 h-4 shrink-0 !text-white text-white" />
+                            <span className="!text-white text-white font-semibold text-xs truncate">
                               Cancel Order
                             </span>
                           </button>
+                          </PermissionAction>
                         );
                       })()}
 
-                      {/* Print Receipt */}
+                      {/* Bill & Receipt Preview */}
                       <button
                         type="button"
-                        disabled
-                        title="Print Thermal Receipt (Coming Soon)"
+                        onClick={() => {
+                          if (order) {
+                            router.push(`/orders/${order._id}/receipt`);
+                          }
+                        }}
+                        disabled={!order}
                         style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
-                        className="relative flex items-center justify-center gap-2 px-3 py-2.5 bg-[#1c1917] !text-white text-white text-xs font-semibold rounded-lg opacity-40 cursor-not-allowed select-none shadow-xs"
+                        className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center"
                       >
-                        <PrintIcon className="w-3.5 h-3.5 !text-white text-white shrink-0" />
-                        <span className="!text-white text-white font-semibold text-xs whitespace-nowrap">
-                          Print Receipt
+                        <PrintIcon className="w-4 h-4 shrink-0 !text-white text-white" />
+                        <span className="!text-white text-white font-semibold text-xs truncate">
+                          Receipt Preview &amp; QR
                         </span>
-                        <span className="absolute -top-2 -right-1 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider bg-amber-400 text-stone-900 border border-amber-300 rounded-full shadow-xs whitespace-nowrap leading-none pointer-events-none">
-                          Coming Soon
+                      </button>
+
+                      {/* Customer Review Details */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (order) {
+                            router.push(`/orders/${order._id}/review`);
+                          }
+                        }}
+                        disabled={!order}
+                        style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
+                        className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center"
+                      >
+                        <span className="material-symbols-outlined text-[18px] shrink-0 !text-white text-white">
+                          rate_review
+                        </span>
+                        <span className="!text-white text-white font-semibold text-xs truncate">
+                          Review Details &amp; Ratings
                         </span>
                       </button>
 
@@ -2365,10 +2408,10 @@ export default function OrdersPage() {
                         type="button"
                         onClick={handleDownloadPDF}
                         style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
-                        className="flex items-center justify-center gap-2 px-3 py-2.5 bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95"
+                        className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center"
                       >
-                        <DownloadIcon className="w-3.5 h-3.5 !text-white text-white" />
-                        <span className="!text-white text-white font-semibold text-xs">
+                        <DownloadIcon className="w-4 h-4 shrink-0 !text-white text-white" />
+                        <span className="!text-white text-white font-semibold text-xs truncate">
                           Download PDF
                         </span>
                       </button>
@@ -2381,23 +2424,23 @@ export default function OrdersPage() {
                           setDrawerTab("pay");
                         }}
                         style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
-                        className="flex items-center justify-center gap-2 px-3 py-2.5 bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95"
+                        className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center"
                       >
-                        <CreditCardIcon className="w-3.5 h-3.5 !text-white text-white" />
-                        <span className="!text-white text-white font-semibold text-xs">
+                        <CreditCardIcon className="w-4 h-4 shrink-0 !text-white text-white" />
+                        <span className="!text-white text-white font-semibold text-xs truncate">
                           Add Payment
                         </span>
                       </button>
 
-                      {/* Order Timeline */}
+                      {/* Order Timeline (Spans full width for balanced grid) */}
                       <button
                         type="button"
                         onClick={() => setDrawerTab("timeline")}
                         style={{ backgroundColor: "#1c1917", color: "#ffffff" }}
-                        className="flex items-center justify-center gap-2 px-3 py-2.5 bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95"
+                        className="col-span-1 sm:col-span-2 flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] bg-[#1c1917] hover:bg-black !text-white text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs hover:opacity-95 text-center"
                       >
-                        <TimelineIcon className="w-3.5 h-3.5 !text-white text-white" />
-                        <span className="!text-white text-white font-semibold text-xs">
+                        <TimelineIcon className="w-4 h-4 shrink-0 !text-white text-white" />
+                        <span className="!text-white text-white font-semibold text-xs truncate">
                           Order Timeline
                         </span>
                       </button>
@@ -2422,10 +2465,14 @@ export default function OrdersPage() {
                           Checking...
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#78716c] bg-[#f5f5f4] px-2 py-0.5 rounded-full border border-[#e7e5e4]">
+                        <Link
+                          href="/settings?tab=printers"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#78716c] bg-[#f5f5f4] hover:bg-[#e7e5e4] px-2 py-0.5 rounded-full border border-[#e7e5e4] transition-colors cursor-pointer"
+                          title="Click to connect printer in Settings"
+                        >
                           <span className="w-1.5 h-1.5 rounded-full bg-[#a8a29e]" />
-                          Disconnected
-                        </span>
+                          Disconnected • Connect
+                        </Link>
                       )}
                     </div>
                   </section>
@@ -2469,17 +2516,21 @@ export default function OrdersPage() {
                 background: #ffffff !important;
                 color: #000000 !important;
                 display: block !important;
-                font-family: "Courier New", Courier, monospace !important;
-                font-size: 11px !important;
+                font-family: Consolas, "Lucida Console", "Liberation Mono", Monaco, "Courier New", monospace !important;
+                font-size: 10px !important;
                 font-weight: 500 !important;
                 line-height: 1.25 !important;
                 white-space: pre !important;
-                letter-spacing: 0 !important;
+                letter-spacing: -0.15px !important;
                 word-break: normal !important;
                 z-index: 999999 !important;
                 box-shadow: none !important;
               }
               #printable-order-receipt pre {
+                font-family: inherit !important;
+                font-size: inherit !important;
+                font-weight: inherit !important;
+                letter-spacing: inherit !important;
                 padding-bottom: 25mm !important;
               }
             }
@@ -2545,33 +2596,30 @@ export default function OrdersPage() {
                   <button
                     type="button"
                     onClick={() => setDrawerTab("pay")}
-                    className={`py-1.5 text-xs font-semibold rounded-md text-center transition-all cursor-pointer ${
-                      drawerTab === "pay"
+                    className={`py-1.5 text-xs font-semibold rounded-md text-center transition-all cursor-pointer ${drawerTab === "pay"
                         ? "bg-[#0c0a09] text-white shadow-xs"
                         : "text-[#7a716b] hover:text-black hover:bg-white/60"
-                    }`}
+                      }`}
                   >
                     Pay
                   </button>
                   <button
                     type="button"
                     onClick={() => setDrawerTab("timeline")}
-                    className={`py-1.5 text-xs font-semibold rounded-md text-center transition-all cursor-pointer ${
-                      drawerTab === "timeline"
+                    className={`py-1.5 text-xs font-semibold rounded-md text-center transition-all cursor-pointer ${drawerTab === "timeline"
                         ? "bg-[#0c0a09] text-white shadow-xs"
                         : "text-[#7a716b] hover:text-black hover:bg-white/60"
-                    }`}
+                      }`}
                   >
                     Timeline
                   </button>
                   <button
                     type="button"
                     onClick={() => setDrawerTab("refund")}
-                    className={`py-1.5 text-xs font-semibold rounded-md text-center transition-all cursor-pointer ${
-                      drawerTab === "refund"
+                    className={`py-1.5 text-xs font-semibold rounded-md text-center transition-all cursor-pointer ${drawerTab === "refund"
                         ? "bg-[#0c0a09] text-white shadow-xs"
                         : "text-[#7a716b] hover:text-black hover:bg-white/60"
-                    }`}
+                      }`}
                   >
                     Refund
                   </button>
@@ -2612,11 +2660,10 @@ export default function OrdersPage() {
                             key={mode}
                             type="button"
                             onClick={() => setPaymentTenderMode(mode)}
-                            className={`py-2 text-xs font-semibold rounded-lg border text-center transition-colors cursor-pointer ${
-                              paymentTenderMode === mode
+                            className={`py-2 text-xs font-semibold rounded-lg border text-center transition-colors cursor-pointer ${paymentTenderMode === mode
                                 ? "bg-[#0c0a09] text-white border-[#0c0a09] shadow-xs"
                                 : "bg-white text-[#141010] border-[#e7e5e4] hover:bg-[#f4eee8]"
-                            }`}
+                              }`}
                           >
                             {mode}
                           </button>
@@ -2827,21 +2874,19 @@ export default function OrdersPage() {
 
                                   {/* Middle: Status Circle Node */}
                                   <div
-                                    className={`w-5 h-5 rounded-full border-2 border-white shadow-xs flex-shrink-0 transition-colors ${
-                                      isCompleted
+                                    className={`w-5 h-5 rounded-full border-2 border-white shadow-xs flex-shrink-0 transition-colors ${isCompleted
                                         ? "bg-[#219653] ring-2 ring-[#219653]/30"
                                         : "bg-[#262626]"
-                                    }`}
+                                      }`}
                                   />
 
                                   {/* Right: Process Label */}
                                   <div className="w-1/2 pl-6">
                                     <span
-                                      className={`text-sm block tracking-tight ${
-                                        isCompleted
+                                      className={`text-sm block tracking-tight ${isCompleted
                                           ? "font-semibold text-[#141010]"
                                           : "font-medium text-[#262626]"
-                                      }`}
+                                        }`}
                                     >
                                       {step.name}
                                     </span>
@@ -2878,8 +2923,8 @@ export default function OrdersPage() {
                       <div className="flex flex-wrap gap-2">
                         {(paymentModesList && paymentModesList.length > 0
                           ? paymentModesList.filter(
-                              (m: any) => m.active !== false,
-                            )
+                            (m: any) => m.active !== false,
+                          )
                           : []
                         ).map((pm: any) => {
                           const isSelected =
@@ -2891,11 +2936,10 @@ export default function OrdersPage() {
                               key={pm._id || pm.name}
                               type="button"
                               onClick={() => setRefundPaymentMode(pm.name)}
-                              className={`px-4 py-2 text-xs font-semibold rounded-md border text-center transition-all cursor-pointer ${
-                                isSelected
+                              className={`px-4 py-2 text-xs font-semibold rounded-md border text-center transition-all cursor-pointer ${isSelected
                                   ? "bg-[#141010] text-white border-[#141010] shadow-xs"
                                   : "bg-white text-[#141010] border border-[#141010]/80 hover:bg-[#f4eee8]"
-                              }`}
+                                }`}
                             >
                               {pm.name}
                             </button>
@@ -2934,11 +2978,10 @@ export default function OrdersPage() {
                         type="button"
                         onClick={handleSettlePayment}
                         disabled={!isValidPay}
-                        className={`w-full py-3 bg-[#0c0a09] text-white text-sm font-semibold rounded-lg shadow-xs transition-all text-center ${
-                          !isValidPay
+                        className={`w-full py-3 bg-[#0c0a09] text-white text-sm font-semibold rounded-lg shadow-xs transition-all text-center ${!isValidPay
                             ? "opacity-40 cursor-not-allowed pointer-events-none"
                             : "hover:bg-black cursor-pointer"
-                        }`}
+                          }`}
                       >
                         Record Payment ({currencySymbol}
                         {formatCurrencyAmount(settleAmt, activeOrg?.country)})
@@ -2980,11 +3023,10 @@ export default function OrdersPage() {
                         type="button"
                         onClick={handleIssueRefund}
                         disabled={!isRefundValid}
-                        className={`w-full py-3 bg-[#1f7d43] text-white text-sm font-semibold rounded-lg shadow-xs transition-all text-center ${
-                          !isRefundValid
+                        className={`w-full py-3 bg-[#1f7d43] text-white text-sm font-semibold rounded-lg shadow-xs transition-all text-center ${!isRefundValid
                             ? "opacity-40 cursor-not-allowed pointer-events-none"
                             : "hover:bg-[#186636] cursor-pointer"
-                        }`}
+                          }`}
                       >
                         Confirm Refund ({currencySymbol}
                         {displayAmt})
@@ -3132,9 +3174,8 @@ export default function OrdersPage() {
                   {formattedDateRangeText}
                 </span>
                 <ChevronDownIcon
-                  className={`w-3.5 h-3.5 text-[#5e5e5e] ml-1 transition-transform duration-150 ${
-                    isDateDropdownOpen ? "rotate-180" : ""
-                  }`}
+                  className={`w-3.5 h-3.5 text-[#5e5e5e] ml-1 transition-transform duration-150 ${isDateDropdownOpen ? "rotate-180" : ""
+                    }`}
                 />
               </button>
 
@@ -3154,11 +3195,10 @@ export default function OrdersPage() {
                             key={preset}
                             type="button"
                             onClick={() => handlePresetClick(preset)}
-                            className={`w-full text-left px-4 py-2 text-xs transition-colors cursor-pointer ${
-                              isSelected
+                            className={`w-full text-left px-4 py-2 text-xs transition-colors cursor-pointer ${isSelected
                                 ? "bg-[#0085d4] text-white font-medium"
                                 : "text-stone-800 hover:bg-stone-100 font-normal"
-                            }`}
+                              }`}
                           >
                             {preset}
                           </button>
@@ -3235,9 +3275,8 @@ export default function OrdersPage() {
                   </strong>
                 </span>
                 <ChevronDownIcon
-                  className={`w-3.5 h-3.5 text-[#5e5e5e] transition-transform duration-150 ${
-                    isStatusDropdownOpen ? "rotate-180" : ""
-                  }`}
+                  className={`w-3.5 h-3.5 text-[#5e5e5e] transition-transform duration-150 ${isStatusDropdownOpen ? "rotate-180" : ""
+                    }`}
                 />
               </button>
 
@@ -3253,11 +3292,10 @@ export default function OrdersPage() {
                           setActiveStage(stage.name);
                           setIsStatusDropdownOpen(false);
                         }}
-                        className={`w-full text-left px-4 py-2.5 text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
-                          isSelected
+                        className={`w-full text-left px-4 py-2.5 text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${isSelected
                             ? "bg-[#0c0a09] text-white font-semibold"
                             : "text-[#0c0a09] hover:bg-[#fdf8f7]"
-                        }`}
+                          }`}
                       >
                         <div className="flex items-center gap-2">
                           {stage.name !== "All" && (
@@ -3347,19 +3385,17 @@ export default function OrdersPage() {
                   key={stage.id}
                   type="button"
                   onClick={() => setActiveStage("All")}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg font-semibold shadow-sm flex-shrink-0 cursor-pointer transition-all ${
-                    isActive
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg font-semibold shadow-sm flex-shrink-0 cursor-pointer transition-all ${isActive
                       ? "bg-[#0c0a09] text-white"
                       : "bg-white border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#fdf8f7]"
-                  }`}
+                    }`}
                 >
                   <span>All</span>
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
-                      isActive
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${isActive
                         ? "bg-white/20 text-white"
                         : "bg-[#f1edec] text-[#5e5e5e]"
-                    }`}
+                      }`}
                   >
                     {count}
                   </span>
@@ -3372,11 +3408,10 @@ export default function OrdersPage() {
                 key={stage.id}
                 type="button"
                 onClick={() => setActiveStage(stage.name)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg font-medium transition-colors flex-shrink-0 cursor-pointer ${
-                  isActive
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg font-medium transition-colors flex-shrink-0 cursor-pointer ${isActive
                     ? "bg-[#fdf8f7] border border-[#0c0a09] text-[#0c0a09] shadow-xs font-semibold"
                     : "bg-white border border-[#e7e5e4] hover:bg-[#fdf8f7] text-[#5e5e5e]"
-                }`}
+                  }`}
               >
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
@@ -3491,9 +3526,9 @@ export default function OrdersPage() {
                               (p) =>
                                 p._id === order.orderStatusId ||
                                 p.name.trim().toLowerCase() ===
-                                  (order.orderStatusName || "")
-                                    .trim()
-                                    .toLowerCase(),
+                                (order.orderStatusName || "")
+                                  .trim()
+                                  .toLowerCase(),
                             );
                             const matchedStage = pipelineStages.find(
                               (st) =>
@@ -3504,22 +3539,21 @@ export default function OrdersPage() {
                               matchedProcess?.processColor ||
                               matchedStage?.color ||
                               (order.orderStatusName === "Cancelled" ||
-                              order.orderStatusName ===
+                                order.orderStatusName ===
                                 "Cancelled / Refunded" ||
-                              order.isRejected
+                                order.isRejected
                                 ? "#e11d48"
                                 : order.orderStatusName === "Completed" ||
-                                    order.isCompleted
+                                  order.isCompleted
                                   ? "#219653"
                                   : "#262626");
                             return (
                               <span className="inline-flex items-center gap-1.5 font-medium text-[#0c0a09]">
                                 <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
-                                    order.orderStatusName === "In progress"
+                                  className={`w-2 h-2 rounded-full shrink-0 ${order.orderStatusName === "In progress"
                                       ? "animate-pulse"
                                       : ""
-                                  }`}
+                                    }`}
                                   style={{ backgroundColor: dotColor }}
                                 />
                                 {order.orderStatusName || "Accepted"}
@@ -3546,7 +3580,7 @@ export default function OrdersPage() {
                         <td className="py-4 px-5">
                           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#f1edec] text-[#0c0a09] text-[11px] font-medium border border-[#e7e5e4]">
                             <span>{formatOrderTypeLabel(order.orderType)}</span>
-                            {order.table && (
+                            {order.orderType === "DineIn" && order.table && (
                               <>
                                 <span className="text-[#5e5e5e]">•</span>
                                 <span className="font-semibold text-[#0c0a09]">
@@ -3575,7 +3609,7 @@ export default function OrdersPage() {
                               {currencySymbol}
                               {formatCurrencyAmount(
                                 order?.display_total_amount ??
-                                  (order?.totalAmount || 0) / 100,
+                                (order?.totalAmount || 0) / 100,
                                 activeOrg?.country,
                               )}{" "}
                               Refunded
@@ -3591,7 +3625,7 @@ export default function OrdersPage() {
                               {currencySymbol}
                               {formatCurrencyAmount(
                                 order?.display_total_amount ??
-                                  (order?.totalAmount || 0) / 100,
+                                (order?.totalAmount || 0) / 100,
                                 activeOrg?.country,
                               )}{" "}
                               Paid
@@ -3602,7 +3636,7 @@ export default function OrdersPage() {
                               {currencySymbol}
                               {formatCurrencyAmount(
                                 order?.display_total_amount ??
-                                  (order?.totalAmount || 0) / 100,
+                                (order?.totalAmount || 0) / 100,
                                 activeOrg?.country,
                               )}{" "}
                               Unpaid (COD)
@@ -3613,7 +3647,7 @@ export default function OrdersPage() {
                               {currencySymbol}
                               {formatCurrencyAmount(
                                 order?.display_total_amount ??
-                                  (order?.totalAmount || 0) / 100,
+                                (order?.totalAmount || 0) / 100,
                                 activeOrg?.country,
                               )}{" "}
                               Unpaid
@@ -3626,7 +3660,7 @@ export default function OrdersPage() {
                           {currencySymbol}
                           {formatCurrencyAmount(
                             order?.display_total_amount ??
-                              (order?.totalAmount || 0) / 100,
+                            (order?.totalAmount || 0) / 100,
                             activeOrg?.country,
                           )}
                         </td>
@@ -3688,11 +3722,10 @@ export default function OrdersPage() {
                       key={pageNum}
                       type="button"
                       onClick={() => setCurrentPage(pageNum)}
-                      className={`w-8 h-8 flex items-center justify-center text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                        isCurrent
+                      className={`w-8 h-8 flex items-center justify-center text-xs font-semibold rounded-md transition-colors cursor-pointer ${isCurrent
                           ? "bg-[#0c0a09] text-white"
                           : "bg-white border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#fdf8f7]"
-                      }`}
+                        }`}
                     >
                       {pageNum}
                     </button>

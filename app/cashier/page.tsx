@@ -12,22 +12,42 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { UserButton, useUser } from "@clerk/nextjs";
 import CashierTablesView from "../components/CashierTablesView";
-import { useQuery, useMutation } from "convex/react";
+import {
+  CashierRoyalRewardsPanel,
+  INITIAL_CASHIER_LOYALTY_SELECTION,
+  type SelectedCashierLoyaltyReward,
+} from "./CashierRoyalRewardsPanel";
+import { useQuery, useMutation, useConvex } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
-import { generateDefxReceiptPlainString } from "../utils/defxReceiptFormatter";
+import {
+  generateDefxReceiptPlainString,
+  generateDefxKotPlainString,
+  generateWorkstationRunnerSlipPlainString,
+  KotOrder,
+  printThermalReceiptDocument,
+} from "../utils/defxReceiptFormatter";
 import { openReceiptPdfInNewTab } from "../utils/generateReceiptPdf";
 import {
   COUNTRY_DIAL_OPTIONS,
   formatPhoneNumberWithCountryCode,
   getPhoneCodeForCountry,
   getCurrencyForCountry,
+  resolveOrganizationCurrency,
   formatCurrencyAmount,
   formatStoreDate,
   formatStoreTime,
   formatStoreDateTime,
   isIndiaCountry,
 } from "../../lib/constants/countries";
+import {
+  CashierCustomerVoucherSection,
+  AppliedVoucherState,
+} from "./CashierCustomerVoucherSection";
+import {
+  CashierOrderConfirmationView,
+  hasConfirmedVoucherRedemption,
+} from "./CashierOrderConfirmationView";
 
 // ==========================================
 // DYNAMIC DIETARY MARK RENDERER
@@ -112,6 +132,7 @@ interface CartTab {
     zipCode: string;
     label?: string;
   };
+  appliedVoucher?: AppliedVoucherState | null;
 }
 
 // ==========================================
@@ -170,7 +191,7 @@ function CashierPosContent() {
   );
 
   const currencySymbol = useMemo(() => {
-    return activeOrg?.defaultCurrencySymbol || (activeOrg?.country ? getCurrencyForCountry(activeOrg.country)?.symbol : "$") || "$";
+    return resolveOrganizationCurrency(activeOrg).symbol;
   }, [activeOrg]);
 
   // 4. Query Tables, Staff (Employees), Customers, Payment Modes, and Printers
@@ -195,6 +216,10 @@ function CashierPosContent() {
   const printers = useQuery(
     api.organizationPrinters.list,
     activeOrg ? {} : "skip",
+  );
+  const liveOrders = useQuery(
+    api.orders.listLiveOrders,
+    activeOrg ? { organizationId: activeOrg._id } : "skip",
   );
   const orgFeatures = useQuery(
     api.organizationFeatures.list,
@@ -225,14 +250,23 @@ function CashierPosContent() {
     return feat ? feat.active : false;
   }, [orgFeatures]);
 
+  const skipPaymentOnCashierCard = useMemo(() => {
+    const feat = orgFeatures?.find((f) => f.featureKey === "skip_payment_on_cashier_card");
+    return feat ? feat.active : false;
+  }, [orgFeatures]);
+
   const isDineInActive = Boolean(activeOrg?.isDineIn);
   const isTakeAwayActive = Boolean(activeOrg?.isTakeAway ?? true);
   const isDeliveryActive = Boolean(activeOrg?.isDelivery);
   const isScheduledPickupActive = Boolean(activeOrg?.scheduledPickup);
   const isTableTabAllowed = isDineInActive && showTableTabInCashier;
 
-  // 5. Mutations
+  // 5. Mutations & Imperative Client
   const createOrderMutation = useMutation(api.orders.createOrder);
+  const recordLoyaltyCheckoutTransactionMutation = useMutation(
+    api.loyalty.recordLoyaltyCheckoutTransaction,
+  );
+  const convex = useConvex();
 
   // ==========================================
   // STATE MANAGEMENT WITH URL & LOCALSTORAGE PERSISTENCE
@@ -364,6 +398,19 @@ function CashierPosContent() {
   const [splitPart2Mode, setSplitPart2Mode] = useState<string>("UPI QR");
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
   const [completedOrderData, setCompletedOrderData] = useState<any>(null);
+  const [redeemedLoyaltyPoints, setRedeemedLoyaltyPoints] = useState<number>(0);
+  const [cashierLoyaltySelection, setCashierLoyaltySelection] =
+    useState<SelectedCashierLoyaltyReward>(INITIAL_CASHIER_LOYALTY_SELECTION);
+  const [cachedLoyaltyDetails, setCachedLoyaltyDetails] = useState<any>(null);
+
+  const handleCashierLoyaltySelectionChange = useCallback(
+    (next: SelectedCashierLoyaltyReward) => {
+      setCashierLoyaltySelection(next);
+      setRedeemedLoyaltyPoints(next.pointsToDeduct);
+    },
+    [],
+  );
+  const [isPrintingThermal, setIsPrintingThermal] = useState(false);
   const [notificationToast, setNotificationToast] = useState<string | null>(
     null,
   );
@@ -374,6 +421,10 @@ function CashierPosContent() {
   >("checking");
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const seenLiveOrderIdsRef = useRef<Set<string>>(new Set());
+  const printedLiveOrderIdsRef = useRef<Set<string>>(new Set());
+  const isInitialLiveOrderLoadRef = useRef(true);
+  const seenOrderItemCountsRef = useRef<Map<string, number>>(new Map());
 
   // Helper Toast
   const showToast = (msg: string) => {
@@ -382,6 +433,206 @@ function CashierPosContent() {
       setNotificationToast(null);
     }, 4000);
   };
+
+  // Auto-print KDS KOT & Workstation Runner Slip when an order is created or updated from Captain
+  useEffect(() => {
+    if (!liveOrders || !activeOrg) return;
+
+    // On initial mount/load, mark all existing open orders as seen and printed to prevent printing stale historical orders
+    if (isInitialLiveOrderLoadRef.current) {
+      liveOrders.forEach((o: any) => {
+        const orderIdStr = String(o._id);
+        seenLiveOrderIdsRef.current.add(orderIdStr);
+        printedLiveOrderIdsRef.current.add(orderIdStr);
+        seenOrderItemCountsRef.current.set(orderIdStr, o.items?.length || 0);
+      });
+      isInitialLiveOrderLoadRef.current = false;
+      return;
+    }
+
+    const isAutoPrintKdsActive = orgFeatures?.find(
+      (f) => f.featureKey === "kds_auto_print_on_fire"
+    )?.active;
+
+    const stationPrinter =
+      printers?.find((p) => p.printerUseFor === "Station") ||
+      printers?.[0];
+
+    const workstationPrinter =
+      printers?.find((p) => p.printerUseFor === "WorkStation");
+
+    const getFlag = (k: string) =>
+      orgFeatures?.find((f) => f.featureKey === k)?.active ?? false;
+
+    for (const order of liveOrders) {
+      const orderIdStr = String(order._id);
+      const isNewOrder = !seenLiveOrderIdsRef.current.has(orderIdStr);
+      const prevItemCount = seenOrderItemCountsRef.current.get(orderIdStr) ?? 0;
+      const currentItemCount = order.items?.length || 0;
+
+      if (isNewOrder) {
+        seenLiveOrderIdsRef.current.add(orderIdStr);
+        seenOrderItemCountsRef.current.set(orderIdStr, currentItemCount);
+
+        // If not already printed by the local Cashier completion handler
+        if (!printedLiveOrderIdsRef.current.has(orderIdStr)) {
+          printedLiveOrderIdsRef.current.add(orderIdStr);
+
+          const tableDisplay = order.table?.number ? `Table ${order.table.number}` : "";
+          const tokenDisplay = order.tokenNumber ? `#${order.tokenNumber}` : "";
+
+          // 1. AUTO-PRINT KOT / STATION TICKET TO KITCHEN PRINTER
+          if (isAutoPrintKdsActive && stationPrinter) {
+            try {
+              const kotOrder: KotOrder = {
+                orderNumber:
+                  order.orderNumber || String(order._id).slice(-4).toUpperCase(),
+                tokenNumber: order.tokenNumber,
+                orderType: order.orderType || "DineIn",
+                table: order.table ? { number: order.table.number } : null,
+                serverName: order.waiterName || "Captain",
+                waiterName: order.waiterName || "Captain",
+                guestCount: order.membersOnTable,
+                customerName: order.customerName,
+                customerPhone: order.customerPhone,
+                stationName: "Kitchen",
+                createdAt: order.createdAt || Date.now(),
+                firedAt: Date.now(),
+                specialNotes: order.specialNotes,
+                items: (order.items || []).map((it: any) => ({
+                  itemName: it.itemName || it.name,
+                  quantity: it.quantity,
+                  itemPrice: it.itemPrice || it.price,
+                  customizations: it.customizations?.map((c: any) => ({
+                    optionName: c.name || c.optionName,
+                  })),
+                  notes: it.notes,
+                })),
+              };
+
+              const kotStr = generateDefxKotPlainString(kotOrder, getFlag, 48);
+              printThermalReceiptDocument(
+                kotStr,
+                `KOT - Token #${order.tokenNumber || ""}`,
+                {
+                  printerType: stationPrinter.printerType,
+                  printerUrl: stationPrinter.printerUrl,
+                  printerPort: stationPrinter.printerPort,
+                  stationId: stationPrinter.stationId,
+                  silent: true,
+                }
+              ).catch((e) => console.warn("Auto-print Captain KOT failed:", e));
+            } catch (kotErr) {
+              console.warn("Failed generating auto KOT for Captain order:", kotErr);
+            }
+          }
+
+          // 2. AUTO-PRINT WORKSTATION / RUNNER SLIP
+          if (workstationPrinter) {
+            try {
+              const runnerOrder = {
+                orderNumber:
+                  order.orderNumber || String(order._id).slice(-4).toUpperCase(),
+                tokenNumber: order.tokenNumber,
+                orderType: order.orderType || "DineIn",
+                table: order.table ? { number: order.table.number } : undefined,
+                tableName: order.table?.number,
+                waiterName: order.waiterName || "Captain",
+                serverName: order.waiterName || "Captain",
+                customerName: order.customerName,
+                customerPhone: order.customerPhone,
+                createdAt: order.createdAt || Date.now(),
+                specialNotes: order.specialNotes,
+                items: (order.items || []).map((it: any) => ({
+                  itemName: it.itemName || it.name,
+                  name: it.name || it.itemName,
+                  quantity: it.quantity,
+                  customizations: it.customizations,
+                  notes: it.notes,
+                })),
+              };
+
+              const slipStr = generateWorkstationRunnerSlipPlainString(
+                runnerOrder,
+                activeOrg,
+                48
+              );
+
+              // 800ms stagger so if station & workstation printers are same physical device, commands do not collide
+              setTimeout(() => {
+                printThermalReceiptDocument(
+                  slipStr,
+                  `Runner Slip - Token #${order.tokenNumber || ""}`,
+                  {
+                    printerType: workstationPrinter.printerType,
+                    printerUrl: workstationPrinter.printerUrl,
+                    printerPort: workstationPrinter.printerPort,
+                    stationId: workstationPrinter.stationId,
+                    silent: true,
+                  }
+                ).catch((e) => console.warn("Auto-print Captain Runner slip failed:", e));
+              }, 800);
+            } catch (slipErr) {
+              console.warn("Failed generating auto Runner slip for Captain order:", slipErr);
+            }
+          }
+
+          if (order.orderSource === "Prest-Captain") {
+            showToast(`🖨️ Auto-printed KOT & Runner Slip for Captain Order (${tokenDisplay || tableDisplay})`);
+          }
+        }
+      } else if (currentItemCount > prevItemCount) {
+        // Additional items added to existing order (KOT #2)
+        seenOrderItemCountsRef.current.set(orderIdStr, currentItemCount);
+        const addedItems = (order.items || []).slice(prevItemCount);
+
+        if (isAutoPrintKdsActive && stationPrinter && addedItems.length > 0) {
+          try {
+            const kotOrder: KotOrder = {
+              orderNumber:
+                order.orderNumber || String(order._id).slice(-4).toUpperCase(),
+              tokenNumber: order.tokenNumber,
+              orderType: order.orderType || "DineIn",
+              table: order.table ? { number: order.table.number } : null,
+              serverName: order.waiterName || "Captain",
+              waiterName: order.waiterName || "Captain",
+              guestCount: order.membersOnTable,
+              customerName: order.customerName,
+              customerPhone: order.customerPhone,
+              stationName: "Kitchen",
+              createdAt: Date.now(),
+              firedAt: Date.now(),
+              specialNotes: "ADD-ON / KOT #2",
+              items: addedItems.map((it: any) => ({
+                itemName: it.itemName || it.name,
+                quantity: it.quantity,
+                itemPrice: it.itemPrice || it.price,
+                customizations: it.customizations?.map((c: any) => ({
+                  optionName: c.name || c.optionName,
+                })),
+                notes: it.notes,
+              })),
+            };
+
+            const kotStr = generateDefxKotPlainString(kotOrder, getFlag, 48);
+            printThermalReceiptDocument(
+              kotStr,
+              `KOT Add-on - Token #${order.tokenNumber || ""}`,
+              {
+                printerType: stationPrinter.printerType,
+                printerUrl: stationPrinter.printerUrl,
+                printerPort: stationPrinter.printerPort,
+                stationId: stationPrinter.stationId,
+                silent: true,
+              }
+            ).catch((e) => console.warn("Auto-print Add-on KOT failed:", e));
+          } catch (kotErr) {
+            console.warn("Failed generating add-on KOT:", kotErr);
+          }
+        }
+      }
+    }
+  }, [liveOrders, activeOrg, orgFeatures, printers]);
 
   // Hydrate cart tabs and active tab from localStorage on mount (preserves cart across page refreshes)
   useEffect(() => {
@@ -928,7 +1179,151 @@ function CashierPosContent() {
   const cartSubtotalPaise = taxCalculation.subtotalPaise;
   const taxGstPaise = taxCalculation.totalTaxPaise;
   const deliveryFeePaise = taxCalculation.deliveryFeePaise;
-  const totalPayablePaise = taxCalculation.totalPayablePaise;
+
+  // Query Member Loyalty Status & Checkout Details
+  const preQueryDiscountPaise = useMemo(() => {
+    if (!hasCustomerPhone || cartSubtotalPaise <= 0 || !cachedLoyaltyDetails?.isLoyaltyActive) {
+      return 0;
+    }
+    if (
+      cashierLoyaltySelection.mode === "burn_reward" ||
+      cashierLoyaltySelection.mode === "claimed_voucher"
+    ) {
+      return Math.min(cartSubtotalPaise, Math.max(0, cashierLoyaltySelection.discountPaise));
+    }
+    if (!redeemedLoyaltyPoints || !cachedLoyaltyDetails?.redemption?.isEligible) {
+      return 0;
+    }
+    const val = cachedLoyaltyDetails?.redemption?.pointValuation || 0.1;
+    const maxPts = cachedLoyaltyDetails?.redemption?.maxRedeemablePoints ?? redeemedLoyaltyPoints;
+    const clampedPts = Math.min(redeemedLoyaltyPoints, maxPts);
+    return Math.round(clampedPts * val * 100);
+  }, [
+    hasCustomerPhone,
+    cartSubtotalPaise,
+    redeemedLoyaltyPoints,
+    cachedLoyaltyDetails,
+    cashierLoyaltySelection,
+  ]);
+
+  const rawLoyaltyCheckoutDetails = useQuery(
+    api.loyalty.getMemberLoyaltyCheckoutDetails,
+    activeOrg && hasCustomerPhone && cartSubtotalPaise > 0
+      ? {
+          explicitOrgId: activeOrg._id,
+          phone: activeCart?.customerPhone?.trim() || "",
+          subtotalPaise: cartSubtotalPaise,
+          orderType: activeCart?.orderType,
+          channel: "cashier",
+          billTotalPaise: Math.max(0, taxCalculation.totalPayablePaise - preQueryDiscountPaise),
+          discountAmountPaise: preQueryDiscountPaise > 0 ? preQueryDiscountPaise : undefined,
+          taxPaise: taxCalculation.taxExclusivePaise,
+          hasDiscountApplied:
+            redeemedLoyaltyPoints > 0 || cashierLoyaltySelection.mode !== "none",
+          cartItems: (activeCart?.items || []).map((ci) => {
+            const addOnTotal = (ci.customizations || []).reduce(
+              (acc: number, c: any) => acc + (c.price || 0),
+              0,
+            );
+            return {
+              itemId: String(ci.itemId),
+              lineTotalPaise: ((ci.price || 0) + addOnTotal) * (ci.quantity || 1),
+            };
+          }),
+        }
+      : "skip",
+  );
+
+  // Preserve last resolved loyalty details across Convex query re-fetches
+  // (e.g. when hasDiscountApplied flips true -> false on applying points)
+  const lastLoyaltyPhoneRef = useRef<string>("");
+
+  useEffect(() => {
+    const phoneKey = activeCart?.customerPhone?.trim() || "";
+    if (lastLoyaltyPhoneRef.current !== phoneKey) {
+      lastLoyaltyPhoneRef.current = phoneKey;
+      setCachedLoyaltyDetails(null);
+      setRedeemedLoyaltyPoints(0);
+      setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
+    }
+  }, [activeCart?.customerPhone]);
+
+  useEffect(() => {
+    if (!hasCustomerPhone || cartSubtotalPaise <= 0) {
+      setCachedLoyaltyDetails(null);
+      setRedeemedLoyaltyPoints(0);
+      setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
+      return;
+    }
+    if (rawLoyaltyCheckoutDetails !== undefined) {
+      setCachedLoyaltyDetails(rawLoyaltyCheckoutDetails);
+      if (!rawLoyaltyCheckoutDetails?.isLoyaltyActive) {
+        setRedeemedLoyaltyPoints(0);
+        setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
+      } else if (cashierLoyaltySelection.mode === "points_offset") {
+        const maxAllowed =
+          rawLoyaltyCheckoutDetails?.redemption?.maxRedeemablePoints ?? 0;
+        if (redeemedLoyaltyPoints > maxAllowed) {
+          setRedeemedLoyaltyPoints(maxAllowed);
+          setCashierLoyaltySelection((prev) => ({
+            ...prev,
+            pointsToDeduct: maxAllowed,
+            discountPaise: Math.round(
+              maxAllowed *
+                (rawLoyaltyCheckoutDetails?.redemption?.pointValuation || 0.1) *
+                100,
+            ),
+          }));
+        }
+      }
+    }
+  }, [
+    hasCustomerPhone,
+    cartSubtotalPaise,
+    rawLoyaltyCheckoutDetails,
+    redeemedLoyaltyPoints,
+    cashierLoyaltySelection.mode,
+  ]);
+
+  const loyaltyCheckoutDetails =
+    rawLoyaltyCheckoutDetails !== undefined
+      ? rawLoyaltyCheckoutDetails
+      : hasCustomerPhone && cartSubtotalPaise > 0
+        ? cachedLoyaltyDetails
+        : null;
+
+  const pointValuation = loyaltyCheckoutDetails?.redemption?.pointValuation || 0.1;
+
+  const loyaltyDiscountPaise = useMemo(() => {
+    if (!loyaltyCheckoutDetails?.isLoyaltyActive) return 0;
+    if (
+      cashierLoyaltySelection.mode === "burn_reward" ||
+      cashierLoyaltySelection.mode === "claimed_voucher"
+    ) {
+      return Math.min(cartSubtotalPaise, Math.max(0, cashierLoyaltySelection.discountPaise));
+    }
+    if (!redeemedLoyaltyPoints || !loyaltyCheckoutDetails?.redemption?.isEligible) {
+      return 0;
+    }
+    const maxPts = loyaltyCheckoutDetails.redemption.maxRedeemablePoints;
+    const clampedPts = Math.min(redeemedLoyaltyPoints, maxPts);
+    return Math.round(clampedPts * pointValuation * 100);
+  }, [
+    redeemedLoyaltyPoints,
+    loyaltyCheckoutDetails,
+    pointValuation,
+    cashierLoyaltySelection,
+    cartSubtotalPaise,
+  ]);
+
+  const totalPayablePaise = Math.max(0, taxCalculation.totalPayablePaise - loyaltyDiscountPaise);
+
+  // Voucher deduction calculations
+  const voucherDeductionPaise = activeCart?.appliedVoucher
+    ? Math.min(activeCart.appliedVoucher.amountPaise, totalPayablePaise)
+    : 0;
+  const remainingPayablePaise = Math.max(0, totalPayablePaise - voucherDeductionPaise);
+  const isVoucherFullyCovering = activeCart?.appliedVoucher != null && remainingPayablePaise === 0;
 
   // Synchronize Live State with Customer Front Display (CFD) via zero-latency BroadcastChannel
   useEffect(() => {
@@ -984,7 +1379,7 @@ function CashierPosContent() {
           })),
           totals: {
             subTotal: cartSubtotalPaise,
-            discountAmount: 0,
+            discountAmount: loyaltyDiscountPaise,
             taxTotal: taxGstPaise,
             deliveryCharge: deliveryFeePaise,
             totalAmount: totalPayablePaise,
@@ -1187,13 +1582,23 @@ function CashierPosContent() {
     }
   }, [activePaymentChannels, selectedPaymentMode]);
 
-  // Auto-fill exact cash/card/upi/split tendered when entering Step 3 Payment screen or when cart total updates
+  // Auto-fill exact cash/card/upi/split tendered when entering Step 3 Payment screen or when remaining payable updates
   useEffect(() => {
     if (currentStep === 3) {
-      const required = (totalPayablePaise / 100).toFixed(2);
-      const half1 = (Math.floor(totalPayablePaise / 2) / 100).toFixed(2);
+      if (isVoucherFullyCovering || remainingPayablePaise === 0) {
+        setTenderCashGiven("0.00");
+        setTenderCardGiven("0.00");
+        setTenderUpiGiven("0.00");
+        setSplitPart1Amount("0.00");
+        setSplitPart2Amount("0.00");
+        setCustomTenderGiven("0.00");
+        return;
+      }
+
+      const required = (remainingPayablePaise / 100).toFixed(2);
+      const half1 = (Math.floor(remainingPayablePaise / 2) / 100).toFixed(2);
       const half2 = (
-        (totalPayablePaise - Math.floor(totalPayablePaise / 2)) /
+        (remainingPayablePaise - Math.floor(remainingPayablePaise / 2)) /
         100
       ).toFixed(2);
       const lower = selectedPaymentMode.toLowerCase();
@@ -1204,7 +1609,8 @@ function CashierPosContent() {
           if (
             !prev.trim() ||
             isNaN(parsed) ||
-            Math.round(parsed * 100) < totalPayablePaise
+            Math.round(parsed * 100) < remainingPayablePaise ||
+            (voucherDeductionPaise > 0 && Math.round(parsed * 100) === totalPayablePaise)
           ) {
             return required;
           }
@@ -1212,26 +1618,51 @@ function CashierPosContent() {
         });
       } else if (lower.includes("card")) {
         setTenderCardGiven((prev) =>
-          !prev.trim() || prev === "0" ? required : prev,
+          !prev.trim() ||
+          prev === "0" ||
+          prev === "0.00" ||
+          (voucherDeductionPaise > 0 &&
+            Math.round(parseFloat(prev || "0") * 100) === totalPayablePaise)
+            ? required
+            : prev,
         );
       } else if (lower.includes("upi") || lower.includes("qr")) {
         setTenderUpiGiven((prev) =>
-          !prev.trim() || prev === "0" ? required : prev,
+          !prev.trim() ||
+          prev === "0" ||
+          prev === "0.00" ||
+          (voucherDeductionPaise > 0 &&
+            Math.round(parseFloat(prev || "0") * 100) === totalPayablePaise)
+            ? required
+            : prev,
         );
       } else if (lower.includes("split")) {
         setSplitPart1Amount((prev) =>
-          !prev.trim() || prev === "0" ? half1 : prev,
+          !prev.trim() || prev === "0" || prev === "0.00" ? half1 : prev,
         );
         setSplitPart2Amount((prev) =>
-          !prev.trim() || prev === "0" ? half2 : prev,
+          !prev.trim() || prev === "0" || prev === "0.00" ? half2 : prev,
         );
       } else {
         setCustomTenderGiven((prev) =>
-          !prev.trim() || prev === "0" ? required : prev,
+          !prev.trim() ||
+          prev === "0" ||
+          prev === "0.00" ||
+          (voucherDeductionPaise > 0 &&
+            Math.round(parseFloat(prev || "0") * 100) === totalPayablePaise)
+            ? required
+            : prev,
         );
       }
     }
-  }, [currentStep, selectedPaymentMode, totalPayablePaise]);
+  }, [
+    currentStep,
+    selectedPaymentMode,
+    remainingPayablePaise,
+    totalPayablePaise,
+    voucherDeductionPaise,
+    isVoucherFullyCovering,
+  ]);
 
   const totalCartItemCount = useMemo(() => {
     if (!activeCart) return 0;
@@ -1276,10 +1707,68 @@ function CashierPosContent() {
   // CART ACTIONS
   // ==========================================
 
+  const mapCartItemForValidation = (ci: CartItem) => ({
+    itemId: ci.itemId,
+    quantity: ci.quantity,
+    customizations:
+      ci.customizations && ci.customizations.length > 0
+        ? ci.customizations.map((c) => ({
+            customizationId: c.customizationId,
+            optionId: c.optionId,
+          }))
+        : undefined,
+  });
+
+  const validateItemForCart = useCallback(
+    async (
+      projectedItems: Array<{
+        itemId: Id<"items">;
+        quantity: number;
+        customizations?: Array<{
+          customizationId: Id<"customizations">;
+          optionId: Id<"customizationItems">;
+        }>;
+      }>,
+    ): Promise<boolean> => {
+      if (!activeOrg?._id) return true;
+      try {
+        const result = await convex.query(
+          api.inventory.validateCashierItemSelection,
+          {
+            organizationId: activeOrg._id,
+            items: projectedItems,
+          },
+        );
+        if (!result.valid) {
+          showToast(result.error);
+          return false;
+        }
+        return true;
+      } catch (err: any) {
+        const msg = err?.data || err?.message;
+        const cleanMsg =
+          typeof msg === "string"
+            ? msg.replace(/^[\s\S]*(?:Server Error|Uncaught Error:)\s*/, "").trim()
+            : "Unable to validate item inventory";
+        showToast(cleanMsg);
+        return false;
+      }
+    },
+    [activeOrg?._id, convex],
+  );
+
   // Add Item to Current Cart (Standard Direct)
   const handleAddItemToCart = useCallback(
-    (item: any, quantityToAdd: number = 1) => {
+    async (item: any, quantityToAdd: number = 1) => {
       if (!item || quantityToAdd <= 0) return;
+      const targetItemId = (item._id || item.id) as Id<"items">;
+      const projectedItems = [
+        ...activeCart.items.map(mapCartItemForValidation),
+        { itemId: targetItemId, quantity: quantityToAdd },
+      ];
+      const isValid = await validateItemForCart(projectedItems);
+      if (!isValid) return;
+
       setCartTabs((prevTabs) =>
         prevTabs.map((cart) => {
           if (cart.id !== activeCartId) return cart;
@@ -1289,8 +1778,11 @@ function CashierPosContent() {
               (!ci.customizations || ci.customizations.length === 0),
           );
           if (existingIndex > -1) {
-            const updatedItems = [...cart.items];
-            updatedItems[existingIndex].quantity += quantityToAdd;
+            const updatedItems = cart.items.map((ci, idx) =>
+              idx === existingIndex
+                ? { ...ci, quantity: ci.quantity + quantityToAdd }
+                : ci,
+            );
             return { ...cart, items: updatedItems };
           } else {
             const types =
@@ -1326,12 +1818,12 @@ function CashierPosContent() {
       );
       showToast(`Added ${quantityToAdd}x ${item.name} to ${activeCart.label}`);
     },
-    [activeCartId, activeCart],
+    [activeCartId, activeCart, validateItemForCart],
   );
 
   // Catalog Item Click - Opens Customization Modal if published customizations or chef prep preferences exist
   const handleCatalogItemClick = useCallback(
-    (
+    async (
       entry: { item: any; customizations?: any[] },
       quantityToAdd: number = 1,
     ) => {
@@ -1350,6 +1842,14 @@ function CashierPosContent() {
         Array.isArray(rawPrepPrefs) && rawPrepPrefs.length > 0;
 
       if (activeCusts.length > 0 || hasPrepPrefs) {
+        const targetItemId = (entry.item._id || entry.item.id) as Id<"items">;
+        const projectedItems = [
+          ...activeCart.items.map(mapCartItemForValidation),
+          { itemId: targetItemId, quantity: quantityToAdd },
+        ];
+        const isValid = await validateItemForCart(projectedItems);
+        if (!isValid) return;
+
         setCustomizingCatalogEntry({
           item: entry.item,
           customizations: activeCusts,
@@ -1372,7 +1872,7 @@ function CashierPosContent() {
         handleAddItemToCart(entry.item, quantityToAdd);
       }
     },
-    [handleAddItemToCart],
+    [handleAddItemToCart, activeCart.items, validateItemForCart],
   );
 
   // Toggle Customization Option inside Modal
@@ -1426,7 +1926,7 @@ function CashierPosContent() {
   };
 
   // Confirm Customization Modal and Add Customized Item to Cart
-  const handleConfirmCustomizationModal = useCallback(() => {
+  const handleConfirmCustomizationModal = useCallback(async () => {
     if (!customizingCatalogEntry) return;
 
     const item = customizingCatalogEntry.item;
@@ -1513,6 +2013,25 @@ function CashierPosContent() {
           : undefined,
     };
 
+    const targetItemId = (item._id || item.id) as Id<"items">;
+    const projectedCustomizations =
+      flatCustomizations.length > 0
+        ? flatCustomizations.map((c) => ({
+            customizationId: c.customizationId,
+            optionId: c.optionId,
+          }))
+        : undefined;
+    const projectedItems = [
+      ...activeCart.items.map(mapCartItemForValidation),
+      {
+        itemId: targetItemId,
+        quantity: customizationQty,
+        customizations: projectedCustomizations,
+      },
+    ];
+    const isValid = await validateItemForCart(projectedItems);
+    if (!isValid) return;
+
     setCartTabs((prevTabs) =>
       prevTabs.map((cart) => {
         if (cart.id !== activeCartId) return cart;
@@ -1529,8 +2048,11 @@ function CashierPosContent() {
         );
 
         if (existingIndex > -1) {
-          const updatedItems = [...cart.items];
-          updatedItems[existingIndex].quantity += customizationQty;
+          const updatedItems = cart.items.map((ci, idx) =>
+            idx === existingIndex
+              ? { ...ci, quantity: ci.quantity + customizationQty }
+              : ci,
+          );
           return { ...cart, items: updatedItems };
         } else {
           return { ...cart, items: [...cart.items, newItem] };
@@ -1548,10 +2070,28 @@ function CashierPosContent() {
     customizationQty,
     activeCartId,
     activeCart,
+    validateItemForCart,
   ]);
 
   // Modify Quantity
-  const handleUpdateItemQuantity = (cartItemKey: string, newQty: number) => {
+  const handleUpdateItemQuantity = async (cartItemKey: string, newQty: number) => {
+    const existingItem = activeCart.items.find(
+      (ci) =>
+        ci.cartItemId === cartItemKey ||
+        (ci.itemId as unknown as string) === cartItemKey,
+    );
+    if (existingItem && newQty > existingItem.quantity) {
+      const projectedItems = activeCart.items.map((ci) => {
+        const mapped = mapCartItemForValidation(ci);
+        return ci.cartItemId === cartItemKey ||
+          (ci.itemId as unknown as string) === cartItemKey
+          ? { ...mapped, quantity: newQty }
+          : mapped;
+      });
+      const isValid = await validateItemForCart(projectedItems);
+      if (!isValid) return;
+    }
+
     setCartTabs((prevTabs) =>
       prevTabs.map((cart) => {
         if (cart.id !== activeCartId) return cart;
@@ -1622,6 +2162,7 @@ function CashierPosContent() {
           deliveryInstructions: undefined,
           scheduledDate: undefined,
           scheduledTime: undefined,
+          appliedVoucher: null,
         };
       }),
     );
@@ -1641,8 +2182,58 @@ function CashierPosContent() {
   const handleResetToNewOrder = useCallback(() => {
     handleClearCart();
     setCompletedOrderData(null);
+    setRedeemedLoyaltyPoints(0);
+    setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
     goToStep(1);
   }, [handleClearCart, goToStep]);
+
+  // Thermal Receipt Printing for Completed Cashier Order
+  const handlePrintThermalReceipt = useCallback(async () => {
+    if (!completedOrderData) return;
+    setIsPrintingThermal(true);
+    try {
+      const receiptStr = generateDefxReceiptPlainString(
+        completedOrderData,
+        activeOrg,
+        48
+      );
+      const targetPrinter =
+        printers?.find((p) => p.printerUseFor === "Cashier") ||
+        printers?.find((p) => p.printerUseFor === "Station") ||
+        printers?.[0];
+
+      const printed = await printThermalReceiptDocument(
+        receiptStr,
+        `Receipt ${completedOrderData.orderNumber || ""}`,
+        targetPrinter
+          ? {
+              printerType: targetPrinter.printerType,
+              printerUrl: targetPrinter.printerUrl,
+              printerPort: targetPrinter.printerPort,
+              stationId: targetPrinter.stationId,
+            }
+          : undefined
+      );
+
+      // Fallback: if silent direct printing returned false or no printer window was dispatched, open PDF receipt
+      if (!printed) {
+        openReceiptPdfInNewTab({
+          order: completedOrderData,
+          org: activeOrg,
+        });
+      }
+    } catch (err) {
+      console.error("Thermal print failed, opening PDF fallback:", err);
+      openReceiptPdfInNewTab({
+        order: completedOrderData,
+        org: activeOrg,
+      });
+    } finally {
+      setIsPrintingThermal(false);
+    }
+  }, [completedOrderData, activeOrg, printers]);
+
+
 
   // Matched customer profile for active cart
   const matchedCustomer = useMemo(() => {
@@ -1781,47 +2372,40 @@ function CashierPosContent() {
     }
 
     const checkStatus = async () => {
-      if (cashierPrinter.printerType === "Usb") {
+      // 1. Bluetooth check
+      if (cashierPrinter.printerType === "Bluetooth" || cashierPrinter.printerPort === "BT") {
+        if (typeof navigator !== "undefined" && "bluetooth" in navigator) {
+          try {
+            const available = await (navigator as any).bluetooth.getAvailability?.();
+            if (available === false) {
+              if (isMounted) setPrinterStatus("disconnected");
+              return;
+            }
+          } catch {}
+        }
+      }
+
+      // 2. USB WebUSB check
+      if (cashierPrinter.printerType === "Usb" || cashierPrinter.printerPort === "USB") {
         if (typeof navigator !== "undefined" && "usb" in navigator) {
           try {
             const devices = await (navigator as any).usb.getDevices();
-            if (isMounted) {
-              setPrinterStatus(
-                devices.length > 0 ? "connected" : "disconnected",
-              );
-            }
-            return;
-          } catch {
-            if (isMounted) setPrinterStatus("disconnected");
-            return;
-          }
-        }
-        if (isMounted) setPrinterStatus("disconnected");
-        return;
-      }
-
-      if (cashierPrinter.printerType === "Bluetooth") {
-        if (typeof navigator !== "undefined" && "bluetooth" in navigator) {
-          try {
-            const devices = await (navigator as any).bluetooth.getDevices?.();
             if (devices && devices.length > 0) {
               if (isMounted) setPrinterStatus("connected");
               return;
             }
           } catch {}
         }
-        if (isMounted) setPrinterStatus("disconnected");
-        return;
       }
 
-      // LAN Ping
+      // 3. Hardware check via /api/printers/test-connection (handles Windows Bluetooth/COM8, Windows USB spooler, and LAN TCP socket)
       try {
         const res = await fetch("/api/printers/test-connection", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             printerUrl: cashierPrinter.printerUrl,
-            printerPort: cashierPrinter.printerPort || "9100",
+            printerPort: cashierPrinter.printerPort || (cashierPrinter.printerType === "Bluetooth" ? "BT" : cashierPrinter.printerType === "Usb" ? "USB" : "9100"),
             printerType: cashierPrinter.printerType,
           }),
         });
@@ -1835,9 +2419,27 @@ function CashierPosContent() {
     };
 
     checkStatus();
-    const interval = setInterval(checkStatus, 30000);
+
+    // Event listeners for instant Bluetooth and USB state changes
+    const bt = typeof navigator !== "undefined" && "bluetooth" in navigator ? (navigator as any).bluetooth : null;
+    const handleBtAvailability = () => { if (isMounted) checkStatus(); };
+    if (bt?.addEventListener) bt.addEventListener("availabilitychanged", handleBtAvailability);
+
+    const usb = typeof navigator !== "undefined" && "usb" in navigator ? (navigator as any).usb : null;
+    const handleUsbChange = () => { if (isMounted) checkStatus(); };
+    if (usb?.addEventListener) {
+      usb.addEventListener("connect", handleUsbChange);
+      usb.addEventListener("disconnect", handleUsbChange);
+    }
+
+    const interval = setInterval(checkStatus, 10000);
     return () => {
       isMounted = false;
+      if (bt?.removeEventListener) bt.removeEventListener("availabilitychanged", handleBtAvailability);
+      if (usb?.removeEventListener) {
+        usb.removeEventListener("connect", handleUsbChange);
+        usb.removeEventListener("disconnect", handleUsbChange);
+      }
       clearInterval(interval);
     };
   }, [printers]);
@@ -1846,70 +2448,74 @@ function CashierPosContent() {
   // ORDER SUBMISSION & PAYMENT FLOW
   // ==========================================
 
-  const handleCompleteOrder = useCallback(async () => {
-    if (!activeOrg) return;
-    if (activeCart.items.length === 0) {
-      showToast("Cannot place order with an empty cart");
-      return;
-    }
+  const handleCompleteOrder = useCallback(
+    async (isPostpaid?: boolean | React.MouseEvent) => {
+      const isPostpaidOrder = isPostpaid === true;
+      if (!activeOrg) return;
+      if (activeCart.items.length === 0) {
+        showToast("Cannot place order with an empty cart");
+        return;
+      }
 
-    const lowerMode = selectedPaymentMode.toLowerCase();
-    if (lowerMode.includes("cash")) {
-      const cashStr =
-        tenderCashGiven.trim() || (totalPayablePaise / 100).toFixed(2);
-      const given = parseFloat(cashStr);
-      const required = totalPayablePaise / 100;
-      if (isNaN(given) || given <= 0) {
-        showToast("Please enter a valid cash tendered amount.");
-        return;
+      const lowerMode = selectedPaymentMode.toLowerCase();
+      if (!isPostpaidOrder && !isVoucherFullyCovering && remainingPayablePaise > 0) {
+        if (lowerMode.includes("cash")) {
+          const cashStr =
+            tenderCashGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
+          const given = parseFloat(cashStr);
+          const required = remainingPayablePaise / 100;
+          if (isNaN(given) || given <= 0) {
+            showToast("Please enter a valid cash tendered amount.");
+            return;
+          }
+          if (Math.round(given * 100) < remainingPayablePaise) {
+            showToast(
+              `Insufficient cash tendered (${taxCalculation.currencySymbol}${given.toFixed(2)}). Remaining payable is ${taxCalculation.currencySymbol}${required.toFixed(2)}.`,
+            );
+            return;
+          }
+        } else if (lowerMode.includes("card")) {
+          const cardStr =
+            tenderCardGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
+          const given = parseFloat(cardStr);
+          if (isNaN(given) || given <= 0) {
+            showToast("Please enter a valid card charge amount.");
+            return;
+          }
+        } else if (lowerMode.includes("upi") || lowerMode.includes("qr")) {
+          const upiStr =
+            tenderUpiGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
+          const given = parseFloat(upiStr);
+          if (isNaN(given) || given <= 0) {
+            showToast("Please enter a valid UPI amount.");
+            return;
+          }
+        } else if (lowerMode.includes("split")) {
+          const p1 = parseFloat(splitPart1Amount.trim() || "0");
+          const p2 = parseFloat(splitPart2Amount.trim() || "0");
+          if (isNaN(p1) || p1 <= 0 || isNaN(p2) || p2 <= 0) {
+            showToast("Both split payment amounts must be greater than zero.");
+            return;
+          }
+          const totalSplitPaise = Math.round((p1 + p2) * 100);
+          if (totalSplitPaise !== remainingPayablePaise) {
+            showToast(
+              `Split amounts total (${taxCalculation.currencySymbol}${(totalSplitPaise / 100).toFixed(2)}) must equal remaining payable (${taxCalculation.currencySymbol}${(remainingPayablePaise / 100).toFixed(2)}).`,
+            );
+            return;
+          }
+        } else {
+          const customStr =
+            customTenderGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
+          const given = parseFloat(customStr);
+          if (isNaN(given) || given <= 0) {
+            showToast(`Please enter a valid amount for ${selectedPaymentMode}.`);
+            return;
+          }
+        }
       }
-      if (Math.round(given * 100) < totalPayablePaise) {
-        showToast(
-          `Insufficient cash tendered (${taxCalculation.currencySymbol}${given.toFixed(2)}). Total payable is ${taxCalculation.currencySymbol}${required.toFixed(2)}.`,
-        );
-        return;
-      }
-    } else if (lowerMode.includes("card")) {
-      const cardStr =
-        tenderCardGiven.trim() || (totalPayablePaise / 100).toFixed(2);
-      const given = parseFloat(cardStr);
-      if (isNaN(given) || given <= 0) {
-        showToast("Please enter a valid card charge amount.");
-        return;
-      }
-    } else if (lowerMode.includes("upi") || lowerMode.includes("qr")) {
-      const upiStr =
-        tenderUpiGiven.trim() || (totalPayablePaise / 100).toFixed(2);
-      const given = parseFloat(upiStr);
-      if (isNaN(given) || given <= 0) {
-        showToast("Please enter a valid UPI amount.");
-        return;
-      }
-    } else if (lowerMode.includes("split")) {
-      const p1 = parseFloat(splitPart1Amount.trim() || "0");
-      const p2 = parseFloat(splitPart2Amount.trim() || "0");
-      if (isNaN(p1) || p1 <= 0 || isNaN(p2) || p2 <= 0) {
-        showToast("Both split payment amounts must be greater than zero.");
-        return;
-      }
-      const totalSplitPaise = Math.round((p1 + p2) * 100);
-      if (totalSplitPaise !== totalPayablePaise) {
-        showToast(
-          `Split amounts total (${taxCalculation.currencySymbol}${(totalSplitPaise / 100).toFixed(2)}) must equal payable total (${taxCalculation.currencySymbol}${(totalPayablePaise / 100).toFixed(2)}).`,
-        );
-        return;
-      }
-    } else {
-      const customStr =
-        customTenderGiven.trim() || (totalPayablePaise / 100).toFixed(2);
-      const given = parseFloat(customStr);
-      if (isNaN(given) || given <= 0) {
-        showToast(`Please enter a valid amount for ${selectedPaymentMode}.`);
-        return;
-      }
-    }
 
-    try {
+      try {
       setIsProcessingOrder(true);
 
       const itemsPayload = activeCart.items.map((ci) => ({
@@ -1957,6 +2563,7 @@ function CashierPosContent() {
       }
 
       if (
+        !isPostpaidOrder &&
         customTenderRef.trim() &&
         !lowerMode.includes("cash") &&
         !lowerMode.includes("card") &&
@@ -2028,17 +2635,26 @@ function CashierPosContent() {
         deliveryAddress:
           activeCart.orderType === "Delivery"
             ? activeCart.deliveryAddress || {
-                addressLine1:
-                  "34, Example Street, Near Sunshine Heights, Bandra West",
-                landmark: "Opposite Lotus Park",
-                city: "Mumbai",
-                zipCode: "400001",
+                addressLine1: "",
+                landmark: "",
+                city: activeOrg?.city || "",
+                zipCode: "",
                 addressType: "Home",
               }
             : undefined,
         specialNotes: resolvedNotes || undefined,
         orderSource: "Prest-Cashier",
-        paymentMode: selectedPaymentMode,
+        paymentMode: isPostpaidOrder
+          ? "Pending"
+          : isVoucherFullyCovering
+            ? "Voucher"
+            : selectedPaymentMode,
+        paymentStatus: isPostpaidOrder ? ("Pending" as const) : ("Paid" as const),
+        voucherReservationId: activeCart.appliedVoucher?.reservationId || undefined,
+        discountAmount:
+          loyaltyDiscountPaise + voucherDeductionPaise > 0
+            ? loyaltyDiscountPaise + voucherDeductionPaise
+            : undefined,
         items: itemsPayload,
       });
 
@@ -2046,6 +2662,34 @@ function CashierPosContent() {
         showToast((res as any).error);
         setIsProcessingOrder(false);
         return;
+      }
+
+      // Record Loyalty Earn & Burn in Customer Ledger
+      let loyaltyTxRes: any = null;
+      if (loyaltyCheckoutDetails?.isLoyaltyActive && hasCustomerPhone) {
+        try {
+          loyaltyTxRes = await recordLoyaltyCheckoutTransactionMutation({
+            explicitOrgId: activeOrg._id,
+            orderId: res.orderId,
+            orderNumber: res.orderNumber,
+            phone: resolvedCustomerPhone,
+            customerName: resolvedCustomerName,
+            pointsRedeemed: redeemedLoyaltyPoints,
+            discountAmountPaise: loyaltyDiscountPaise,
+            pointsEarned: loyaltyCheckoutDetails.earning?.estimatedPointsEarned || 0,
+            orderTotalPaise: totalPayablePaise,
+            ruleId: loyaltyCheckoutDetails.earning?.ruleId as any,
+            ruleName: loyaltyCheckoutDetails.earning?.offerName,
+            burnRewardId: cashierLoyaltySelection.burnRewardId as any,
+            burnRewardTitle: cashierLoyaltySelection.burnRewardTitle,
+            burnCategory: cashierLoyaltySelection.burnCategory,
+            burnVoucherId: cashierLoyaltySelection.burnVoucherId as any,
+            otpVerificationId: cashierLoyaltySelection.otpVerificationId as any,
+            earnedBreakdown: loyaltyCheckoutDetails.earning?.earnedBreakdown,
+          });
+        } catch (err) {
+          console.error("Failed to record loyalty transaction:", err);
+        }
       }
 
       const itemsSnapshot = activeCart.items.map((ci) => {
@@ -2069,6 +2713,12 @@ function CashierPosContent() {
         };
       });
 
+      const confirmedVoucher = (res as any)?.voucherRedemption ?? null;
+      const confirmedVoucherDeductionPaise =
+        typeof confirmedVoucher?.redeemedAmount === "number"
+          ? confirmedVoucher.redeemedAmount
+          : 0;
+
       setCompletedOrderData({
         ...res,
         _id: res.orderId,
@@ -2080,22 +2730,51 @@ function CashierPosContent() {
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
         customerEmail: activeCart.customerEmail || undefined,
-        paymentMode: selectedPaymentMode,
-        paymentStatus: "Paid",
+        paymentMode: isPostpaidOrder
+          ? "Pending"
+          : confirmedVoucherDeductionPaise > 0 && remainingPayablePaise === 0
+            ? "Voucher"
+            : selectedPaymentMode,
+        paymentStatus: isPostpaidOrder ? "Pending" : "Paid",
         tableName: tableObj?.tableNumber,
         table: tableObj ? { number: tableObj.tableNumber } : undefined,
         subTotal: cartSubtotalPaise,
-        taxTotal: taxGstPaise,
+        taxTotal: taxCalculation.taxExclusivePaise,
         deliveryCharge: deliveryFeePaise,
-        totalAmount: totalPayablePaise,
+        totalAmount: remainingPayablePaise,
         display_sub_total: (cartSubtotalPaise / 100).toFixed(2),
-        display_tax_total: (taxGstPaise / 100).toFixed(2),
-        display_discount_amount: "0.00",
-        display_total_amount: (totalPayablePaise / 100).toFixed(2),
+        display_tax_total: (taxCalculation.taxExclusivePaise / 100).toFixed(2),
+        display_discount_amount: (
+          (loyaltyDiscountPaise + confirmedVoucherDeductionPaise) /
+          100
+        ).toFixed(2),
+        display_total_amount: (remainingPayablePaise / 100).toFixed(2),
+        grossTotalPaise: totalPayablePaise,
+        voucherDeductionPaise: confirmedVoucherDeductionPaise,
+        remainingPayablePaise,
+        voucherRedemption: confirmedVoucher,
+        appliedVoucherInfo: confirmedVoucher ? activeCart.appliedVoucher : null,
+        loyaltyPointsRedeemed: loyaltyTxRes?.pointsRedeemed ?? redeemedLoyaltyPoints,
+        loyaltyPointsEarned:
+          loyaltyTxRes?.pointsEarned ??
+          (isPostpaidOrder
+            ? 0
+            : loyaltyCheckoutDetails?.earning?.estimatedPointsEarned || 0),
+        loyaltyPendingPointsEarned: loyaltyTxRes?.pendingPointsEarned ?? 0,
+        loyaltyNewBalance:
+          loyaltyTxRes?.newBalance ??
+          Math.max(
+            0,
+            (loyaltyCheckoutDetails?.member?.currentBalance ?? 0) -
+              redeemedLoyaltyPoints +
+              (isPostpaidOrder
+                ? 0
+                : loyaltyCheckoutDetails?.earning?.estimatedPointsEarned || 0),
+          ),
         taxInfoSnapshot: {
           tax_mode:
             taxCalculation.taxExclusivePaise > 0 ? "exclusive" : "inclusive",
-          tax_amount: (taxGstPaise / 100).toFixed(2),
+          tax_amount: (taxCalculation.taxExclusivePaise / 100).toFixed(2),
           components: taxCalculation.componentBreakdown.map((c) => ({
             name: c.name,
             rate: c.rate,
@@ -2105,6 +2784,125 @@ function CashierPosContent() {
         items: itemsSnapshot,
         createdAt: Date.now(),
       });
+
+      if (res?.orderId) {
+        const orderIdStr = String(res.orderId);
+        printedLiveOrderIdsRef.current.add(orderIdStr);
+        seenLiveOrderIdsRef.current.add(orderIdStr);
+        seenOrderItemCountsRef.current.set(orderIdStr, itemsSnapshot.length);
+      }
+
+      // AUTO-PRINT KOT / STATION TICKET:
+      // If kds_auto_print_on_fire is active, automatically fire KOT to Station printer!
+      const isAutoPrintKdsActive = orgFeatures?.find(
+        (f) => f.featureKey === "kds_auto_print_on_fire"
+      )?.active;
+
+      const stationPrinter =
+        printers?.find((p) => p.printerUseFor === "Station") ||
+        printers?.[0];
+
+      if (isAutoPrintKdsActive && stationPrinter) {
+        try {
+          const getFlag = (k: string) =>
+            orgFeatures?.find((f) => f.featureKey === k)?.active ?? false;
+
+          const kotOrder: KotOrder = {
+            orderNumber:
+              res.orderNumber || String(res.orderId).slice(-4).toUpperCase(),
+            tokenNumber: res.tokenNumber,
+            orderType: resolvedOrderType,
+            table: tableObj ? { number: tableObj.tableNumber } : null,
+            serverName: activeCart.waiterName,
+            waiterName: activeCart.waiterName,
+            guestCount: activeCart.guestCount,
+            customerName: resolvedCustomerName,
+            customerPhone: resolvedCustomerPhone,
+            stationName: "Kitchen",
+            createdAt: Date.now(),
+            firedAt: Date.now(),
+            specialNotes: resolvedNotes || undefined,
+            items: itemsSnapshot.map((it: any) => ({
+              itemName: it.itemName,
+              quantity: it.quantity,
+              itemPrice: it.itemPrice,
+              customizations: it.customizations?.map((c: any) => ({
+                optionName: c.name || c.optionName,
+              })),
+              notes: (it as any).notes,
+            })),
+          };
+
+          const kotStr = generateDefxKotPlainString(kotOrder, getFlag, 48);
+          printThermalReceiptDocument(
+            kotStr,
+            `KOT - Token #${res.tokenNumber || ""}`,
+            {
+              printerType: stationPrinter.printerType,
+              printerUrl: stationPrinter.printerUrl,
+              printerPort: stationPrinter.printerPort,
+              stationId: stationPrinter.stationId,
+              silent: true,
+            }
+          ).catch((e) => console.warn("Auto-print KOT failed:", e));
+        } catch (printKotErr) {
+          console.warn("Failed generating auto KOT:", printKotErr);
+        }
+      }
+
+      // AUTO-PRINT WORKSTATION / RUNNER SLIP:
+      // When an order is placed, dispatch the Runner / Assembly slip to the Workstation printer!
+      const workstationPrinter =
+        printers?.find((p) => p.printerUseFor === "WorkStation");
+
+      if (workstationPrinter) {
+        try {
+          const runnerOrder = {
+            orderNumber:
+              res.orderNumber || String(res.orderId).slice(-4).toUpperCase(),
+            tokenNumber: res.tokenNumber,
+            orderType: resolvedOrderType,
+            table: tableObj ? { number: tableObj.tableNumber } : undefined,
+            tableName: tableObj?.tableNumber,
+            waiterName: activeCart.waiterName,
+            serverName: activeCart.waiterName,
+            customerName: resolvedCustomerName,
+            customerPhone: resolvedCustomerPhone,
+            createdAt: Date.now(),
+            specialNotes: resolvedNotes || undefined,
+            items: itemsSnapshot.map((it: any) => ({
+              itemName: it.itemName,
+              name: it.name,
+              quantity: it.quantity,
+              customizations: it.customizations,
+              notes: (it as any).notes,
+            })),
+          };
+
+          const slipStr = generateWorkstationRunnerSlipPlainString(
+            runnerOrder,
+            activeOrg,
+            48,
+          );
+
+          // Small stagger so if the same printer is used for both KOT & Workstation, the port/driver doesn't collide
+          setTimeout(() => {
+            printThermalReceiptDocument(
+              slipStr,
+              `Runner Slip - Token #${res.tokenNumber || ""}`,
+              {
+                printerType: workstationPrinter.printerType,
+                printerUrl: workstationPrinter.printerUrl,
+                printerPort: workstationPrinter.printerPort,
+                stationId: workstationPrinter.stationId,
+                silent: true,
+              },
+            ).catch((e) => console.warn("Auto-print Workstation slip failed:", e));
+          }, 800);
+        } catch (printWsErr) {
+          console.warn("Failed generating auto Workstation slip:", printWsErr);
+        }
+      }
 
       // Clear the current cart
       handleClearCart();
@@ -2118,7 +2916,11 @@ function CashierPosContent() {
       setSplitPart1Amount("");
       setSplitPart2Amount("");
       goToStep(1);
-      showToast(`Order ${res.orderNumber} created successfully!`);
+      showToast(
+        isPostpaidOrder
+          ? `Order ${res.orderNumber} placed (Pay Later)!`
+          : `Order ${res.orderNumber} created successfully!`
+      );
     } catch (err: any) {
       const msg = err.data || err.message;
       const cleanMsg = typeof msg === "string" ? msg.replace(/^[\s\S]*(?:Server Error|Uncaught Error:)\s*/, "").trim() : "Failed to create order";
@@ -2147,6 +2949,12 @@ function CashierPosContent() {
     taxGstPaise,
     deliveryFeePaise,
     taxCalculation,
+    orgFeatures,
+    printers,
+    skipPhoneNumberRequired,
+    showTableOnCashierCard,
+    showWaiterOnCashierCard,
+    showMemberNumberOnCashierCard,
     goToStep,
     handleClearCart,
   ]);
@@ -2164,13 +2972,41 @@ function CashierPosContent() {
         showToast("Please add items to cart before proceeding");
       }
     } else if (currentStep === 2) {
-      goToStep(3);
+      const digits = (activeCart?.customerPhone || "").replace(/\D/g, "");
+      if (!skipPhoneNumberRequired && !digits) {
+        showToast("Please enter customer phone number");
+        return;
+      }
+      if (digits) {
+        const isIndia = isIndiaCountry(activeCart?.customerCountryCode || defaultOrgCountryCode);
+        if (isIndia && digits.length !== 10) {
+          showToast("Please enter a valid 10-digit mobile number");
+          return;
+        }
+        if (!isIndia && (digits.length < 7 || digits.length > 15)) {
+          showToast("Please enter a valid mobile number (7-15 digits)");
+          return;
+        }
+      }
+      if (isVoucherFullyCovering) {
+        handleCompleteOrder(false);
+      } else if (skipPaymentOnCashierCard) {
+        handleCompleteOrder(true);
+      } else {
+        goToStep(3);
+      }
     } else if (currentStep === 3) {
       handleCompleteOrder();
     }
   }, [
     currentStep,
+    isVoucherFullyCovering,
     activeCart.items.length,
+    activeCart.customerPhone,
+    activeCart.customerCountryCode,
+    defaultOrgCountryCode,
+    skipPhoneNumberRequired,
+    skipPaymentOnCashierCard,
     completedOrderData,
     handleCompleteOrder,
     handleResetToNewOrder,
@@ -2211,8 +3047,29 @@ function CashierPosContent() {
   }, [handlePrimaryStepAdvance]);
 
   // ==========================================
-  // RENDER
+  // RENDER (SCREEN 2: VOUCHER DEDUCTION CONFIRMATION)
   // ==========================================
+
+  if (completedOrderData && hasConfirmedVoucherRedemption(completedOrderData)) {
+    return (
+      <>
+        {notificationToast && (
+          <div className="fixed top-4 right-4 z-50 bg-[#0c0a09] text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-2 animate-bounce">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span>{notificationToast}</span>
+          </div>
+        )}
+        <CashierOrderConfirmationView
+          completedOrderData={completedOrderData}
+          activeOrg={activeOrg}
+          cashierName={user?.fullName || user?.firstName || user?.username || "Cashier"}
+          onResetToNewOrder={handleResetToNewOrder}
+          onPrintThermal={handlePrintThermalReceipt}
+          isPrintingThermal={isPrintingThermal}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="bg-[#f5f5f5] text-[#1c1b1b] font-sans antialiased h-screen flex flex-col overflow-hidden select-none">
@@ -2261,9 +3118,9 @@ function CashierPosContent() {
               Cashier
             </h1>
             <div className="flex items-center text-xs font-normal text-stone-500 space-x-1.5">
-              <span>{activeOrg?.name || "Skyz Restaurant & Banquet"}</span>
+              <span>{activeOrg?.name || "Restaurant"}</span>
               <span className="inline-block w-1 h-1 rounded-full bg-stone-300" />
-              <span>Main Floor POS</span>
+              <span>{(activeOrg as any)?.branchName || "Cashier POS"}</span>
             </div>
           </div>
         </div>
@@ -2351,43 +3208,51 @@ function CashierPosContent() {
             ) : (
               <span className="w-1.5 h-1.5 rounded-full border border-stone-400" />
             )}
-            <span>02 Order Details</span>
+            <span>
+              {skipPaymentOnCashierCard
+                ? "02 Order & Fire (Pay Later)"
+                : "02 Order Details"}
+            </span>
           </button>
 
-          <svg
-            className="w-3 h-3 text-stone-400"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              d="M9 5l7 7-7 7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-            />
-          </svg>
+          {(!skipPaymentOnCashierCard || currentStep === 3) && (
+            <>
+              <svg
+                className="w-3 h-3 text-stone-400"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  d="M9 5l7 7-7 7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                />
+              </svg>
 
-          {/* Step 3 */}
-          <button
-            type="button"
-            onClick={() => {
-              if (activeCart.items.length > 0) goToStep(3);
-              else showToast("Add items to cart first");
-            }}
-            className={`flex items-center space-x-1.5 px-3.5 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
-              currentStep === 3
-                ? "bg-stone-950 text-white shadow-sm"
-                : "text-stone-400 hover:text-stone-600"
-            }`}
-          >
-            {currentStep === 3 ? (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            ) : (
-              <span className="w-1.5 h-1.5 rounded-full border border-stone-400" />
-            )}
-            <span>03 Payment</span>
-          </button>
+              {/* Step 3 */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeCart.items.length > 0) goToStep(3);
+                  else showToast("Add items to cart first");
+                }}
+                className={`flex items-center space-x-1.5 px-3.5 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
+                  currentStep === 3
+                    ? "bg-stone-950 text-white shadow-sm"
+                    : "text-stone-400 hover:text-stone-600"
+                }`}
+              >
+                {currentStep === 3 ? (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full border border-stone-400" />
+                )}
+                <span>03 Payment</span>
+              </button>
+            </>
+          )}
         </nav>
 
         {/* Right: Cashier / Terminal Info */}
@@ -3153,7 +4018,16 @@ function CashierPosContent() {
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleCatalogItemClick(entry, 1)}
+                            onClick={() => {
+                              if (currentCartQty > 0) {
+                                handleUpdateItemQuantity(
+                                  it._id || it.id,
+                                  currentCartQty + 1,
+                                );
+                              } else {
+                                handleCatalogItemClick(entry, 1);
+                              }
+                            }}
                             className="w-6 h-6 flex items-center justify-center text-sm font-medium text-[#141010] hover:bg-neutral-100 rounded-r border-l border-[#141010]/30 cursor-pointer"
                           >
                             +
@@ -3502,6 +4376,49 @@ function CashierPosContent() {
                         </span>
                       </div>
                     )}
+
+                    {loyaltyDiscountPaise > 0 && (
+                      <div className="flex justify-between items-center text-emerald-800 font-semibold bg-emerald-50/80 px-2 py-1 rounded-md border border-emerald-200/60">
+                        <span className="flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[14px]">stars</span>
+                          {cashierLoyaltySelection.mode === "burn_reward" ||
+                          cashierLoyaltySelection.mode === "claimed_voucher"
+                            ? `${cashierLoyaltySelection.burnRewardTitle || "Loyalty Reward Voucher"}${
+                                cashierLoyaltySelection.voucherCode
+                                  ? ` (${cashierLoyaltySelection.voucherCode})`
+                                  : cashierLoyaltySelection.pointsToDeduct > 0
+                                    ? ` (${cashierLoyaltySelection.pointsToDeduct} pts)`
+                                    : ""
+                              }`
+                            : `${loyaltyCheckoutDetails?.currencyName || "Royal Points"} Discount (${redeemedLoyaltyPoints} Pts)`}
+                        </span>
+                        <span>
+                          -{taxCalculation.currencySymbol}
+                          {formatCurrencyAmount(
+                            loyaltyDiscountPaise / 100,
+                            activeOrg?.country,
+                          )}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* APPLIED VOUCHER DEDUCTION ROW */}
+                    {activeCart.appliedVoucher && voucherDeductionPaise > 0 && (
+                      <div className="flex justify-between items-center pt-2 text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
+                        <div className="flex items-center space-x-1.5">
+                          <svg className="w-3.5 h-3.5 text-emerald-600" fill="currentColor" viewBox="0 0 20 20">
+                            <path clipRule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0115 5h1a2 2 0 012 2v2a2 2 0 01-2 2h-1v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4H2a2 2 0 01-2-2V7a2 2 0 012-2h1zm3.8-2.6a1 1 0 00-1.6 1.2A1 1 0 008 5h2a1 1 0 00-1.2-2.6zM13 5a1 1 0 00-.8-1.4 1 1 0 00-1.6 1.2 1 1 0 001.2 2.6H13V5z" fillRule="evenodd"></path>
+                          </svg>
+                          <div>
+                            <span className="font-semibold block leading-none">Voucher Applied</span>
+                            <span className="text-[10px] text-emerald-600 font-mono">{activeCart.appliedVoucher.voucherCode}</span>
+                          </div>
+                        </div>
+                        <span className="font-bold font-mono text-sm">
+                          -{taxCalculation.currencySymbol}{formatCurrencyAmount(voucherDeductionPaise / 100, activeOrg?.country)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Total Due Section */}
@@ -3512,17 +4429,26 @@ function CashierPosContent() {
                           TOTAL PAYABLE
                         </span>
                         <span className="text-[11px] text-stone-400">
-                          {taxCalculation.taxExclusivePaise > 0
-                            ? "(incl. subtotal & taxes)"
-                            : "(incl. all hospitality taxes)"}
+                          {isVoucherFullyCovering
+                            ? "Covered completely by voucher"
+                            : taxCalculation.taxExclusivePaise > 0
+                              ? "(incl. subtotal & taxes)"
+                              : "(incl. all hospitality taxes)"}
                         </span>
                       </div>
-                      <div className="font-serif text-2xl font-bold text-stone-950 tracking-tight">
-                        {taxCalculation.currencySymbol}
-                        {formatCurrencyAmount(
-                          totalPayablePaise / 100,
-                          activeOrg?.country,
+                      <div className="text-right">
+                        {voucherDeductionPaise > 0 && (
+                          <div className="text-xs text-stone-400 line-through">
+                            {taxCalculation.currencySymbol}{formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}
+                          </div>
                         )}
+                        <div className={`font-serif text-2xl font-bold tracking-tight ${isVoucherFullyCovering ? "text-emerald-700" : "text-stone-950"}`}>
+                          {taxCalculation.currencySymbol}
+                          {formatCurrencyAmount(
+                            remainingPayablePaise / 100,
+                            activeOrg?.country,
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -3799,6 +4725,50 @@ function CashierPosContent() {
                     </div>
                   </div>
                 </div>
+
+                {/* 1.5 Dedicated Customer Vouchers & Gift Cards Section */}
+                <CashierCustomerVoucherSection
+                  organizationId={activeOrg?._id}
+                  organizationName={activeOrg?.name}
+                  customerPhone={activeCart.customerPhone}
+                  orderTotalPaise={totalPayablePaise}
+                  appliedVoucher={activeCart.appliedVoucher || null}
+                  onApplyVoucher={(voucher) => {
+                    setCartTabs((prev) =>
+                      prev.map((c) =>
+                        c.id === activeCartId
+                          ? { ...c, appliedVoucher: voucher }
+                          : c
+                      )
+                    );
+                  }}
+                  onRemoveVoucher={() => {
+                    setCartTabs((prev) =>
+                      prev.map((c) =>
+                        c.id === activeCartId
+                          ? { ...c, appliedVoucher: null }
+                          : c
+                      )
+                    );
+                  }}
+                  onEditAmount={(newAmountPaise) => {
+                    setCartTabs((prev) =>
+                      prev.map((c) =>
+                        c.id === activeCartId && c.appliedVoucher
+                          ? {
+                              ...c,
+                              appliedVoucher: {
+                                ...c.appliedVoucher,
+                                amountPaise: newAmountPaise,
+                              },
+                            }
+                          : c
+                      )
+                    );
+                  }}
+                  currencySymbol={taxCalculation.currencySymbol}
+                  showToast={showToast}
+                />
 
                 {/* 2. Order Type & Fulfillment Section */}
                 <div className="bg-white border border-[#e7e5e4] rounded-2xl p-7 md:p-8 shadow-sm">
@@ -4272,7 +5242,7 @@ function CashierPosContent() {
                                   </div>
                                 </div>
                                 <p className="mt-2 text-[11px] text-stone-500">
-                                  Duty Shift: Floor Station A
+                                  Active Shift
                                 </p>
                               </div>
                             )}
@@ -4432,9 +5402,9 @@ function CashierPosContent() {
                                           ...c,
                                           deliveryAddress: {
                                             addressLine1: newAddr,
-                                            city: "Mumbai",
-                                            zipCode: "400001",
-                                            landmark: "Near Landmark",
+                                            city: activeOrg?.city || "",
+                                            zipCode: "",
+                                            landmark: "",
                                             label: "Delivery Address",
                                           },
                                         }
@@ -4461,7 +5431,7 @@ function CashierPosContent() {
                               </span>
                               <p className="text-xs font-semibold text-stone-950">
                                 {activeCart.deliveryAddress?.addressLine1 ||
-                                  "34, Example Street, Near Sunshine Heights, Bandra West, Mumbai, Maharashtra 400001"}
+                                  "No delivery address selected"}
                               </p>
                             </div>
                             <p className="text-xs text-stone-500 mt-1.5 flex items-center gap-2 flex-wrap">
@@ -4469,8 +5439,7 @@ function CashierPosContent() {
                                 <strong className="font-medium text-stone-700">
                                   Landmark:
                                 </strong>{" "}
-                                {activeCart.deliveryAddress?.landmark ||
-                                  "Opposite Lotus Park"}
+                                {activeCart.deliveryAddress?.landmark || ""}
                               </span>
                               <span>•</span>
                               <span>
@@ -4788,6 +5757,28 @@ function CashierPosContent() {
                           </div>
                         </div>
 
+                        {/* Customer Loyalty Profile Card */}
+                        {loyaltyCheckoutDetails?.isLoyaltyActive && (
+                          <div className="p-3.5 bg-[#faf2ee] border border-stone-200 rounded-lg flex items-center justify-between">
+                            <div className="flex items-center gap-2.5">
+                              <span className="material-symbols-outlined text-[20px] text-stone-900">
+                                stars
+                              </span>
+                              <div>
+                                <span className="text-xs font-bold text-stone-900 block leading-tight">
+                                  Royal Points &amp; Rewards Member
+                                </span>
+                                <span className="text-[11px] text-[#7a716b]">
+                                  Redeemable during checkout step
+                                </span>
+                              </div>
+                            </div>
+                            <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                              {loyaltyCheckoutDetails.member.currentBalance.toLocaleString()} Pts
+                            </span>
+                          </div>
+                        )}
+
                         {/* Customer Recent Orders List */}
                         {customerStats?.recentOrders &&
                         customerStats.recentOrders.length > 0 ? (
@@ -4847,6 +5838,25 @@ function CashierPosContent() {
                     />
                   </div>
                 </div>
+
+                {/* Card 3: Royal Rewards (Tab 1: Instant Bill Offset + Tab 2: Redeem Rewards & Vouchers + OTP) */}
+                {hasCustomerPhone && loyaltyCheckoutDetails?.isLoyaltyActive && (
+                  <CashierRoyalRewardsPanel
+                    orgId={activeOrg?._id}
+                    loyaltyCheckoutDetails={loyaltyCheckoutDetails}
+                    currencySymbol={taxCalculation.currencySymbol}
+                    cartSubtotalPaise={cartSubtotalPaise}
+                    customerName={activeCart?.customerName}
+                    customerPhone={activeCart?.customerPhone?.trim() || ""}
+                    customerCountryCode={
+                      activeCart?.customerCountryCode ||
+                      defaultOrgCountryCode ||
+                      "+91"
+                    }
+                    selection={cashierLoyaltySelection}
+                    onChangeSelection={handleCashierLoyaltySelectionChange}
+                  />
+                )}
               </section>
               {/* END: RightDetailsColumn */}
             </div>
@@ -4881,37 +5891,126 @@ function CashierPosContent() {
               <div className="flex items-center space-x-6">
                 <div className="text-right">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-stone-400">
-                    Total to Collect
+                    {skipPaymentOnCashierCard ? "Order Total" : "Total to Collect"}
                   </span>
-                  <span className="font-serif text-2xl font-bold text-stone-950 tracking-tight leading-tight">
-                    {taxCalculation.currencySymbol}
-                    {(totalPayablePaise / 100).toFixed(2)}
-                  </span>
+                  <div className="flex items-baseline space-x-2 justify-end">
+                    {voucherDeductionPaise > 0 && (
+                      <span className="text-xs text-stone-400 line-through">
+                        {taxCalculation.currencySymbol}
+                        {formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}
+                      </span>
+                    )}
+                    <span className={`font-serif text-2xl font-bold tracking-tight leading-tight ${isVoucherFullyCovering ? "text-emerald-700" : "text-stone-950"}`}>
+                      {taxCalculation.currencySymbol}
+                      {(remainingPayablePaise / 100).toFixed(2)}
+                    </span>
+                  </div>
+                  {voucherDeductionPaise > 0 && activeCart.appliedVoucher && (
+                    <span className="text-[10px] font-medium text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded block mt-0.5">
+                      Paid using Voucher ({activeCart.appliedVoucher.voucherCode})
+                    </span>
+                  )}
                 </div>
-                <button
-                  onClick={() => {
+
+                {skipPaymentOnCashierCard && !isVoucherFullyCovering && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const digits = (activeCart?.customerPhone || "").replace(/\D/g, "");
+                      if (!skipPhoneNumberRequired && !digits) {
+                        showToast("Please enter customer phone number");
+                        return;
+                      }
+                      if (digits) {
+                        const isIndia = isIndiaCountry(activeCart?.customerCountryCode || defaultOrgCountryCode);
+                        if (isIndia && digits.length !== 10) {
+                          showToast("Please enter a valid 10-digit mobile number");
+                          return;
+                        }
+                        if (!isIndia && (digits.length < 7 || digits.length > 15)) {
+                          showToast("Please enter a valid mobile number (7-15 digits)");
+                          return;
+                        }
+                      }
+                      goToStep(3);
+                    }}
+                    className="text-xs font-semibold text-stone-500 hover:text-stone-900 underline underline-offset-4 transition cursor-pointer"
+                  >
+                    Collect payment now →
+                  </button>
+                )}
+
+                {(() => {
+                  const validateStep2BeforeProceed = (): boolean => {
                     const digits = (activeCart?.customerPhone || "").replace(/\D/g, "");
                     if (!skipPhoneNumberRequired && !digits) {
                       showToast("Please enter customer phone number");
-                      return;
+                      return false;
                     }
                     if (digits) {
-                      const isIndia = isIndiaCountry(activeCart?.customerCountryCode || defaultOrgCountryCode);
+                      const isIndia = isIndiaCountry(
+                        activeCart?.customerCountryCode || defaultOrgCountryCode,
+                      );
                       if (isIndia && digits.length !== 10) {
                         showToast("Please enter a valid 10-digit mobile number");
-                        return;
+                        return false;
                       }
                       if (!isIndia && (digits.length < 7 || digits.length > 15)) {
                         showToast("Please enter a valid mobile number (7-15 digits)");
-                        return;
+                        return false;
                       }
                     }
-                    goToStep(3);
-                  }}
-                  className="inline-flex items-center px-7 py-3 rounded-full bg-stone-950 text-white text-xs font-semibold hover:bg-stone-850 transition shadow-md group cursor-pointer"
-                  type="button"
-                >
-                  <span>Continue to Payment</span>
+                    if (
+                      cashierLoyaltySelection.mode === "burn_reward" &&
+                      cashierLoyaltySelection.requiresOtp &&
+                      !cashierLoyaltySelection.otpVerified
+                    ) {
+                      showToast(
+                        "Please complete 4-digit OTP verification for this reward voucher first",
+                      );
+                      return false;
+                    }
+                    return true;
+                  };
+
+                  return (
+                    <>
+                      {skipPaymentOnCashierCard && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (validateStep2BeforeProceed()) {
+                              goToStep(3);
+                            }
+                          }}
+                          className="text-xs font-semibold text-stone-500 hover:text-stone-900 underline underline-offset-4 transition cursor-pointer"
+                        >
+                          Collect payment now →
+                        </button>
+                      )}
+
+                      <button
+                        disabled={isProcessingOrder}
+                        onClick={() => {
+                          if (!validateStep2BeforeProceed()) return;
+                          if (skipPaymentOnCashierCard) {
+                            handleCompleteOrder(true);
+                          } else {
+                            goToStep(3);
+                          }
+                        }}
+                        className="inline-flex items-center px-7 py-3 rounded-full bg-stone-950 text-white text-xs font-semibold hover:bg-stone-850 transition shadow-md group cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                        type="button"
+                      >
+                  <span>
+                    {isProcessingOrder
+                      ? "Processing..."
+                      : isVoucherFullyCovering
+                        ? "Confirm Order & Deduct Voucher"
+                        : skipPaymentOnCashierCard
+                          ? "Place Order (Pay Later)"
+                          : "Continue to Payment"}
+                  </span>
                   <span className="ml-2 text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-mono font-medium">
                     F5
                   </span>
@@ -4922,13 +6021,20 @@ function CashierPosContent() {
                     viewBox="0 0 24 24"
                   >
                     <path
-                      d="M14 5l7 7m0 0l-7 7m7-7H3"
+                      d={
+                        isVoucherFullyCovering || skipPaymentOnCashierCard
+                          ? "M5 13l4 4L19 7"
+                          : "M14 5l7 7m0 0l-7 7m7-7H3"
+                      }
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       strokeWidth="2"
                     />
                   </svg>
                 </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -5094,6 +6200,22 @@ function CashierPosContent() {
                     </span>
                   </div>
 
+                  {loyaltyDiscountPaise > 0 && (
+                    <div className="flex justify-between items-center text-emerald-800 font-semibold bg-emerald-50/80 px-2 py-1 rounded-md border border-emerald-200/60">
+                      <span className="flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[14px]">stars</span>
+                        Royal Points Discount ({redeemedLoyaltyPoints} Pts)
+                      </span>
+                      <span>
+                        -{taxCalculation.currencySymbol}
+                        {formatCurrencyAmount(
+                          loyaltyDiscountPaise / 100,
+                          activeOrg?.country,
+                        )}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Dynamic Multi-Component Split Tax Lines */}
                   {taxCalculation.componentBreakdown.map((comp, cIdx) => (
                     <div
@@ -5122,6 +6244,24 @@ function CashierPosContent() {
                       </span>
                     </div>
                   )}
+
+                  {/* APPLIED VOUCHER DEDUCTION ROW */}
+                  {activeCart.appliedVoucher && voucherDeductionPaise > 0 && (
+                    <div className="flex justify-between items-center pt-2 text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
+                      <div className="flex items-center space-x-1.5">
+                        <svg className="w-3.5 h-3.5 text-emerald-600" fill="currentColor" viewBox="0 0 20 20">
+                          <path clipRule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0115 5h1a2 2 0 012 2v2a2 2 0 01-2 2h-1v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4H2a2 2 0 01-2-2V7a2 2 0 012-2h1zm3.8-2.6a1 1 0 00-1.6 1.2A1 1 0 008 5h2a1 1 0 00-1.2-2.6zM13 5a1 1 0 00-.8-1.4 1 1 0 00-1.6 1.2 1 1 0 001.2 2.6H13V5z" fillRule="evenodd"></path>
+                        </svg>
+                        <div>
+                          <span className="font-semibold block leading-none">Voucher Applied</span>
+                          <span className="text-[10px] text-emerald-600 font-mono">{activeCart.appliedVoucher.voucherCode}</span>
+                        </div>
+                      </div>
+                      <span className="font-bold font-mono text-sm">
+                        -{taxCalculation.currencySymbol}{formatCurrencyAmount(voucherDeductionPaise / 100, activeOrg?.country)}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Grand Total Payable Section */}
@@ -5138,10 +6278,15 @@ function CashierPosContent() {
                       </p>
                     </div>
                     <div className="text-right">
+                      {voucherDeductionPaise > 0 && (
+                        <div className="text-sm text-stone-400 line-through">
+                          {taxCalculation.currencySymbol}{formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}
+                        </div>
+                      )}
                       <span className="font-serif text-4xl sm:text-5xl font-normal tracking-tight text-[#141010]">
                         {taxCalculation.currencySymbol}
                         {formatCurrencyAmount(
-                          totalPayablePaise / 100,
+                          remainingPayablePaise / 100,
                           activeOrg?.country,
                         )}
                       </span>
@@ -5166,23 +6311,49 @@ function CashierPosContent() {
                     </p>
                   </div>
 
+                  {/* Full Gift Card Coverage Banner */}
+                  {isVoucherFullyCovering && (
+                    <div className="mb-4 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                          ✓
+                        </span>
+                        <div>
+                          <p className="text-xs sm:text-sm font-bold text-emerald-950">
+                            100% Covered by Gift Card ({activeCart.appliedVoucher?.voucherCode})
+                          </p>
+                          <p className="text-[11px] text-emerald-800">
+                            Remaining payable is {taxCalculation.currencySymbol}0.00. No additional cash, UPI, or card payment is required.
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-sm font-bold font-mono text-emerald-800 shrink-0">
+                        -{taxCalculation.currencySymbol}
+                        {formatCurrencyAmount(voucherDeductionPaise / 100, activeOrg?.country)}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Payment Channel Filter / Mode Pills */}
                   <div
                     aria-label="Payment Channels"
-                    className="bg-[#f5f2f0] p-1.5 rounded-2xl border border-[#e5ded8] grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2"
+                    className="bg-[#f5f2f0] p-1.5 rounded-2xl border border-[#e5ded8] grid grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(145px,1fr))] gap-2"
                     role="tablist"
                   >
                     {activePaymentChannels.map((mode: any) => {
                       const isSelected = selectedPaymentMode === mode.name;
+                      const isChannelDisabled = isVoucherFullyCovering || remainingPayablePaise === 0;
                       return (
                         <button
                           key={mode.id || mode.name}
                           type="button"
                           role="tab"
                           aria-selected={isSelected}
+                          disabled={isChannelDisabled}
                           onClick={() => {
+                            if (isChannelDisabled) return;
                             setSelectedPaymentMode(mode.name);
-                            const required = (totalPayablePaise / 100).toFixed(
+                            const required = (remainingPayablePaise / 100).toFixed(
                               2,
                             );
                             const lower = mode.name.toLowerCase();
@@ -5211,11 +6382,11 @@ function CashierPosContent() {
                               setTenderUpiGiven(required);
                             } else if (lower.includes("split")) {
                               const half1 = (
-                                Math.floor(totalPayablePaise / 2) / 100
+                                Math.floor(remainingPayablePaise / 2) / 100
                               ).toFixed(2);
                               const half2 = (
-                                (totalPayablePaise -
-                                  Math.floor(totalPayablePaise / 2)) /
+                                (remainingPayablePaise -
+                                  Math.floor(remainingPayablePaise / 2)) /
                                 100
                               ).toFixed(2);
                               if (!splitPart1Amount.trim())
@@ -5231,25 +6402,33 @@ function CashierPosContent() {
                               }
                             }
                           }}
-                          className={`w-full min-h-[46px] inline-flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
-                            isSelected
-                              ? "bg-[#0c0a09] text-white shadow-sm border border-[#0c0a09]"
-                              : "bg-white hover:bg-stone-50 text-stone-700 hover:text-stone-950 border border-stone-200/80 hover:border-stone-300 shadow-2xs"
+                          className={`w-full min-w-0 min-h-[46px] inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-semibold leading-tight text-center transition-all duration-150 select-none overflow-hidden ${
+                            isChannelDisabled
+                              ? "bg-stone-100 text-stone-400 border border-stone-200/70 opacity-60 cursor-not-allowed"
+                              : isSelected
+                                ? "bg-[#0c0a09] text-white shadow-sm border border-[#0c0a09] cursor-pointer"
+                                : "bg-white hover:bg-stone-50 text-stone-700 hover:text-stone-950 border border-stone-200/80 hover:border-stone-300 shadow-2xs cursor-pointer"
                           }`}
                         >
                           <span
-                            className={
-                              isSelected ? "text-white" : "text-stone-500"
-                            }
+                            className={`shrink-0 ${
+                              isChannelDisabled
+                                ? "text-stone-400"
+                                : isSelected
+                                  ? "text-white"
+                                  : "text-stone-500"
+                            }`}
                           >
                             {mode.icon}
                           </span>
                           <span
-                            className={
-                              isSelected
-                                ? "text-white font-semibold"
-                                : "text-stone-700 font-medium"
-                            }
+                            className={`truncate ${
+                              isChannelDisabled
+                                ? "text-stone-400 font-medium"
+                                : isSelected
+                                  ? "text-white font-semibold"
+                                  : "text-stone-700 font-medium"
+                            }`}
                           >
                             {mode.name}
                           </span>
@@ -5278,7 +6457,7 @@ function CashierPosContent() {
                           <span className="text-xl font-bold text-[#141010]">
                             {taxCalculation.currencySymbol}
                             {formatCurrencyAmount(
-                              totalPayablePaise / 100,
+                              remainingPayablePaise / 100,
                               activeOrg?.country,
                             )}
                           </span>
@@ -5295,13 +6474,17 @@ function CashierPosContent() {
                             Cash Tendered / Received{" "}
                             <span className="text-rose-500">*</span>
                           </label>
-                          {!tenderCashGiven.trim() && (
+                          {!tenderCashGiven.trim() && remainingPayablePaise > 0 && (
                             <span className="text-[11px] font-medium text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                               Required to settle
                             </span>
                           )}
                         </div>
-                        <div className="flex rounded-xl border border-stone-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#0c0a09] focus-within:border-[#0c0a09] shadow-xs transition">
+                        <div className={`flex rounded-xl border border-stone-300 overflow-hidden shadow-xs transition ${
+                          isVoucherFullyCovering || remainingPayablePaise === 0
+                            ? "bg-stone-100 opacity-60 cursor-not-allowed"
+                            : "bg-white focus-within:ring-2 focus-within:ring-[#0c0a09] focus-within:border-[#0c0a09]"
+                        }`}>
                           <span
                             className={`inline-flex items-center px-4 bg-stone-50 border-r border-stone-200 font-semibold text-base whitespace-nowrap transition-colors ${
                               tenderCashGiven.trim()
@@ -5316,9 +6499,14 @@ function CashierPosContent() {
                             name="cash-tendered"
                             type="text"
                             placeholder="0.00"
-                            value={tenderCashGiven}
-                            onChange={(e) => setTenderCashGiven(e.target.value)}
-                            className="block w-full px-4 py-3.5 bg-transparent text-xl font-semibold text-[#141010] placeholder:text-stone-400 placeholder:font-normal not-italic focus:outline-none"
+                            disabled={isVoucherFullyCovering || remainingPayablePaise === 0}
+                            readOnly={isVoucherFullyCovering || remainingPayablePaise === 0}
+                            value={isVoucherFullyCovering || remainingPayablePaise === 0 ? "0.00" : tenderCashGiven}
+                            onChange={(e) => {
+                              if (isVoucherFullyCovering || remainingPayablePaise === 0) return;
+                              setTenderCashGiven(e.target.value);
+                            }}
+                            className="block w-full px-4 py-3.5 bg-transparent text-xl font-semibold text-[#141010] placeholder:text-stone-400 placeholder:font-normal not-italic focus:outline-none disabled:cursor-not-allowed"
                           />
                         </div>
                       </div>
@@ -5330,31 +6518,38 @@ function CashierPosContent() {
                             Fast Tender Shortcuts
                           </span>
                           <span className="text-[11px] text-stone-400">
-                            Click to auto-fill tender amount
+                            {isVoucherFullyCovering || remainingPayablePaise === 0
+                              ? "Disabled — fully covered by gift card"
+                              : "Click to auto-fill tender amount"}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                           {/* Exact Button */}
                           <button
                             type="button"
-                            onClick={() =>
+                            disabled={isVoucherFullyCovering || remainingPayablePaise === 0}
+                            onClick={() => {
+                              if (isVoucherFullyCovering || remainingPayablePaise === 0) return;
                               setTenderCashGiven(
-                                (totalPayablePaise / 100).toFixed(2),
-                              )
-                            }
-                            className={`p-3 rounded-xl border text-xs transition-all text-center cursor-pointer select-none ${
-                              tenderCashGiven.trim() &&
-                              parseFloat(tenderCashGiven) ===
-                                totalPayablePaise / 100
-                                ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs"
-                                : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300"
+                                (remainingPayablePaise / 100).toFixed(2),
+                              );
+                            }}
+                            className={`p-3 rounded-xl border text-xs transition-all text-center select-none ${
+                              isVoucherFullyCovering || remainingPayablePaise === 0
+                                ? "border-stone-200 bg-stone-100 text-stone-400 opacity-50 cursor-not-allowed"
+                                : tenderCashGiven.trim() &&
+                                    parseFloat(tenderCashGiven) ===
+                                      remainingPayablePaise / 100
+                                  ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs cursor-pointer"
+                                  : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300 cursor-pointer"
                             }`}
                           >
                             <span
                               className={`block text-[10px] uppercase tracking-wider mb-0.5 ${
+                                !(isVoucherFullyCovering || remainingPayablePaise === 0) &&
                                 tenderCashGiven.trim() &&
                                 parseFloat(tenderCashGiven) ===
-                                  totalPayablePaise / 100
+                                  remainingPayablePaise / 100
                                   ? "text-stone-300"
                                   : "text-stone-400"
                               }`}
@@ -5364,7 +6559,7 @@ function CashierPosContent() {
                             <span className="text-sm font-serif font-bold">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -5372,7 +6567,7 @@ function CashierPosContent() {
 
                           {/* Dynamic Fast Denominations */}
                           {(() => {
-                            const exactVal = totalPayablePaise / 100;
+                            const exactVal = remainingPayablePaise / 100;
                             const d1 = Math.ceil(exactVal / 100) * 100;
                             const d2 = Math.ceil(exactVal / 500) * 500;
                             const d3 = Math.ceil((exactVal + 500) / 500) * 500;
@@ -5389,20 +6584,27 @@ function CashierPosContent() {
                             ).slice(0, 4);
 
                             return uniqueShortcuts.map((amt) => {
+                              const isShortcutDisabled =
+                                isVoucherFullyCovering || remainingPayablePaise === 0;
                               const isSelected =
+                                !isShortcutDisabled &&
                                 tenderCashGiven.trim() &&
                                 parseFloat(tenderCashGiven) === amt;
                               return (
                                 <button
                                   key={amt}
                                   type="button"
-                                  onClick={() =>
-                                    setTenderCashGiven(amt.toFixed(2))
-                                  }
-                                  className={`p-3 rounded-xl border text-xs transition-all text-center cursor-pointer select-none ${
-                                    isSelected
-                                      ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs"
-                                      : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300"
+                                  disabled={isShortcutDisabled}
+                                  onClick={() => {
+                                    if (isShortcutDisabled) return;
+                                    setTenderCashGiven(amt.toFixed(2));
+                                  }}
+                                  className={`p-3 rounded-xl border text-xs transition-all text-center select-none ${
+                                    isShortcutDisabled
+                                      ? "border-stone-200 bg-stone-100 text-stone-400 opacity-50 cursor-not-allowed"
+                                      : isSelected
+                                        ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs cursor-pointer"
+                                        : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300 cursor-pointer"
                                   }`}
                                 >
                                   <span
@@ -5432,7 +6634,7 @@ function CashierPosContent() {
 
                       {/* Return / Change Due Callout Box */}
                       {(() => {
-                        const billVal = totalPayablePaise / 100;
+                        const billVal = remainingPayablePaise / 100;
                         const isGivenFilled = !!tenderCashGiven.trim();
                         const givenVal = parseFloat(tenderCashGiven || "0");
                         const changeVal = givenVal - billVal;
@@ -5538,7 +6740,7 @@ function CashierPosContent() {
                             <span className="text-xl font-bold text-[#141010]">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -5631,7 +6833,7 @@ function CashierPosContent() {
                             <span className="text-xl font-bold text-[#141010]">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -5718,7 +6920,7 @@ function CashierPosContent() {
                           <span className="text-xl font-bold text-[#141010]">
                             {taxCalculation.currencySymbol}
                             {formatCurrencyAmount(
-                              totalPayablePaise / 100,
+                              remainingPayablePaise / 100,
                               activeOrg?.country,
                             )}
                           </span>
@@ -5738,7 +6940,7 @@ function CashierPosContent() {
                               const p1Paise = Math.round(p1 * 100);
                               const remPaise = Math.max(
                                 0,
-                                totalPayablePaise - p1Paise,
+                                remainingPayablePaise - p1Paise,
                               );
                               setSplitPart2Amount((remPaise / 100).toFixed(2));
                             }}
@@ -5844,7 +7046,7 @@ function CashierPosContent() {
                         const p1 = parseFloat(splitPart1Amount.trim() || "0");
                         const p2 = parseFloat(splitPart2Amount.trim() || "0");
                         const allocatedPaise = Math.round((p1 + p2) * 100);
-                        const diffPaise = allocatedPaise - totalPayablePaise;
+                        const diffPaise = allocatedPaise - remainingPayablePaise;
 
                         if (diffPaise === 0) {
                           return (
@@ -5887,7 +7089,7 @@ function CashierPosContent() {
                                   );
                                   const remPaise = Math.max(
                                     0,
-                                    totalPayablePaise - Math.round(p1Val * 100),
+                                    remainingPayablePaise - Math.round(p1Val * 100),
                                   );
                                   setSplitPart2Amount(
                                     (remPaise / 100).toFixed(2),
@@ -5921,7 +7123,7 @@ function CashierPosContent() {
                                 )}{" "}
                                 / {taxCalculation.currencySymbol}
                                 {formatCurrencyAmount(
-                                  totalPayablePaise / 100,
+                                  remainingPayablePaise / 100,
                                   activeOrg?.country,
                                 )}
                               </span>
@@ -5962,7 +7164,7 @@ function CashierPosContent() {
                             <span className="text-xl font-bold text-[#141010]">
                               {taxCalculation.currencySymbol}
                               {formatCurrencyAmount(
-                                totalPayablePaise / 100,
+                                remainingPayablePaise / 100,
                                 activeOrg?.country,
                               )}
                             </span>
@@ -6024,24 +7226,28 @@ function CashierPosContent() {
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                             <button
                               type="button"
+                              disabled={isVoucherFullyCovering || remainingPayablePaise === 0}
                               onClick={() =>
                                 setCustomTenderGiven(
-                                  (totalPayablePaise / 100).toFixed(2),
+                                  (remainingPayablePaise / 100).toFixed(2),
                                 )
                               }
-                              className={`p-3 rounded-xl border text-xs transition-all text-center cursor-pointer select-none ${
-                                customTenderGiven.trim() &&
-                                parseFloat(customTenderGiven) ===
-                                  totalPayablePaise / 100
-                                  ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs"
-                                  : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300"
+                              className={`p-3 rounded-xl border text-xs transition-all text-center select-none ${
+                                isVoucherFullyCovering || remainingPayablePaise === 0
+                                  ? "border-stone-200 bg-stone-100 text-stone-400 opacity-50 cursor-not-allowed"
+                                  : customTenderGiven.trim() &&
+                                      parseFloat(customTenderGiven) ===
+                                        remainingPayablePaise / 100
+                                    ? "border-stone-900 bg-stone-900 text-white font-bold shadow-xs cursor-pointer"
+                                    : "border-stone-200/90 bg-white hover:bg-stone-50 text-stone-800 font-semibold shadow-2xs hover:border-stone-300 cursor-pointer"
                               }`}
                             >
                               <span
                                 className={`block text-[10px] uppercase tracking-wider mb-0.5 ${
+                                  !(isVoucherFullyCovering || remainingPayablePaise === 0) &&
                                   customTenderGiven.trim() &&
                                   parseFloat(customTenderGiven) ===
-                                    totalPayablePaise / 100
+                                    remainingPayablePaise / 100
                                     ? "text-stone-300"
                                     : "text-stone-400"
                                 }`}
@@ -6051,7 +7257,7 @@ function CashierPosContent() {
                               <span className="text-sm font-serif font-bold">
                                 {taxCalculation.currencySymbol}
                                 {formatCurrencyAmount(
-                                  totalPayablePaise / 100,
+                                  remainingPayablePaise / 100,
                                   activeOrg?.country,
                                 )}
                               </span>
@@ -6116,129 +7322,100 @@ function CashierPosContent() {
               <div className="flex items-center space-x-5 w-full sm:w-auto justify-between sm:justify-end">
                 <div className="text-right">
                   <span className="text-[11px] text-[#8a7e75] uppercase tracking-wider block">
-                    Total Received
+                    {isVoucherFullyCovering ? "Voucher Settled" : "Total Received"}
                   </span>
                   <span className="text-base font-semibold text-[#141010]">
-                    {selectedPaymentMode.toLowerCase().includes("cash")
-                      ? tenderCashGiven.trim()
-                        ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCashGiven), activeOrg?.country)}`
-                        : `${taxCalculation.currencySymbol}0.00`
-                      : selectedPaymentMode.toLowerCase().includes("card") ||
-                          selectedPaymentMode
-                            .toLowerCase()
-                            .includes("credit") ||
-                          selectedPaymentMode.toLowerCase().includes("debit")
-                        ? tenderCardGiven.trim()
-                          ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCardGiven), activeOrg?.country)}`
-                          : `${taxCalculation.currencySymbol}${formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}`
-                        : selectedPaymentMode.toLowerCase().includes("upi") ||
-                            selectedPaymentMode.toLowerCase().includes("qr") ||
+                    {isVoucherFullyCovering || remainingPayablePaise === 0
+                      ? `${taxCalculation.currencySymbol}0.00`
+                      : selectedPaymentMode.toLowerCase().includes("cash")
+                        ? tenderCashGiven.trim()
+                          ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCashGiven), activeOrg?.country)}`
+                          : `${taxCalculation.currencySymbol}0.00`
+                        : selectedPaymentMode.toLowerCase().includes("card") ||
                             selectedPaymentMode
                               .toLowerCase()
-                              .includes("gpay") ||
-                            selectedPaymentMode
-                              .toLowerCase()
-                              .includes("phonepe") ||
-                            selectedPaymentMode.toLowerCase().includes("paytm")
-                          ? tenderUpiGiven.trim()
-                            ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderUpiGiven), activeOrg?.country)}`
-                            : `${taxCalculation.currencySymbol}${formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}`
-                          : selectedPaymentMode.toLowerCase().includes("split")
-                            ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(
-                                parseFloat(splitPart1Amount || "0") +
-                                  parseFloat(splitPart2Amount || "0"),
-                                activeOrg?.country,
-                              )}`
-                            : customTenderGiven.trim()
-                              ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(customTenderGiven), activeOrg?.country)}`
-                              : `${taxCalculation.currencySymbol}${formatCurrencyAmount(totalPayablePaise / 100, activeOrg?.country)}`}
+                              .includes("credit") ||
+                            selectedPaymentMode.toLowerCase().includes("debit")
+                          ? tenderCardGiven.trim()
+                            ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderCardGiven), activeOrg?.country)}`
+                            : `${taxCalculation.currencySymbol}${formatCurrencyAmount(remainingPayablePaise / 100, activeOrg?.country)}`
+                          : selectedPaymentMode.toLowerCase().includes("upi") ||
+                              selectedPaymentMode.toLowerCase().includes("qr") ||
+                              selectedPaymentMode
+                                .toLowerCase()
+                                .includes("gpay") ||
+                              selectedPaymentMode
+                                .toLowerCase()
+                                .includes("phonepe") ||
+                              selectedPaymentMode.toLowerCase().includes("paytm")
+                            ? tenderUpiGiven.trim()
+                              ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(tenderUpiGiven), activeOrg?.country)}`
+                              : `${taxCalculation.currencySymbol}${formatCurrencyAmount(remainingPayablePaise / 100, activeOrg?.country)}`
+                            : selectedPaymentMode.toLowerCase().includes("split")
+                              ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(
+                                  parseFloat(splitPart1Amount || "0") +
+                                    parseFloat(splitPart2Amount || "0"),
+                                  activeOrg?.country,
+                                )}`
+                              : customTenderGiven.trim()
+                                ? `${taxCalculation.currencySymbol}${formatCurrencyAmount(parseFloat(customTenderGiven), activeOrg?.country)}`
+                                : `${taxCalculation.currencySymbol}${formatCurrencyAmount(remainingPayablePaise / 100, activeOrg?.country)}`}
                   </span>
                 </div>
 
+                {(() => {
+                  const lowerMode = selectedPaymentMode.toLowerCase();
+                  const isCard =
+                    lowerMode.includes("card") ||
+                    lowerMode.includes("credit") ||
+                    lowerMode.includes("debit");
+                  const isUpi =
+                    lowerMode.includes("upi") ||
+                    lowerMode.includes("qr") ||
+                    lowerMode.includes("gpay") ||
+                    lowerMode.includes("phonepe") ||
+                    lowerMode.includes("paytm");
+                  const isCash = lowerMode.includes("cash");
+                  const isSplit = lowerMode.includes("split");
+
+                  const isSettleDisabled =
+                    isProcessingOrder ||
+                    (!isVoucherFullyCovering &&
+                      remainingPayablePaise > 0 &&
+                      ((isCash &&
+                        (!tenderCashGiven.trim() ||
+                          isNaN(parseFloat(tenderCashGiven)) ||
+                          Math.round(parseFloat(tenderCashGiven) * 100) <
+                            remainingPayablePaise)) ||
+                        (isCard &&
+                          (!tenderCardGiven.trim() ||
+                            isNaN(parseFloat(tenderCardGiven)) ||
+                            parseFloat(tenderCardGiven) <= 0)) ||
+                        (isUpi &&
+                          (!tenderUpiGiven.trim() ||
+                            isNaN(parseFloat(tenderUpiGiven)) ||
+                            parseFloat(tenderUpiGiven) <= 0)) ||
+                        (isSplit &&
+                          Math.round(
+                            (parseFloat(splitPart1Amount || "0") +
+                              parseFloat(splitPart2Amount || "0")) *
+                              100,
+                          ) !== remainingPayablePaise) ||
+                        (!isCash &&
+                          !isCard &&
+                          !isUpi &&
+                          !isSplit &&
+                          (!customTenderGiven.trim() ||
+                            isNaN(parseFloat(customTenderGiven)) ||
+                            parseFloat(customTenderGiven) <= 0))));
+
+                  return (
                 <button
                   type="button"
-                  disabled={
-                    isProcessingOrder ||
-                    (selectedPaymentMode.toLowerCase().includes("cash") &&
-                      (!tenderCashGiven.trim() ||
-                        isNaN(parseFloat(tenderCashGiven)) ||
-                        Math.round(parseFloat(tenderCashGiven) * 100) <
-                          totalPayablePaise)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("card") ||
-                      selectedPaymentMode.toLowerCase().includes("credit") ||
-                      selectedPaymentMode.toLowerCase().includes("debit")) &&
-                      (!tenderCardGiven.trim() ||
-                        isNaN(parseFloat(tenderCardGiven)) ||
-                        parseFloat(tenderCardGiven) <= 0)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("upi") ||
-                      selectedPaymentMode.toLowerCase().includes("qr") ||
-                      selectedPaymentMode.toLowerCase().includes("gpay") ||
-                      selectedPaymentMode.toLowerCase().includes("phonepe") ||
-                      selectedPaymentMode.toLowerCase().includes("paytm")) &&
-                      (!tenderUpiGiven.trim() ||
-                        isNaN(parseFloat(tenderUpiGiven)) ||
-                        parseFloat(tenderUpiGiven) <= 0)) ||
-                    (selectedPaymentMode.toLowerCase().includes("split") &&
-                      Math.round(
-                        (parseFloat(splitPart1Amount || "0") +
-                          parseFloat(splitPart2Amount || "0")) *
-                          100,
-                      ) !== totalPayablePaise) ||
-                    (!selectedPaymentMode.toLowerCase().includes("cash") &&
-                      !selectedPaymentMode.toLowerCase().includes("card") &&
-                      !selectedPaymentMode.toLowerCase().includes("credit") &&
-                      !selectedPaymentMode.toLowerCase().includes("debit") &&
-                      !selectedPaymentMode.toLowerCase().includes("upi") &&
-                      !selectedPaymentMode.toLowerCase().includes("qr") &&
-                      !selectedPaymentMode.toLowerCase().includes("gpay") &&
-                      !selectedPaymentMode.toLowerCase().includes("phonepe") &&
-                      !selectedPaymentMode.toLowerCase().includes("paytm") &&
-                      !selectedPaymentMode.toLowerCase().includes("split") &&
-                      (!customTenderGiven.trim() ||
-                        isNaN(parseFloat(customTenderGiven)) ||
-                        parseFloat(customTenderGiven) <= 0))
-                  }
-                  onClick={handleCompleteOrder}
+                  disabled={isSettleDisabled}
+                  onClick={() => handleCompleteOrder()}
                   className={`inline-flex items-center justify-center space-x-2.5 px-7 py-3 rounded-full text-white text-sm font-semibold shadow-md transition transform active:scale-98 ${
-                    isProcessingOrder ||
-                    (selectedPaymentMode.toLowerCase().includes("cash") &&
-                      (!tenderCashGiven.trim() ||
-                        isNaN(parseFloat(tenderCashGiven)) ||
-                        Math.round(parseFloat(tenderCashGiven) * 100) <
-                          totalPayablePaise)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("card") ||
-                      selectedPaymentMode.toLowerCase().includes("credit") ||
-                      selectedPaymentMode.toLowerCase().includes("debit")) &&
-                      (!tenderCardGiven.trim() ||
-                        isNaN(parseFloat(tenderCardGiven)) ||
-                        parseFloat(tenderCardGiven) <= 0)) ||
-                    ((selectedPaymentMode.toLowerCase().includes("upi") ||
-                      selectedPaymentMode.toLowerCase().includes("qr") ||
-                      selectedPaymentMode.toLowerCase().includes("gpay") ||
-                      selectedPaymentMode.toLowerCase().includes("phonepe") ||
-                      selectedPaymentMode.toLowerCase().includes("paytm")) &&
-                      (!tenderUpiGiven.trim() ||
-                        isNaN(parseFloat(tenderUpiGiven)) ||
-                        parseFloat(tenderUpiGiven) <= 0)) ||
-                    (selectedPaymentMode.toLowerCase().includes("split") &&
-                      Math.round(
-                        (parseFloat(splitPart1Amount || "0") +
-                          parseFloat(splitPart2Amount || "0")) *
-                          100,
-                      ) !== totalPayablePaise) ||
-                    (!selectedPaymentMode.toLowerCase().includes("cash") &&
-                      !selectedPaymentMode.toLowerCase().includes("card") &&
-                      !selectedPaymentMode.toLowerCase().includes("credit") &&
-                      !selectedPaymentMode.toLowerCase().includes("debit") &&
-                      !selectedPaymentMode.toLowerCase().includes("upi") &&
-                      !selectedPaymentMode.toLowerCase().includes("qr") &&
-                      !selectedPaymentMode.toLowerCase().includes("gpay") &&
-                      !selectedPaymentMode.toLowerCase().includes("phonepe") &&
-                      !selectedPaymentMode.toLowerCase().includes("paytm") &&
-                      !selectedPaymentMode.toLowerCase().includes("split") &&
-                      (!customTenderGiven.trim() ||
-                        isNaN(parseFloat(customTenderGiven)) ||
-                        parseFloat(customTenderGiven) <= 0))
+                    isSettleDisabled
                       ? "bg-stone-400 cursor-not-allowed opacity-60"
                       : "bg-[#0c0a09] hover:bg-stone-800 cursor-pointer"
                   }`}
@@ -6267,6 +7444,8 @@ function CashierPosContent() {
                     </>
                   )}
                 </button>
+                  );
+                })()}
               </div>
             </div>
           </footer>
@@ -6274,19 +7453,29 @@ function CashierPosContent() {
         </>
       )}
 
+
+
       {/* ========================================================================= */}
       {/* ORDER CONFIRMATION MODAL & RECEIPT PRINT TRIGGER                          */}
       {/* ========================================================================= */}
-      {completedOrderData && (
+      {completedOrderData && !hasConfirmedVoucherRedemption(completedOrderData) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-6 text-center animate-scaleUp font-sans">
-            <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl font-bold">
-              ✓
+            <div
+              className={`w-14 h-14 ${
+                completedOrderData.paymentStatus === "Pending"
+                  ? "bg-amber-100 text-amber-700"
+                  : "bg-emerald-100 text-emerald-600"
+              } rounded-full flex items-center justify-center mx-auto text-2xl font-bold`}
+            >
+              {completedOrderData.paymentStatus === "Pending" ? "⏳" : "✓"}
             </div>
 
             <div>
               <h3 className="text-xl font-bold font-serif text-[#141010]">
-                Order Settled &amp; Confirmed!
+                {completedOrderData.paymentStatus === "Pending"
+                  ? "Order Placed (Post-Paid)!"
+                  : "Order Settled & Confirmed!"}
               </h3>
               <p className="text-xs text-[#7a716b] mt-1">
                 {completedOrderData.orderNumber} • Token{" "}
@@ -6296,7 +7485,11 @@ function CashierPosContent() {
 
             <div className="p-4 bg-[#fdf8f7] rounded-xl border border-[#e7e5e4] text-left text-xs space-y-2">
               <div className="flex justify-between">
-                <span className="text-[#7a716b]">Total Paid:</span>
+                <span className="text-[#7a716b]">
+                  {completedOrderData.paymentStatus === "Pending"
+                    ? "Amount Payable:"
+                    : "Total Paid:"}
+                </span>
                 <span className="font-bold text-[#141010]">
                   {taxCalculation.currencySymbol}
                   {formatCurrencyAmount(
@@ -6308,10 +7501,16 @@ function CashierPosContent() {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#7a716b]">Payment Mode:</span>
-                <span className="font-semibold text-[#141010]">
-                  {completedOrderData.paymentMode}
-                </span>
+                <span className="text-[#7a716b]">Payment Status:</span>
+                {completedOrderData.paymentStatus === "Pending" ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                    Pending (Pay Later)
+                  </span>
+                ) : (
+                  <span className="font-semibold text-[#141010]">
+                    {completedOrderData.paymentMode}
+                  </span>
+                )}
               </div>
               <div className="flex justify-between">
                 <span className="text-[#7a716b]">Invoice / Token:</span>
@@ -6337,14 +7536,13 @@ function CashierPosContent() {
 
               <button
                 type="button"
-                disabled
-                title="Thermal print feature coming soon"
-                className="flex-1 py-2.5 bg-stone-100 text-stone-400 border border-stone-200 rounded-xl text-xs font-semibold cursor-not-allowed opacity-75 flex items-center justify-center gap-1.5"
+                onClick={handlePrintThermalReceipt}
+                disabled={isPrintingThermal}
+                title="Print thermal receipt on roll printer"
+                className="flex-1 py-2.5 bg-[#141010] hover:bg-black text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50"
               >
-                <span>Thermal Print</span>
-                <span className="px-1.5 py-0.5 text-[9px] leading-none font-medium bg-[#fffbeb] text-[#b45309] border border-[#fde68a] rounded-full whitespace-nowrap">
-                  Coming Soon
-                </span>
+                <span>🖨️</span>
+                <span>{isPrintingThermal ? "Printing..." : "Thermal Print"}</span>
               </button>
 
               <button

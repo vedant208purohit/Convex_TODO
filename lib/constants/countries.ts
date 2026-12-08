@@ -526,6 +526,73 @@ export function getCurrencyForCountry(codeOrName: string): {
   return master?.currency || { code: "INR", symbol: "₹" };
 }
 
+export interface OrganizationCurrencyInfo {
+  code: string;
+  symbol: string;
+  locale: string;
+  countryCode: string;
+}
+
+/**
+ * Authoritative Centralized Currency Resolver for Organizations.
+ * Resolves the store's ISO 4217 currency code, currency symbol, formatting locale, and country code.
+ * Strict resolution order:
+ * 1. Store explicit defaultCurrency & defaultCurrencySymbol if validly configured.
+ * 2. Country-based lookup in COUNTRIES_MASTER if org has country (e.g. 'AE' -> AED, 'US' -> USD).
+ * 3. Safe fallback to India ('IN', 'INR', '₹', 'en-IN') with diagnostics.
+ */
+export interface OrganizationCurrencyInfo {
+  code: string;
+  currencyCode: string;
+  symbol: string;
+  locale: string;
+  countryCode: string;
+}
+
+export function resolveOrganizationCurrency(org?: {
+  country?: string | null;
+  defaultCurrency?: string | null;
+  defaultCurrencySymbol?: string | null;
+  billingAddress?: { country?: string | null } | null;
+} | null): OrganizationCurrencyInfo {
+  const countryParam = org?.country || org?.billingAddress?.country;
+  const master = getCountryMaster(countryParam || undefined);
+
+  const hasValidCurrency = Boolean(org?.defaultCurrency && org.defaultCurrency.trim());
+  const hasValidSymbol = Boolean(org?.defaultCurrencySymbol && org.defaultCurrencySymbol.trim());
+
+  if (hasValidCurrency && hasValidSymbol) {
+    const code = org!.defaultCurrency!.trim().toUpperCase();
+    const symbol = org!.defaultCurrencySymbol!.trim();
+    const locale = master?.locale || (isIndiaCountry(countryParam || undefined) ? "en-IN" : "en-US");
+    const countryCode = master?.isoCode || (isIndiaCountry(countryParam || undefined) ? "IN" : "US");
+    return { code, currencyCode: code, symbol, locale, countryCode };
+  }
+
+  if (master) {
+    const code = org?.defaultCurrency?.trim().toUpperCase() || master.currency.code;
+    const symbol = org?.defaultCurrencySymbol?.trim() || (org?.defaultCurrency ? getCurrencySymbol(code) : master.currency.symbol);
+    return {
+      code,
+      currencyCode: code,
+      symbol,
+      locale: master.locale,
+      countryCode: master.isoCode,
+    };
+  }
+
+  // Safe Fallback to India ('IN') when organization country is missing
+  const fallbackCode = org?.defaultCurrency?.trim().toUpperCase() || "INR";
+  const fallbackSymbol = org?.defaultCurrencySymbol?.trim() || getCurrencySymbol(fallbackCode);
+  return {
+    code: fallbackCode,
+    currencyCode: fallbackCode,
+    symbol: fallbackSymbol,
+    locale: "en-IN",
+    countryCode: "IN",
+  };
+}
+
 /**
  * Returns available timezone options for a given country.
  */
@@ -551,7 +618,7 @@ export function getTimezoneForCountry(codeOrName: string): string {
 /**
  * Returns default phone dial code (e.g., '+91') for a given country.
  */
-export function getPhoneCodeForCountry(codeOrName: string): string {
+export function getPhoneCodeForCountry(codeOrName?: string): string {
   const master = getCountryMaster(codeOrName);
   return master?.phoneCode || "+91";
 }
@@ -674,6 +741,8 @@ export function formatCurrencyAmount(
  * Centralized Price Formatter with Currency Symbol
  * Formats amount with attached currency symbol and country-specific number grouping.
  * Supports both paise/cents (isPaise = true, divides by 100) or decimal units (isPaise = false).
+ * Automatically spaces multi-letter symbols (e.g. 'AED 1,500.00', 'SAR 1,500.00')
+ * while keeping single-symbol prefixes compact (e.g. '₹1,500.00', '$1,500.00', '£1,500.00').
  */
 export function formatPriceWithSymbol(
   amount: number | string | undefined | null,
@@ -681,15 +750,267 @@ export function formatPriceWithSymbol(
   countryCodeOrName?: string,
   isPaise = false,
 ): string {
+  const cleanSym = symbol ? symbol.trim() : "";
+  const sep = cleanSym.length > 1 ? " " : "";
+
   if (amount === undefined || amount === null || amount === "") {
-    return symbol ? `${symbol} 0.00` : "0.00";
+    return cleanSym ? `${cleanSym}${sep}0.00` : "0.00";
   }
   let num = typeof amount === "number" ? amount : parseFloat(String(amount).replace(/[^0-9.-]+/g, ""));
   if (isNaN(num)) num = 0;
   if (isPaise) num = num / 100;
 
   const formattedNum = formatCurrencyAmount(num, countryCodeOrName);
-  return symbol ? `${symbol} ${formattedNum}` : formattedNum;
+  return cleanSym ? `${cleanSym}${sep}${formattedNum}` : formattedNum;
+}
+
+/**
+ * Returns currency decimal digits according to ISO 4217 minor unit precision
+ * (e.g. 2 for INR, AED, USD, EUR, GBP; 0 for JPY, KRW, VND; 3 for BHD, KWD, OMR).
+ */
+export function getCurrencyDecimalDigits(currencyCodeOrCountry?: string): number {
+  if (!currencyCodeOrCountry) return 2;
+  const upper = currencyCodeOrCountry.toUpperCase().trim();
+  if (["JPY", "KRW", "VND", "CLF", "BIF", "CLP", "DJF", "GNF", "KMF", "MGA", "PYG", "RWF", "UGX", "VUV", "XAF", "XOF", "XPF"].includes(upper)) return 0;
+  if (["BHD", "KWD", "OMR", "TND", "JOD", "IQD", "LYD"].includes(upper)) return 3;
+  return 2;
+}
+
+export const RAZORPAY_SUPPORTED_CURRENCIES = new Set([
+  "INR", "USD", "EUR", "GBP", "AED", "SGD", "CAD", "AUD", "SAR", "QAR", "JPY",
+  "MYR", "THB", "HKD", "CHF", "SEK", "NOK", "DKK", "NZD", "ZAR", "KWD", "BHD", "OMR",
+]);
+
+export const STRIPE_SUPPORTED_CURRENCIES = new Set([
+  "USD", "INR", "AED", "EUR", "GBP", "SGD", "CAD", "AUD", "SAR", "QAR", "JPY",
+  "MYR", "THB", "HKD", "CHF", "SEK", "NOK", "DKK", "NZD", "ZAR", "KWD", "BHD", "OMR",
+  "BRL", "MXN", "PLN", "CZK", "HUF", "RON", "BGN", "IDR", "KRW", "PHP", "TWD", "VND",
+]);
+
+export const PHONEPE_SUPPORTED_CURRENCIES = new Set(["INR"]);
+
+export function isRazorpaySupportedCurrency(currencyCode?: string): boolean {
+  if (!currencyCode) return false;
+  return RAZORPAY_SUPPORTED_CURRENCIES.has(currencyCode.toUpperCase().trim());
+}
+
+export function isStripeSupportedCurrency(currencyCode?: string): boolean {
+  if (!currencyCode) return false;
+  return STRIPE_SUPPORTED_CURRENCIES.has(currencyCode.toUpperCase().trim());
+}
+
+export function isPhonePeSupportedCurrency(currencyCode?: string): boolean {
+  if (!currencyCode) return false;
+  return PHONEPE_SUPPORTED_CURRENCIES.has(currencyCode.toUpperCase().trim());
+}
+
+export interface GatewayCurrencyValidationResult {
+  supported: boolean;
+  provider: string;
+  currency: string;
+  reason?: string;
+}
+
+export function validateGatewayCurrencySupport(
+  provider: string,
+  currencyCode?: string,
+  options?: { internationalEnabled?: boolean }
+): GatewayCurrencyValidationResult {
+  const normalizedProvider = (provider || "").toLowerCase().trim();
+  const currency = (currencyCode || "INR").toUpperCase().trim();
+
+  if (normalizedProvider === "phonepe" || normalizedProvider === "phonepe_gateway") {
+    if (!isPhonePeSupportedCurrency(currency)) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `PhonePe PG only supports INR and cannot process ${currency} payments for this store.`,
+      };
+    }
+    return { supported: true, provider: normalizedProvider, currency };
+  }
+
+  if (normalizedProvider === "razorpay") {
+    if (!isRazorpaySupportedCurrency(currency)) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `Razorpay does not support currency '${currency}'. Please use a supported gateway.`,
+      };
+    }
+    if (currency !== "INR" && options?.internationalEnabled === false) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `International payments (${currency}) are not enabled on this Razorpay merchant account. Enable international payments in Razorpay Dashboard or use Stripe.`,
+      };
+    }
+    return { supported: true, provider: normalizedProvider, currency };
+  }
+
+  if (normalizedProvider === "stripe") {
+    if (!isStripeSupportedCurrency(currency)) {
+      return {
+        supported: false,
+        provider: normalizedProvider,
+        currency,
+        reason: `Stripe does not support currency '${currency}' for this store configuration.`,
+      };
+    }
+    return { supported: true, provider: normalizedProvider, currency };
+  }
+
+  return { supported: true, provider: normalizedProvider, currency };
+}
+
+/**
+ * Resolves standard IETF BCP 47 locale for a currency code with regional grouping standards.
+ */
+export function getCurrencyLocale(currencyCode?: string, countryCode?: string): string {
+  if (countryCode) {
+    const master = getCountryMaster(countryCode);
+    if (master?.locale) return master.locale;
+  }
+  const upper = (currencyCode || "INR").toUpperCase().trim();
+  const map: Record<string, string> = {
+    INR: "en-IN",
+    AED: "en-AE",
+    USD: "en-US",
+    GBP: "en-GB",
+    EUR: "en-IE",
+    SAR: "en-SA",
+    SGD: "en-SG",
+    AUD: "en-AU",
+    CAD: "en-CA",
+    NZD: "en-NZ",
+    ZAR: "en-ZA",
+    JPY: "ja-JP",
+    CNY: "zh-CN",
+    QAR: "ar-QA",
+    KWD: "ar-KW",
+    BHD: "ar-BH",
+    OMR: "ar-OM",
+  };
+  return map[upper] || (upper === "INR" ? "en-IN" : "en-US");
+}
+
+/**
+ * Centralized currency symbol resolver for ISO 4217 currency codes.
+ */
+export function getCurrencySymbol(currencyCode = "INR"): string {
+  const upper = (currencyCode || "INR").toUpperCase().trim();
+  if (upper === "INR") return "₹";
+  if (upper === "USD") return "$";
+  if (upper === "EUR") return "€";
+  if (upper === "GBP") return "£";
+  if (upper === "AED") return "AED";
+  if (upper === "SAR") return "SAR";
+  if (upper === "SGD") return "S$";
+  if (upper === "AUD") return "A$";
+  if (upper === "CAD") return "C$";
+  if (upper === "JPY") return "¥";
+  return upper;
+}
+
+/**
+ * Converts major units to minor units (e.g. 15.00 INR -> 1500 paise, 44.00 AED -> 4400 fils).
+ */
+export function toMinorUnits(amount: number | string, currencyCode = "INR"): number {
+  const num = typeof amount === "number" ? amount : parseFloat(String(amount).replace(/[^0-9.-]+/g, ""));
+  if (isNaN(num)) return 0;
+  const decimals = getCurrencyDecimalDigits(currencyCode);
+  return Math.round(num * Math.pow(10, decimals));
+}
+
+/**
+ * Converts minor units to major units (e.g. 1500 paise -> 15.00 INR, 4400 fils -> 44.00 AED).
+ */
+export function fromMinorUnits(minorUnits: number | string, currencyCode = "INR"): number {
+  const num = typeof minorUnits === "number" ? minorUnits : parseFloat(String(minorUnits).replace(/[^0-9.-]+/g, ""));
+  if (isNaN(num)) return 0;
+  const decimals = getCurrencyDecimalDigits(currencyCode);
+  return num / Math.pow(10, decimals);
+}
+
+export interface FormatCurrencyOptions {
+  isMinorUnits?: boolean;
+  decimals?: number;
+  minimumFractionDigits?: number;
+  maximumFractionDigits?: number;
+  countryCode?: string;
+}
+
+/**
+ * Centralized ISO 4217 Currency Formatter.
+ * Respects ISO 4217 currency code, regional decimal precision, integer minor units,
+ * and appropriate locale conventions without manual string slicing or floating-point drift.
+ *
+ * Examples:
+ *   formatCurrency(1500, "INR", "en-IN") -> "₹1,500.00"
+ *   formatCurrency(1500, "AED", "en-AE") -> "AED 1,500.00"
+ *   formatCurrency(1500, "USD", "en-US") -> "$1,500.00"
+ *   formatCurrency(150000, "INR", undefined, { isMinorUnits: true }) -> "₹1,500.00"
+ */
+export function formatCurrency(
+  amount: number | string | undefined | null,
+  currencyCode = "INR",
+  locale?: string,
+  options?: FormatCurrencyOptions,
+): string {
+  if (amount === undefined || amount === null || amount === "") return "0.00";
+  const num = typeof amount === "number" ? amount : parseFloat(String(amount).replace(/[^0-9.-]+/g, ""));
+  if (isNaN(num)) return "0.00";
+
+  const curr = (currencyCode || "INR").toUpperCase().trim();
+  const decimals = options?.decimals !== undefined ? options.decimals : getCurrencyDecimalDigits(curr);
+  const loc = locale || getCurrencyLocale(curr, options?.countryCode);
+  const major = options?.isMinorUnits ? num / Math.pow(10, decimals) : num;
+
+  const minDigits = options?.minimumFractionDigits !== undefined ? options.minimumFractionDigits : decimals;
+  const maxDigits = options?.maximumFractionDigits !== undefined ? options.maximumFractionDigits : decimals;
+
+  try {
+    return new Intl.NumberFormat(loc, {
+      style: "currency",
+      currency: curr,
+      minimumFractionDigits: minDigits,
+      maximumFractionDigits: maxDigits,
+    }).format(major);
+  } catch {
+    return `${curr} ${major.toFixed(decimals)}`;
+  }
+}
+
+/**
+ * Shorthand helper for minor units (paise/cents/fils) financial formatting.
+ */
+export function formatCurrencyMinor(
+  amountMinor: number | string | undefined | null,
+  currencyCode = "INR",
+  locale?: string,
+  options?: Omit<FormatCurrencyOptions, "isMinorUnits">,
+): string {
+  return formatCurrency(amountMinor, currencyCode, locale, { ...options, isMinorUnits: true });
+}
+
+/**
+ * Format price directly using an organization's configuration.
+ */
+export function formatOrganizationPrice(
+  amount: number | string | undefined | null,
+  org?: {
+    country?: string | null;
+    defaultCurrency?: string | null;
+    defaultCurrencySymbol?: string | null;
+    billingAddress?: { country?: string | null } | null;
+  } | null,
+  isPaise = false,
+): string {
+  const currencyInfo = resolveOrganizationCurrency(org);
+  return formatPriceWithSymbol(amount, currencyInfo.symbol, currencyInfo.countryCode, isPaise);
 }
 
 /**

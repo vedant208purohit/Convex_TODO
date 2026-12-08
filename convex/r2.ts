@@ -6,6 +6,7 @@ import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { Id, Doc } from "./_generated/dataModel";
+import { logFromAction, captureActionException } from "./telemetry";
 
 export interface R2Config {
   accountId: string;
@@ -147,10 +148,10 @@ export function resolveContentType(contentType: string, fileName: string): strin
  * Throws a descriptive error if any required variable is missing.
  */
 export function getR2Config(): R2Config {
-  const accountId = (process.env.R2_ACCOUNT_ID || "5b6ada8b078e88425754114a7d150786").trim();
-  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || "cd897a539b7195628d811fa8d5b26a50").trim();
-  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || "85fe31ce62de3a08d9a3975cdd40f3cd59b4f14fc977e93cc2b8277d7f209463").trim();
-  const bucketName = (process.env.R2_BUCKET_NAME || "pos-assets").trim();
+  const accountId = (process.env.R2_ACCOUNT_ID || "").trim();
+  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || "").trim();
+  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || "").trim();
+  const bucketName = (process.env.R2_BUCKET_NAME || "").trim();
   const publicDomain = process.env.R2_PUBLIC_DOMAIN?.trim();
 
   const missing: string[] = [];
@@ -411,78 +412,106 @@ export const createAssetUpload = action({
     organizationId: v.optional(v.union(v.id("organizations"), v.string())),
   },
   handler: async (ctx, args): Promise<CreateAssetUploadResult> => {
-    // 1. Authenticate caller
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      throw new Error("Unauthenticated: A valid Clerk session is required to initiate asset uploads.");
-    }
-
-    // 2. Resolve organization scope
-    let orgId = args.organizationId;
-    if (!orgId) {
-      const orgs = await ctx.runQuery(api.organizations.list);
-      const defaultOrg = orgs && orgs.length > 0 ? orgs[0] : null;
-      if (!defaultOrg) {
-        throw new Error("Organization not found: Ensure the store organization is initialized.");
+    try {
+      // 1. Authenticate caller
+      const identity = await ctx.auth.getUserIdentity();
+      if (!identity) {
+        throw new Error("Unauthenticated: A valid Clerk session is required to initiate asset uploads.");
       }
-      orgId = defaultOrg._id;
-    }
 
-    if (!orgId) {
-      throw new Error("Organization not found.");
-    }
+      // 2. Resolve organization scope
+      let orgId = args.organizationId;
+      if (!orgId) {
+        const orgs = await ctx.runQuery(api.organizations.list);
+        const defaultOrg = orgs && orgs.length > 0 ? orgs[0] : null;
+        if (!defaultOrg) {
+          throw new Error("Organization not found: Ensure the store organization is initialized.");
+        }
+        orgId = defaultOrg._id;
+      }
 
-    // 3. Validate upload parameters
-    const { effectiveContentType } = validateUploadRequest({
-      assetType: args.assetType,
-      fileName: args.fileName,
-      contentType: args.contentType,
-      fileSize: args.fileSize,
-    });
+      if (!orgId) {
+        throw new Error("Organization not found.");
+      }
 
-    // 4. Generate scoped storage key
-    const storageKey = generateR2StorageKey(
-      String(orgId),
-      args.assetType,
-      args.fileName,
-      effectiveContentType
-    );
-
-    // 5. Insert pending metadata record in organization_assets
-    const normalizedOrgId = orgId as Id<"organizations">;
-    const assetId: Id<"organization_assets"> = await ctx.runMutation(
-      internal.organizationAssets.internalCreatePending,
-      {
-        organizationId: normalizedOrgId,
-        storageKey,
-        fileName: args.fileName,
-        contentType: effectiveContentType,
-        fileSize: args.fileSize,
+      // 3. Validate upload parameters
+      const { effectiveContentType } = validateUploadRequest({
         assetType: args.assetType,
-        createdBy: identity.subject,
-      }
-    );
+        fileName: args.fileName,
+        contentType: args.contentType,
+        fileSize: args.fileSize,
+      });
 
-    // 6. Generate presigned PUT upload URL
-    const config = getR2Config();
-    const client = getR2Client();
-    const expiresInSeconds = 900; // 15 minutes
+      // 4. Generate scoped storage key
+      const storageKey = generateR2StorageKey(
+        String(orgId),
+        args.assetType,
+        args.fileName,
+        effectiveContentType
+      );
 
-    const command = new PutObjectCommand({
-      Bucket: config.bucketName,
-      Key: storageKey,
-      ContentType: effectiveContentType,
-    });
+      // 5. Insert pending metadata record in organization_assets
+      const normalizedOrgId = orgId as Id<"organizations">;
+      const assetId: Id<"organization_assets"> = await ctx.runMutation(
+        internal.organizationAssets.internalCreatePending,
+        {
+          organizationId: normalizedOrgId,
+          storageKey,
+          fileName: args.fileName,
+          contentType: effectiveContentType,
+          fileSize: args.fileSize,
+          assetType: args.assetType,
+          createdBy: identity.subject,
+        }
+      );
 
-    const uploadUrl = await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+      // 6. Generate presigned PUT upload URL
+      const config = getR2Config();
+      const client = getR2Client();
+      const expiresInSeconds = 900; // 15 minutes
 
-    return {
-      assetId,
-      uploadUrl,
-      storageKey,
-      expiresAt: Date.now() + expiresInSeconds * 1000,
-      contentType: args.contentType,
-    };
+      const command = new PutObjectCommand({
+        Bucket: config.bucketName,
+        Key: storageKey,
+        ContentType: effectiveContentType,
+      });
+
+      const uploadUrl = await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+
+      await logFromAction({
+        application: "pos-default",
+        functionName: "r2:createAssetUpload",
+        operation: "r2_asset_presign",
+        severityText: "INFO",
+        organizationId: String(orgId),
+        message: `Generated R2 upload URL for ${args.fileName} (${args.assetType})`,
+        attributes: {
+          assetId,
+          assetType: args.assetType,
+          fileSize: args.fileSize,
+          contentType: effectiveContentType,
+        },
+      });
+
+      return {
+        assetId,
+        uploadUrl,
+        storageKey,
+        expiresAt: Date.now() + expiresInSeconds * 1000,
+        contentType: args.contentType,
+      };
+    } catch (err: unknown) {
+      await captureActionException(err, {
+        application: "pos-default",
+        functionName: "r2:createAssetUpload",
+        operation: "r2_asset_presign",
+        attributes: {
+          assetType: args.assetType,
+          fileName: args.fileName,
+        },
+      });
+      throw err;
+    }
   },
 });
 
@@ -560,6 +589,20 @@ export const confirmAssetUpload = action({
         contentType: headResult.ContentType ?? asset.contentType,
       });
 
+      await logFromAction({
+        application: "pos-default",
+        functionName: "r2:confirmAssetUpload",
+        operation: "r2_asset_confirm",
+        severityText: "INFO",
+        organizationId: String(asset.organizationId),
+        message: `R2 asset upload confirmed for ${asset.fileName} (${asset.storageKey})`,
+        attributes: {
+          assetId: asset._id,
+          fileSize: headResult.ContentLength ?? asset.fileSize,
+          contentType: headResult.ContentType ?? asset.contentType,
+        },
+      });
+
       return {
         success: true,
         assetId: updated?._id || asset._id,
@@ -567,6 +610,17 @@ export const confirmAssetUpload = action({
         status: "uploaded",
       };
     } catch (err: unknown) {
+      await captureActionException(err, {
+        application: "pos-default",
+        functionName: "r2:confirmAssetUpload",
+        operation: "r2_asset_confirm",
+        organizationId: String(asset.organizationId),
+        attributes: {
+          assetId: asset._id,
+          storageKey: asset.storageKey,
+        },
+      });
+
       // Mark as failed in database if R2 object does not exist
       await ctx.runMutation(internal.organizationAssets.internalMarkFailed, {
         assetId: asset._id,

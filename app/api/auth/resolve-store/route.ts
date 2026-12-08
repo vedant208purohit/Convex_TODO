@@ -1,16 +1,18 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import crypto from "crypto";
+import { log } from "@/lib/logger";
+import { scheduleLogFlush } from "@/lib/posthog-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function resolveStoreForAuthenticatedUser(request?: Request) {
+  scheduleLogFlush();
   const { userId } = await auth();
 
-  console.log("Bridge secret:", process.env.BRIDGE_SECRET);
-
   if (!userId) {
+    log.warn("Store resolution rejected: No active Clerk session");
     return NextResponse.json(
       {
         success: false,
@@ -34,7 +36,7 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
         url.searchParams.get("organizationId") ||
         url.searchParams.get("orgId") ||
         undefined;
-    } catch {}
+    } catch { }
   }
 
   const bridgeSecret = process.env.BRIDGE_SECRET;
@@ -123,6 +125,7 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
         "x-bridge-timestamp": timestamp.toString(),
       },
       body: JSON.stringify(bridgePayload),
+      signal: AbortSignal.timeout(10000),
       // Short cache lifetime / no-store to prevent stale deployment resolutions
       cache: "no-store",
     });
@@ -141,6 +144,11 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
     });
 
     if (!res.ok || !data.success) {
+      log.warn("Master bridge returned unsuccessful store resolution", {
+        status: res.status,
+        errorCode: data?.code,
+        userId,
+      });
       return NextResponse.json(
         {
           success: false,
@@ -151,25 +159,47 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
       );
     }
 
+    console.log("[BRIDGE_DEBUG] resolved store:", {
+      userId,
+      orgId: data.organization?._id || data.organization?.id,
+      slug: data.organization?.slug,
+      deploymentUrl: data.deployment?.url || data.deploymentUrl,
+    });
+
+    log.info("Store resolved successfully", {
+      userId,
+      orgId: data.organization?._id || data.organization?.id,
+      hasDeploymentUrl: Boolean(data.deployment?.url || data.deploymentUrl),
+    });
+
     return NextResponse.json(
       {
         success: true,
         organization: data.organization,
         deploymentUrl: data.deployment?.url || data.deploymentUrl,
         user: data.user,
+        availableStores: data.availableStores || [],
       },
       { status: 200 },
     );
   } catch (error: unknown) {
+    log.error("Failed to connect to Master bridge for store resolution", error instanceof Error ? error : undefined, {
+      userId,
+      bridgeUrl,
+    });
     console.error("Failed to connect to Master bridge:", error);
+    const isTimeout =
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError");
     return NextResponse.json(
       {
         success: false,
-        error:
-          "Unable to reach Master control plane to resolve store deployment.",
-        code: "BRIDGE_UNREACHABLE",
+        error: isTimeout
+          ? "Connection to Master store directory timed out. Please try again."
+          : "Unable to reach Master control plane to resolve store deployment.",
+        code: isTimeout ? "GATEWAY_TIMEOUT" : "BRIDGE_UNREACHABLE",
       },
-      { status: 502 },
+      { status: isTimeout ? 504 : 502 },
     );
   }
 }
