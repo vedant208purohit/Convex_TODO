@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { log } from "@/lib/logger";
+import { scheduleLogFlush } from "@/lib/posthog-server";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  scheduleLogFlush();
   try {
     const { userId } = await auth();
 
@@ -92,6 +95,14 @@ export async function POST(req: NextRequest) {
       razorpayOrderId = `order_mock_${Date.now()}`;
     }
 
+    log.info("Marketplace Razorpay order created", {
+      orderId: razorpayOrderId,
+      amount: amountInPaise,
+      currency: "INR",
+      isRemoteOrder,
+      userId: userId || "anonymous",
+    });
+
     return NextResponse.json({
       success: true,
       orderId: razorpayOrderId,
@@ -102,6 +113,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to create Razorpay order";
+    log.error("Failed to create Razorpay order", err instanceof Error ? err : undefined, {
+      endpoint: "/api/marketplace/razorpay/create-order",
+    });
     console.error("[Razorpay Create Order Error]:", err);
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }

@@ -4,6 +4,10 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import {
+  buildEmployeePermissionProfile,
+  getEmployeeLandingPage,
+} from "../../lib/rbac";
 import { useUser, useClerk } from "@clerk/nextjs";
 import { OnboardingLaunchChecklist } from "./components/OnboardingLaunchChecklist";
 import { useStoreResolution } from "../ConvexClientProvider";
@@ -120,9 +124,19 @@ export default function OnboardingPage() {
       );
 
       // If store is already provisioned and the user is NOT the store owner (e.g. invited staff or invited admin),
-      // they do not perform store setup onboarding. Redirect them straight into the dashboard!
+      // they do not perform store setup onboarding. Redirect them straight into their permitted workspace!
       if (!isOwner && currentMembership) {
-        router.replace("/dashboard");
+        const profile = buildEmployeePermissionProfile({
+          userType: currentMembership.userType,
+          primaryDesignation: (currentMembership as any).primaryDesignation,
+          enabledModules: (currentMembership as any).enabledModules,
+          userPermission: currentMembership.userPermission,
+          isUnrestrictedAdmin: (currentMembership as any).isUnrestrictedAdmin,
+          permissionVersion: (currentMembership as any).permissionVersion,
+          isOwner: false,
+        });
+        const landing = getEmployeeLandingPage(profile) ?? "/support";
+        router.replace(landing);
         return;
       }
 
@@ -132,9 +146,22 @@ export default function OnboardingPage() {
           [1, 2, 3, 4, 5, 6].every((id) => activeOrg.onboardingChecklist?.includes(id)))
       );
 
-      // If checklist is already completed, redirect straight to dashboard
+      // If checklist is already completed, redirect straight to permitted workspace
       if (areAllStepsCompleted) {
-        router.replace("/dashboard");
+        if (currentMembership) {
+          const profile = buildEmployeePermissionProfile({
+            userType: currentMembership.userType,
+            primaryDesignation: (currentMembership as any).primaryDesignation,
+            enabledModules: (currentMembership as any).enabledModules,
+            userPermission: currentMembership.userPermission,
+            isUnrestrictedAdmin: (currentMembership as any).isUnrestrictedAdmin,
+            permissionVersion: (currentMembership as any).permissionVersion,
+            isOwner,
+          });
+          router.replace(getEmployeeLandingPage(profile) ?? "/dashboard");
+        } else {
+          router.replace("/dashboard");
+        }
         return;
       }
 

@@ -1,6 +1,7 @@
 import { PaymentProviderAdapter } from "./types";
 import { RazorpayProviderAdapter } from "./adapters/RazorpayProviderAdapter";
 import { StripeProviderAdapter } from "./adapters/StripeProviderAdapter";
+import { PhonePeProviderAdapter } from "./adapters/PhonePeProviderAdapter";
 
 /**
  * Centralized Provider Adapter Registry
@@ -15,6 +16,7 @@ class PaymentProviderRegistry {
     // Register initial providers
     this.registerAdapter(new RazorpayProviderAdapter());
     this.registerAdapter(new StripeProviderAdapter());
+    this.registerAdapter(new PhonePeProviderAdapter());
   }
 
   registerAdapter(adapter: PaymentProviderAdapter): void {

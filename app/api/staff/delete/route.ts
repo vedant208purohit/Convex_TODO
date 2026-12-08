@@ -3,8 +3,12 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@/convex/_generated/api";
 import crypto from "crypto";
+import { log } from "@/lib/logger";
+import { scheduleLogFlush } from "@/lib/posthog-server";
 
 export async function POST(req: Request) {
+  scheduleLogFlush();
+  let body: any = null;
   try {
     // 1. Authenticate caller session via Clerk
     const { userId, getToken } = await auth();
@@ -21,7 +25,6 @@ export async function POST(req: Request) {
     }
 
     // 2. Parse request body
-    let body: any;
     try {
       body = await req.json();
     } catch {
@@ -225,11 +228,19 @@ export async function POST(req: Request) {
       }
     }
 
+    log.info("Employee removed successfully", {
+      employeeId: id,
+      adminUserId: userId,
+    });
+
     return NextResponse.json({
       success: true,
       message: "Employee removed successfully.",
     });
   } catch (error: any) {
+    log.error("Store staff deletion route unhandled error", error instanceof Error ? error : undefined, {
+      employeeId: body?.id,
+    });
     console.error("Store staff deletion route error:", error);
     return NextResponse.json(
       {

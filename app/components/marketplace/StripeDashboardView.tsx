@@ -122,7 +122,7 @@ export function StripeDashboardView({
   const currencySymbol = isIndia ? "₹" : storeCurrencyInfo.symbol || "$";
   const currencyCode = isIndia ? "INR" : storeCurrencyInfo.currencyCode || "USD";
   const storeLocale = isIndia ? "en-IN" : storeCurrencyInfo.locale || "en-US";
-  const storeName = activeOrg?.name || "Bistrot de l'Alma — Main Dining Room";
+  const storeName = activeOrg?.name || "Store";
 
   // Real live Stripe Connection from Convex
   const stripeConnections = useQuery(api.paymentGateways.listConnections, { provider: "stripe" });
@@ -144,8 +144,7 @@ export function StripeDashboardView({
   };
 
   const isTestStore = Boolean(
-    activeOrg?.name?.includes("Le Bistro Gourmand") ||
-    activeOrg?.name?.includes("Bistrot de l'Alma")
+    activeOrg?.name?.includes("Le Bistro Gourmand")
   );
 
   const [metrics, setMetrics] = useState({

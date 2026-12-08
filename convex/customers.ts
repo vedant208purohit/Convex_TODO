@@ -7,7 +7,9 @@ import {
   resolveStoreOrganization,
   getCallerMembership,
 } from "./organizationUsers";
+import { requirePermission } from "./rbac";
 import { getSmsProvider } from "./smsProvider";
+import { logFromAction, captureActionException } from "./telemetry";
 
 // ----------------------------------------------------
 // VALIDATION & NORMALIZATION HELPERS
@@ -59,22 +61,14 @@ export async function requireStaffMember(
   ctx: QueryCtx | MutationCtx,
   explicitOrgId?: Id<"organizations">
 ) {
-  const identity = await requireAuth(ctx);
-  const org = await resolveStoreOrganization(ctx, explicitOrgId);
-  const callerMember = await getCallerMembership(ctx, identity.subject, org._id);
+  const { identity, org, member } = await requirePermission(
+    ctx,
+    "customer_data",
+    "read",
+    explicitOrgId
+  );
 
-  const isStaff =
-    callerMember &&
-    callerMember.deletedAt === undefined &&
-    ["admin", "cashier", "captain", "waiter"].some((role) =>
-      callerMember.userType.includes(role)
-    );
-
-  if (!isStaff) {
-    throw new Error("Forbidden. Staff access required.");
-  }
-
-  return { identity, org, callerMember };
+  return { identity, org, callerMember: member };
 }
 
 // ----------------------------------------------------
@@ -260,6 +254,10 @@ export const createCustomer = mutation({
     razorpayCustomerId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity) {
+      await requirePermission(ctx, "customer_data", "create");
+    }
     const normalizedPhone = normalizePhone(args.phone);
     validatePhone(normalizedPhone, args.countryCode);
     validateEmail(args.email);
@@ -304,6 +302,10 @@ export const getOrCreateCustomer = mutation({
     email: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity) {
+      await requirePermission(ctx, "customer_data", "create");
+    }
     const normalizedPhone = normalizePhone(args.phone);
     validatePhone(normalizedPhone, args.countryCode);
     validateEmail(args.email);
@@ -367,6 +369,10 @@ export const updateCustomer = mutation({
     razorpayCustomerId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity) {
+      await requirePermission(ctx, "customer_data", "update");
+    }
     const customer = await ctx.db.get(args.id);
     if (!customer || customer.deletedAt !== undefined) {
       throw new Error("Customer not found.");
@@ -428,6 +434,10 @@ export const deleteCustomer = mutation({
     id: v.id("customers"),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity) {
+      await requirePermission(ctx, "customer_data", "delete");
+    }
     const customer = await ctx.db.get(args.id);
     if (!customer || customer.deletedAt !== undefined) {
       throw new Error("Customer not found.");
@@ -858,11 +868,36 @@ export const sendCustomerPhoneOtp = action({
     });
 
     if (!sendResult.success) {
+      await captureActionException(new Error(sendResult.error || "SMS provider delivery failure"), {
+        application: "pos-default",
+        functionName: "customers:sendCustomerPhoneOtp",
+        operation: "customer_otp_send",
+        organizationId: args.organizationId,
+        attributes: {
+          verificationId: prep.verificationId,
+          maskedPhone,
+        },
+      });
+
       await ctx.runMutation(internal.customers.removeFailedCustomerPhoneOtp, {
         verificationId: prep.verificationId,
       });
       throw new Error(sendResult.error || "Failed to deliver OTP via SMS provider.");
     }
+
+    await logFromAction({
+      application: "pos-default",
+      functionName: "customers:sendCustomerPhoneOtp",
+      operation: "customer_otp_send",
+      severityText: "INFO",
+      organizationId: args.organizationId,
+      message: `Customer phone OTP dispatched to ${maskedPhone}`,
+      attributes: {
+        verificationId: prep.verificationId,
+        maskedPhone,
+        storeName: prep.storeName,
+      },
+    });
 
     return {
       success: true,

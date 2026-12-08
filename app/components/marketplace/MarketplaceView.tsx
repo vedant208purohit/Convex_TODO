@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
@@ -38,7 +38,108 @@ import { StripePayoutDetailsView } from "./StripePayoutDetailsView";
 import { StripeInsightsView } from "./StripeInsightsView";
 import { StripeHealthView } from "./StripeHealthView";
 import { StripeSettingsView } from "./StripeSettingsView";
+import { PhonePeIntegrationView } from "./PhonePeIntegrationView";
+import { PhonePeOnboardingView } from "./PhonePeOnboardingView";
+import { PhonePeOverviewView } from "./PhonePeOverviewView";
+import { PhonePePaymentsView } from "./PhonePePaymentsView";
+import { PhonePeRefundsView } from "./PhonePeRefundsView";
+import { PhonePeSettlementsView } from "./PhonePeSettlementsView";
+import { PhonePeSettingsView } from "./PhonePeSettingsView";
+import { PhonePeCredentialGuideView } from "./PhonePeCredentialGuideView";
+import { PhonePeCreateRefundView } from "./PhonePeCreateRefundView";
 import { Toast, type ToastMessage } from "../Toast";
+
+const DEFAULT_VOUCHERS_APP: MarketplaceApp = {
+  id: "vouchers-gift-cards",
+  slug: "vouchers-gift-cards",
+  title: "Vouchers & Gift Cards",
+  subtitle: "Customer gift vouchers, custom deals, WhatsApp sharing, and QR balance redemption.",
+  vendor: "OFFICIAL PREST ADD-ON",
+  category: "Customer Engagement",
+  description:
+    "Let customers purchase gift vouchers for your restaurant, share them via WhatsApp, and redeem them at cashier POS or table QR ordering. Create special offers like Pay ₹4,500 and Get ₹5,000 to attract advance revenue.",
+  badge: "Official Prest Add-on",
+  iconName: "confirmation_number",
+  rating: "4.9/5",
+  version: "v2.1.0 Enterprise",
+  statusText: "Not Installed",
+  statusType: "available",
+  priceText: "₹4,999 One-time activation",
+  priceAmount: 4999,
+  isOneTime: true,
+  actionText: "Purchase & Activate",
+  actionType: "purchase",
+  tags: [
+    "Gift Vouchers",
+    "Custom Offers",
+    "Unique QR Codes",
+    "WhatsApp Sharing",
+    "Cashier POS & QR",
+    "Partial Balance Sync",
+  ],
+  practicalFeatures: [
+    {
+      icon: "card_giftcard",
+      title: "Gift Vouchers & Promos",
+      description:
+        "Sell branded digital gift cards online and at billing counters with custom denominations.",
+    },
+    {
+      icon: "percent",
+      title: "Custom Offers & Value Deals",
+      description:
+        "Create incentivized advance payment deals (e.g., Pay ₹4,500, Get ₹5,000 Dining Credit).",
+    },
+    {
+      icon: "qr_code_2",
+      title: "Unique Dynamic QR Codes",
+      description:
+        "Anti-fraud single-use and balance-tracked cryptographic QR codes on every voucher.",
+    },
+    {
+      icon: "share",
+      title: "WhatsApp Instant Sharing",
+      description:
+        "One-click voucher dispatch to friends, family, and corporate bulk recipients.",
+    },
+    {
+      icon: "point_of_sale",
+      title: "Cashier POS & Table QR Sync",
+      description:
+        "Redeem partial or full balance seamlessly during checkout or guest self-ordering.",
+    },
+    {
+      icon: "sync_alt",
+      title: "Partial Balance Sync",
+      description:
+        "Automatic multi-visit redemption audit trails with instant remaining balance reconciliation.",
+    },
+  ],
+  prerequisites: [
+    {
+      icon: "check_circle",
+      title: "PREST POS Register Terminal",
+      detail:
+        "Active cashier counter or waiter tablet with camera or barcode/QR scanner.",
+    },
+    {
+      icon: "check_circle",
+      title: "WhatsApp Business or SMS Integration",
+      detail:
+        "Configured communication channel for voucher link distribution.",
+    },
+  ],
+  permissions: [
+    "Voucher Issuance",
+    "POS Balance Deduction",
+    "Customer Messaging",
+  ],
+  terms: {
+    licenseType: "One-time Lifetime Organization License",
+    platformSurcharge: "0% Prest platform surcharge",
+    taxes: "All applicable GST taxes included",
+  },
+};
 
 export function MarketplaceView() {
   const searchParams = useSearchParams();
@@ -111,8 +212,63 @@ export function MarketplaceView() {
   const topupWalletMutation = useMutation(api.marketplace.topupWallet);
 
   const walletBalance = wallet?.balance ?? 14500;
-  const filteredApps = (catalogData?.apps as MarketplaceApp[]) ?? [];
+  const rawApps = (catalogData?.apps as MarketplaceApp[]) ?? [];
   const isLoading = catalogData === undefined;
+
+  // Local state to track purchased/installed apps in real time
+  const [localPurchasedApps, setLocalPurchasedApps] = useState<Record<string, boolean>>({});
+
+  const filteredApps = useMemo(() => {
+    if (isLoading) return [];
+
+    let apps = [...rawApps];
+    const isPurchasedLocally = Boolean(localPurchasedApps["vouchers-gift-cards"]);
+    const existingVoucher = apps.find((a) => a.slug === "vouchers-gift-cards");
+    const voucherApp: MarketplaceApp = existingVoucher
+      ? {
+          ...existingVoucher,
+          isInstalled: existingVoucher.isInstalled || isPurchasedLocally,
+        }
+      : {
+          ...DEFAULT_VOUCHERS_APP,
+          isInstalled: isPurchasedLocally,
+          statusText: isPurchasedLocally ? "Installed & Active" : "Not Installed",
+          statusType: isPurchasedLocally ? "live" : "available",
+          actionText: isPurchasedLocally ? "Manage App" : "Purchase & Activate",
+          actionType: isPurchasedLocally ? "settings" : "purchase",
+        };
+
+    // Place Vouchers & Gift Cards as the very first card (#1 in the grid)
+    apps = [voucherApp, ...apps.filter((a) => a.slug !== "vouchers-gift-cards")];
+
+    // Apply Tab Filtering
+    if (activeTab === "installed") {
+      apps = apps.filter((app) => app.isInstalled);
+    } else if (activeTab === "purchases") {
+      apps = apps.filter(
+        (app) => (app.priceAmount > 0 || app.slug === "razorpay" || app.slug === "stripe") && app.isInstalled
+      );
+    }
+
+    // Apply Category Filtering
+    if (activeCategory && activeCategory !== "all") {
+      apps = apps.filter((app) => app.category === activeCategory);
+    }
+
+    // Apply Search Filtering
+    if (searchQuery.trim().length > 0) {
+      const q = searchQuery.toLowerCase().trim();
+      apps = apps.filter(
+        (app) =>
+          app.title.toLowerCase().includes(q) ||
+          app.vendor.toLowerCase().includes(q) ||
+          app.description.toLowerCase().includes(q) ||
+          app.category.toLowerCase().includes(q)
+      );
+    }
+
+    return apps;
+  }, [rawApps, isLoading, activeTab, activeCategory, searchQuery, localPurchasedApps]);
 
   // 4. Modal & Drawer State
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
@@ -245,6 +401,32 @@ export function MarketplaceView() {
       return;
     }
 
+    const isPhonePe =
+      app.slug === "phonepe_gateway" ||
+      app.slug === "phonepe-payment-gateway" ||
+      app.iconName === "phonepe";
+    if (isPhonePe) {
+      const isConnected =
+        Boolean(app.isInstalled) ||
+        app.statusType === "live" ||
+        app.actionType === "open" ||
+        app.actionText === "Manage" ||
+        app.badge === "Connected" ||
+        Boolean((app as any).configuration?.connected) ||
+        Boolean((app as any).credentials) ||
+        Boolean((app as any).connected);
+
+      if (isConnected) {
+        setIsDrawerOpen(false);
+        router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+        return;
+      }
+
+      setIsDrawerOpen(false);
+      router.push("/marketplace?flow=phonepe-connect", { scroll: false });
+      return;
+    }
+
     if (isHero) {
       if (app.isInstalled) {
         showToast("WhatsApp Automation is active", "success");
@@ -252,6 +434,24 @@ export function MarketplaceView() {
       }
       setSelectedApp(app);
       setIsPurchaseModalOpen(true);
+      return;
+    }
+
+    const isVouchers = app.slug === "vouchers-gift-cards" || app.slug === "vouchers";
+    if (isVouchers) {
+      if (app.isInstalled) {
+        setIsDrawerOpen(false);
+        router.push("/vouchers-gift-cards");
+        return;
+      }
+      if (isDrawerOpen) {
+        setIsDrawerOpen(false);
+        setSelectedApp(app);
+        setIsPurchaseModalOpen(true);
+        return;
+      }
+      setSelectedApp(app);
+      setIsDrawerOpen(true);
       return;
     }
 
@@ -307,6 +507,7 @@ export function MarketplaceView() {
         appIdOrSlug: app.slug || app.id,
         idempotencyKey: `client_purchase_${app.slug}_${suffix}`,
       });
+      setLocalPurchasedApps((prev) => ({ ...prev, [app.slug]: true }));
       showToast(`${app.title} activated successfully!`, "success", `Ref: ${res.transactionCode}`);
       setIsPurchaseModalOpen(false);
       setIsDrawerOpen(false);
@@ -320,7 +521,27 @@ export function MarketplaceView() {
     <PosShell
       title="Marketplace"
       subtitle={
-        flowParam === "stripe-api-keys"
+        flowParam === "phonepe-settlements"
+          ? "PhonePe Settlements"
+          : flowParam === "phonepe-settings" || flowParam === "phonepe-config"
+          ? "PhonePe Configuration"
+          : flowParam === "phonepe-payments"
+          ? "PhonePe Payments"
+          : flowParam === "phonepe-refunds"
+          ? "PhonePe Refunds"
+          : flowParam === "phonepe-overview" || flowParam === "phonepe-dashboard"
+          ? "PhonePe Overview"
+          : flowParam === "phonepe-credential-guide" || flowParam === "phonepe-guide"
+          ? "PhonePe Credential Guide"
+          : flowParam === "phonepe-success"
+          ? "PhonePe Connected Successfully"
+          : flowParam === "phonepe-onboarding" ||
+            flowParam === "phonepe-api-keys" ||
+            flowParam === "phonepe-credentials"
+            ? "PhonePe Setup"
+          : flowParam === "phonepe-connect"
+          ? "PhonePe PG"
+          : flowParam === "stripe-api-keys"
           ? "Stripe Credentials Setup"
           : flowParam === "stripe-connect"
             ? "Stripe Setup"
@@ -400,6 +621,146 @@ export function MarketplaceView() {
               mid: data.merchantId || cleanKeyId,
             });
             router.push(`/marketplace?${queryParams.toString()}`, { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-settlements" ? (
+        <PhonePeSettlementsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-settings" || flowParam === "phonepe-config" ? (
+        <PhonePeSettingsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onEditCredentials={() => {
+            router.push("/marketplace?flow=phonepe-onboarding&step=4", { scroll: false });
+          }}
+          onDisconnect={() => {
+            router.push("/marketplace?flow=phonepe-connect", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-payments" ? (
+        <PhonePePaymentsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onInitiateRefundForTransaction={(txnId) => {
+            router.push(`/marketplace?flow=phonepe-refund-create&txnId=${txnId}`, { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-refund-create" ? (
+        <PhonePeCreateRefundView
+          embeddedInMarketplace={true}
+          onBackToRefunds={() => {
+            router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-refunds" ? (
+        <PhonePeRefundsView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-overview" || flowParam === "phonepe-dashboard" ? (
+        <PhonePeOverviewView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onTabChange={(tab) => {
+            if (tab === "Overview") router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+            else if (tab === "Settings") router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+            else if (tab === "Payments") router.push("/marketplace?flow=phonepe-payments", { scroll: false });
+            else if (tab === "Refunds") router.push("/marketplace?flow=phonepe-refunds", { scroll: false });
+            else if (tab === "Settlements") router.push("/marketplace?flow=phonepe-settlements", { scroll: false });
+          }}
+          onOpenSettings={() => {
+            router.push("/marketplace?flow=phonepe-settings", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-credential-guide" || flowParam === "phonepe-guide" ? (
+        <PhonePeCredentialGuideView
+          embeddedInMarketplace={true}
+          onBackToPayments={() => {
+            router.push("/marketplace?flow=phonepe-overview", { scroll: false });
+          }}
+          onProceedToConnect={() => {
+            router.push("/marketplace?flow=phonepe-onboarding&step=4", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-onboarding" ||
+        flowParam === "phonepe-api-keys" ||
+        flowParam === "phonepe-credentials" ||
+        flowParam === "phonepe-success" ? (
+        <PhonePeOnboardingView
+          initialStep={
+            flowParam === "phonepe-success"
+              ? 6
+              : flowParam === "phonepe-api-keys" || flowParam === "phonepe-credentials"
+              ? 4
+              : searchParams.get("step")
+              ? (parseInt(searchParams.get("step")!, 10) as any)
+              : 2
+          }
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+        />
+      ) : flowParam === "phonepe-connect" ? (
+        <PhonePeIntegrationView
+          embeddedInMarketplace={true}
+          onBackToMarketplace={() => {
+            router.push("/marketplace?category=Payments", { scroll: false });
+          }}
+          onConnect={() => {
+            router.push("/marketplace?flow=phonepe-onboarding&step=2", { scroll: false });
+          }}
+          onViewSuccess={() => {
+            router.push("/marketplace?flow=phonepe-overview", { scroll: false });
           }}
         />
       ) : flowParam === "stripe-api-keys" ? (

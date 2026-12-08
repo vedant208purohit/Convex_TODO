@@ -286,7 +286,7 @@ describe("Organization Queues Domain Unit & Business Logic Tests", () => {
           queueType: "waitlist",
           reservationDate: "2026-08-31",
         })
-      ).rejects.toThrow("Forbidden. Admin or Cashier access required.");
+      ).rejects.toThrow("Forbidden");
     });
   });
 

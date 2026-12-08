@@ -5,6 +5,7 @@ import { handleOrderCompletionTransfer } from "./providerPaymentTransfers";
 import { Id } from "./_generated/dataModel";
 import { validateActivePaymentMode } from "./paymentModes";
 import { resolveOrderItemStation } from "./stations";
+import { scheduleMutationLog } from "./telemetry";
 import {
   convertUnits,
   deductInventoryForOrderInternal,
@@ -18,6 +19,19 @@ import {
   reconcileOrderLoyaltyOnCancelOrItemChangeInternal,
   reconcileOrderLoyaltyOnRefundInternal,
 } from "./loyalty";
+import { findCallerMembership, requireAnyModulePermission } from "./rbac";
+import type { CrudAction } from "../lib/rbac";
+
+async function enforceOrdersPermission(
+  ctx: any,
+  action: CrudAction,
+  organizationId?: Id<"organizations">,
+  allowedModules: string[] = ["orders", "cashier", "captain", "waiter"]
+) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return;
+  await requireAnyModulePermission(ctx, allowedModules, action, organizationId);
+}
 
 // ==========================================
 // ORDER ACTIVITY DURATION & LIFECYCLE HELPER
@@ -414,6 +428,7 @@ export const createOrder = mutation({
 
     paymentMode: v.optional(v.string()),
     specialNotes: v.optional(v.string()),
+    voucherReservationId: v.optional(v.string()), // Optional voucher redemption reservation to commit upon order creation
     items: v.array(
       v.object({
         itemId: v.id("items"),
@@ -462,6 +477,28 @@ export const createOrder = mutation({
       throw new Error("Organization not found or inactive.");
     }
     const orgTimeZone = org?.organizationTimeZone || "Asia/Kolkata";
+
+    const isCustomerDigitalSource =
+      args.orderSource === "PREST-QR" ||
+      args.orderSource === "PREST-DIGITAL-STORE" ||
+      args.orderSource === "PREST-ONLINE";
+
+    if (identity && !isCustomerDigitalSource) {
+      const callerMember = await findCallerMembership(
+        ctx,
+        identity.subject,
+        args.organizationId,
+        identity.email
+      );
+      if (callerMember) {
+        const isCustomerOnly = callerMember.userType.every(
+          (t) => t === "customer" || t === "bot"
+        );
+        if (!isCustomerOnly) {
+          await enforceOrdersPermission(ctx, "create", args.organizationId);
+        }
+      }
+    }
 
     // 0.1 Online Store Master Availability Guard
     if (
@@ -1105,6 +1142,123 @@ export const createOrder = mutation({
       });
     }
 
+    // 8.55 Commit Voucher Redemption Reservation if attached
+    let committedVoucherRedemption: any = undefined;
+    if (args.voucherReservationId) {
+      const reservation = await ctx.db
+        .query("voucherRedemptionReservations")
+        .withIndex("by_org_and_reservation_id", (q) =>
+          q.eq("organizationId", args.organizationId).eq("reservationId", args.voucherReservationId!)
+        )
+        .first();
+
+      if (reservation && reservation.status === "active" && reservation.otpVerified && now <= reservation.expiresAt) {
+        const voucher = await ctx.db.get(reservation.voucherDocId);
+        if (voucher && voucher.remainingBalance >= reservation.reservedAmount) {
+          const newRemainingBalance = voucher.remainingBalance - reservation.reservedAmount;
+          const newRedeemedValue = voucher.redeemedValue + reservation.reservedAmount;
+          const newStatus = newRemainingBalance === 0 ? "fully_redeemed" : "partially_redeemed";
+          const redemptionId = `RDM-${now}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+          // Insert redemption record
+          await ctx.db.insert("voucherRedemptions", {
+            organizationId: args.organizationId,
+            redemptionId,
+            voucherCode: voucher.voucherCode,
+            voucherDocId: voucher._id,
+            offerId: voucher.offerId,
+            offerDocId: voucher.offerDocId,
+            offerVersion: voucher.offerVersion,
+            offerName: voucher.offerName,
+            orderId: orderNumber || orderId,
+            branch: "main",
+            channel: reservation.channel || "POS",
+            redeemedAmount: reservation.reservedAmount,
+            previousBalance: voucher.remainingBalance,
+            remainingBalance: newRemainingBalance,
+            currency: voucher.currency,
+            originalBuyerName: voucher.buyerName,
+            originalBuyerPhone: voucher.buyerPhone,
+            currentOwnerName: voucher.currentOwnerName,
+            currentOwnerPhone: voucher.currentOwnerPhone,
+            redeemedByCustomerId: voucher.currentOwnerCustomerId,
+            redeemedByName: args.cashierUserId || voucher.currentOwnerName,
+            redeemedByPhone: voucher.currentOwnerPhone,
+            status: "completed",
+            redeemedAt: now,
+            createdAt: now,
+          });
+
+          // Insert authoritative ledger entry
+          await ctx.db.insert("voucherLedgerEntries", {
+            organizationId: args.organizationId,
+            entryId: `VLE-${now}-${Math.floor(1000 + Math.random() * 9000)}`,
+            voucherCode: voucher.voucherCode,
+            voucherDocId: voucher._id,
+            offerId: voucher.offerId,
+            offerDocId: voucher.offerDocId,
+            transactionType: newRemainingBalance === 0 ? "redemption" : "partial_redemption",
+            amount: -reservation.reservedAmount,
+            previousBalance: voucher.remainingBalance,
+            balanceAfter: newRemainingBalance,
+            currency: voucher.currency,
+            channel: reservation.channel || "POS",
+            orderId: orderNumber || orderId,
+            redemptionId,
+            actorCustomerId: voucher.currentOwnerCustomerId,
+            actorPhone: reservation.customerPhone || voucher.currentOwnerPhone,
+            actorName: voucher.currentOwnerName,
+            actorUserId: args.cashierUserId,
+            actorRole: args.cashierUserId ? "cashier" : "customer",
+            timestamp: now,
+            createdAt: now,
+          });
+
+          // Deduct voucher balance
+          await ctx.db.patch(voucher._id, {
+            remainingBalance: newRemainingBalance,
+            redeemedValue: newRedeemedValue,
+            status: newStatus,
+            redemptionCount: (voucher.redemptionCount || 0) + 1,
+            lastRedeemedAt: now,
+            lastRedeemerName: args.cashierUserId || voucher.currentOwnerName,
+            updatedAt: now,
+          });
+
+          // Mark reservation committed
+          await ctx.db.patch(reservation._id, {
+            status: "committed",
+            orderId: orderNumber || orderId,
+            cashierUserId: args.cashierUserId,
+            updatedAt: now,
+          });
+
+          // Update offer statistics
+          const offer = await ctx.db.get(voucher.offerDocId);
+          if (offer) {
+            await ctx.db.patch(offer._id, {
+              stats: {
+                ...offer.stats,
+                totalRedeemed: offer.stats.totalRedeemed + 1,
+                totalValueRedeemed: offer.stats.totalValueRedeemed + reservation.reservedAmount,
+              },
+              updatedAt: now,
+            });
+          }
+
+          committedVoucherRedemption = {
+            redemptionId,
+            voucherCode: voucher.voucherCode,
+            offerName: voucher.offerName,
+            redeemedAmount: reservation.reservedAmount,
+            previousBalance: voucher.remainingBalance,
+            remainingBalance: newRemainingBalance,
+            currency: voucher.currency,
+          };
+        }
+      }
+    }
+
     // 8.6 Auto-sync customer to organizationUsers (matching defx-pos v1 set_order_user)
     if (args.customerPhone || args.customerName) {
       const cleanPhone = args.customerPhone?.replace(/\D/g, "");
@@ -1175,11 +1329,30 @@ export const createOrder = mutation({
       }
     }
 
+    scheduleMutationLog(ctx, {
+      application: "pos-default",
+      functionName: "orders:createOrder",
+      operation: "order_create",
+      organizationId: args.organizationId,
+      message: `Order #${orderNumber} created successfully (${args.orderType})`,
+      attributes: {
+        orderId,
+        orderNumber,
+        tokenNumber,
+        orderType: args.orderType,
+        orderSource: args.orderSource,
+        totalAmount: (totalAmount / 100).toFixed(2),
+        paymentStatus: resolvedPaymentStatus,
+        itemCount: lineItemConfigs.length,
+      },
+    });
+
     return {
       orderId,
       orderNumber,
       tokenNumber,
       totalAmount: (totalAmount / 100).toFixed(2),
+      voucherRedemption: committedVoucherRedemption,
     };
   },
 });
@@ -1197,6 +1370,15 @@ export const listLiveOrders = query({
       if (!firstOrg) return [];
       orgId = firstOrg._id;
     }
+
+    await enforceOrdersPermission(ctx, "read", orgId, [
+      "orders",
+      "report",
+      "customer_data",
+      "cashier",
+      "captain",
+      "waiter",
+    ]);
 
     const activeOrders = await ctx.db
       .query("orders")
@@ -1654,6 +1836,15 @@ export const getCustomerStats = query({
       orgId = firstOrg._id;
     }
 
+    await enforceOrdersPermission(ctx, "read", orgId, [
+      "orders",
+      "report",
+      "customer_data",
+      "cashier",
+      "captain",
+      "waiter",
+    ]);
+
     const cleanP = args.phone.trim().replace(/\D/g, "");
     const allOrders = await ctx.db
       .query("orders")
@@ -1758,6 +1949,7 @@ export const updateOrderStatus = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const process = await ctx.db.get(args.processId);
     if (!process) throw new Error("Order process step not found");
@@ -1816,6 +2008,20 @@ export const updateOrderStatus = mutation({
       console.error("Failed to resolve process notifications:", err);
     }
 
+    scheduleMutationLog(ctx, {
+      application: "pos-default",
+      functionName: "orders:updateOrderStatus",
+      operation: "order_status_update",
+      organizationId: order.organizationId,
+      message: `Order #${order.orderNumber} transitioned to status "${process.name}"`,
+      attributes: {
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        newStatus: process.name,
+        isCancelOrReject,
+      },
+    });
+
     return { success: true, statusName: process.name, notifications };
   },
 });
@@ -1851,6 +2057,7 @@ export const completeOrder = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const now = Date.now();
 
@@ -2017,6 +2224,15 @@ export const listOrders = query({
       orgId = firstOrg._id;
     }
 
+    await enforceOrdersPermission(ctx, "read", orgId, [
+      "orders",
+      "report",
+      "customer_data",
+      "cashier",
+      "captain",
+      "waiter",
+    ]);
+
     let ordersQuery = ctx.db
       .query("orders")
       .withIndex("by_org", (q) => q.eq("organizationId", orgId));
@@ -2141,6 +2357,7 @@ export const addOrderPayment = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const now = Date.now();
     const paymentModeId = args.paymentModeId ? ctx.db.normalizeId("paymentModes", args.paymentModeId) : undefined;
@@ -2277,35 +2494,52 @@ export const confirmOrderPayment = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const now = Date.now();
-    const payModeName = args.paymentMode || order.paymentMode || "Razorpay";
+    const payModeName = args.paymentMode || order.paymentMode || "PhonePe";
 
-    // Mark payment status Paid WITHOUT prematurely completing the order
-    await ctx.db.patch(order._id, {
-      paymentStatus: "Paid",
-      paymentMode: payModeName,
-      updatedAt: now,
-    });
+    // 1. Mark payment status Paid WITHOUT prematurely completing the order
+    if (order.paymentStatus !== "Paid" || order.paymentMode !== payModeName) {
+      await ctx.db.patch(order._id, {
+        paymentStatus: "Paid",
+        paymentMode: payModeName,
+        updatedAt: now,
+      });
+    }
 
-    // Record Credit entry in orderPayments
-    await ctx.db.insert("orderPayments", {
-      organizationId: order.organizationId,
-      orderId: order._id,
-      paymentModeName: payModeName,
-      paymentType: "Credit",
-      amount: order.totalAmount,
-      payAmount: order.totalAmount,
-      refundAmount: 0,
-      transactionReference: args.transactionReference,
-      createdAt: now,
-    });
+    // 2. Idempotently record Credit entry in orderPayments
+    const existingPayments = await ctx.db
+      .query("orderPayments")
+      .withIndex("by_order", (q) => q.eq("orderId", order._id))
+      .collect();
 
-    // Persist or reconcile record in shared polymorphic payment_transactions table idempotently
+    const alreadyRecordedPayment = existingPayments.some(
+      (p) =>
+        (args.transactionReference && p.transactionReference === args.transactionReference) ||
+        (order.paymentStatus === "Paid" && p.paymentType === "Credit")
+    );
+
+    if (!alreadyRecordedPayment) {
+      await ctx.db.insert("orderPayments", {
+        organizationId: order.organizationId,
+        orderId: order._id,
+        paymentModeName: payModeName,
+        paymentType: "Credit",
+        amount: order.totalAmount,
+        payAmount: order.totalAmount,
+        refundAmount: 0,
+        transactionReference: args.transactionReference,
+        createdAt: now,
+      });
+    }
+
+    // 3. Persist or reconcile record in shared polymorphic payment_transactions table idempotently
     try {
       const isStripe = payModeName.toLowerCase().includes("stripe");
       const isRazorpay = payModeName.toLowerCase().includes("razorpay");
-      const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : payModeName.toLowerCase();
+      const isPhonePe = payModeName.toLowerCase().includes("phonepe");
+      const provider = isStripe ? "stripe" : isRazorpay ? "razorpay" : isPhonePe ? "phonepe" : payModeName.toLowerCase();
       const providerPaymentId = args.transactionReference || `pay_${order._id}`;
 
       // Resolve connection for this organization and provider
@@ -2355,12 +2589,21 @@ export const confirmOrderPayment = mutation({
               .join(", ")} (${orderItems.length} item${orderItems.length > 1 ? "s" : ""})`
           : undefined;
 
-      const existingTxn = await ctx.db
+      let existingTxn = await ctx.db
         .query("payment_transactions")
         .withIndex("by_provider_payment_id", (q) =>
           q.eq("providerPaymentId", providerPaymentId)
         )
         .first();
+
+      if (!existingTxn && order._id) {
+        existingTxn = await ctx.db
+          .query("payment_transactions")
+          .withIndex("by_internal_order", (q) =>
+            q.eq("internalOrderId", order._id)
+          )
+          .first();
+      }
 
       const txnMetadata: Record<string, any> = {
         ...(existingTxn?.metadata || {}),
@@ -2368,7 +2611,9 @@ export const confirmOrderPayment = mutation({
         orderType: order.orderType,
         itemsCount: orderItems.length,
         itemsSummary,
+        ...(isPhonePe ? { phonePeTxnId: args.transactionReference, providerRefId: args.transactionReference, paymentInstrument: "UPI_INTENT" } : {}),
       };
+
       if (order.orderType === "DineIn") {
         txnMetadata.table = (order as any).table?.number || (order as any).tableId;
       } else {
@@ -2377,12 +2622,13 @@ export const confirmOrderPayment = mutation({
 
       if (existingTxn) {
         await ctx.db.patch(existingTxn._id, {
+          providerPaymentId,
           internalOrderId: order._id,
           amountMinor: order.totalAmount,
           currency,
           status: "captured",
           providerStatus: "succeeded",
-          paidAt: now,
+          paidAt: existingTxn.paidAt || now,
           customerName: order.customerName || existingTxn.customerName,
           customerEmail: order.customerEmail || existingTxn.customerEmail,
           customerPhone: order.customerPhone || existingTxn.customerPhone,
@@ -2398,7 +2644,7 @@ export const confirmOrderPayment = mutation({
           internalOrderId: order._id,
           amountMinor: order.totalAmount,
           currency,
-          paymentMethod: isStripe ? "card" : "upi",
+          paymentMethod: isStripe ? "card" : isPhonePe ? "PhonePe UPI Intent" : "upi",
           status: "captured",
           providerStatus: "succeeded",
           paidAt: now,
@@ -2432,6 +2678,7 @@ export const reopenOrderForKitchen = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
     await ctx.db.patch(order._id, {
       isCompleted: false,
       updatedAt: Date.now(),
@@ -2466,6 +2713,7 @@ export const updateOrderCustomer = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const patch: any = { updatedAt: Date.now() };
     if (args.customerName !== undefined) patch.customerName = args.customerName;
@@ -2491,6 +2739,7 @@ export const deleteMultipleOrderItems = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "delete", order.organizationId);
 
     const now = Date.now();
 
@@ -2565,6 +2814,11 @@ export const cancelOrder = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "delete", order.organizationId, [
+      "orders",
+      "cashier",
+      "captain",
+    ]);
 
     const now = Date.now();
 
@@ -2671,6 +2925,7 @@ export const addItemsToExistingOrder = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
     if (order.isCompleted || order.isRejected) {
       throw new Error("Cannot add items to a completed or cancelled order");
     }
@@ -2892,6 +3147,7 @@ export const moveOrderTable = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    await enforceOrdersPermission(ctx, "update", order.organizationId);
 
     const newTable = await ctx.db.get(args.newTableId);
     if (!newTable || newTable.deletedAt !== undefined) {

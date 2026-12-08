@@ -5,6 +5,8 @@ import {
   requireAdmin,
   resolveStoreOrganization,
 } from "./organizationUsers";
+import { scheduleMutationLog } from "./telemetry";
+import { resolveOrganizationCurrency } from "../lib/constants/countries";
 
 // -------------------------------------------------------------------------
 // DEFAULT MARKETPLACE CATALOG DATA
@@ -90,6 +92,90 @@ export const DEFAULT_CATALOG_LISTINGS = [
     displayOrder: 1,
   },
   {
+    slug: "vouchers-gift-cards",
+    title: "Vouchers & Gift Cards",
+    subtitle: "Customer gift vouchers, custom deals, WhatsApp sharing, and QR balance redemption.",
+    vendor: "OFFICIAL PREST ADD-ON",
+    category: "Customer Engagement",
+    description:
+      "Let customers purchase gift vouchers for your restaurant, share them via WhatsApp, and redeem them at cashier POS or table QR ordering. Create special offers like Pay ₹4,500 and Get ₹5,000 to attract advance revenue.",
+    badge: "Official Prest Add-on",
+    iconName: "confirmation_number",
+    rating: "4.9/5",
+    version: "v2.1.0 Enterprise",
+    statusText: "Not Installed",
+    statusType: "available",
+    priceText: "₹4,999 One-time activation",
+    priceAmount: 4999,
+    isOneTime: true,
+    actionText: "Purchase & Activate",
+    actionType: "purchase",
+    practicalFeatures: [
+      {
+        icon: "card_giftcard",
+        title: "Gift Vouchers & Promos",
+        description:
+          "Sell branded digital gift cards online and at billing counters with custom denominations.",
+      },
+      {
+        icon: "percent",
+        title: "Custom Offers & Value Deals",
+        description:
+          "Create incentivized advance payment deals (e.g., Pay ₹4,500, Get ₹5,000 Dining Credit).",
+      },
+      {
+        icon: "qr_code_2",
+        title: "Unique Dynamic QR Codes",
+        description:
+          "Anti-fraud single-use and balance-tracked cryptographic QR codes on every voucher.",
+      },
+      {
+        icon: "share",
+        title: "WhatsApp Instant Sharing",
+        description:
+          "One-click voucher dispatch to friends, family, and corporate bulk recipients.",
+      },
+      {
+        icon: "point_of_sale",
+        title: "Cashier POS & Table QR Sync",
+        description:
+          "Redeem partial or full balance seamlessly during checkout or guest self-ordering.",
+      },
+      {
+        icon: "sync_alt",
+        title: "Partial Balance Sync",
+        description:
+          "Automatic multi-visit redemption audit trails with instant remaining balance reconciliation.",
+      },
+    ],
+    prerequisites: [
+      {
+        icon: "check_circle",
+        title: "PREST POS Register Terminal",
+        detail:
+          "Active cashier counter or waiter tablet with camera or barcode/QR scanner.",
+      },
+      {
+        icon: "check_circle",
+        title: "WhatsApp Business or SMS Integration",
+        detail:
+          "Configured communication channel for voucher link distribution.",
+      },
+    ],
+    permissions: [
+      "Voucher Issuance",
+      "POS Balance Deduction",
+      "Customer Messaging",
+    ],
+    terms: {
+      licenseType: "One-time Lifetime Organization License",
+      platformSurcharge: "0% Prest platform surcharge",
+      taxes: "All applicable GST taxes included",
+    },
+    isPublished: true,
+    displayOrder: 0.5,
+  },
+  {
     slug: "whatsapp-business",
     title: "WhatsApp Business",
     subtitle: "Customer messaging, table reservations, and concierge channel.",
@@ -134,24 +220,80 @@ export const DEFAULT_CATALOG_LISTINGS = [
     displayOrder: 3,
   },
   {
-    slug: "phonepe-payment-gateway",
-    title: "PhonePe Payment Gateway",
-    subtitle: "Dynamic UPI QR billing and instant customer checkout.",
-    vendor: "PHONEPE",
+    slug: "phonepe_gateway",
+    title: "PhonePe PG",
+    subtitle: "phonepe_gateway",
+    vendor: "phonepe_gateway",
     category: "Payments",
     description:
-      "Connect PhonePe Payment Gateway for supported restaurant payment flows, dynamic UPI QR on the customer bill, and unified ledger reports.",
-    badge: "Attention",
-    iconName: "contactless",
-    rating: "4.6/5",
-    version: "v2.0.1",
-    statusText: "Connection Needs Attention",
-    statusType: "attention",
-    priceText: "Standard MDR",
+      "Accept UPI, debit/credit cards and Net Banking through PhonePe payment infrastructure.",
+    badge: "Featured",
+    iconName: "phonepe",
+    rating: "4.9/5",
+    version: "v2.0.0",
+    statusText: "Not Installed",
+    statusType: "available",
+    priceText: "Free to Install",
     priceAmount: 0,
     isOneTime: true,
-    actionText: "Fix Connection",
-    actionType: "fix",
+    actionText: "Install",
+    actionType: "install",
+    practicalFeatures: [
+      {
+        icon: "qr_code_2",
+        title: "Dynamic UPI QR Payments",
+        description:
+          "Generate instant dynamic UPI QR codes printed directly on diner bills or shown at POS register.",
+      },
+      {
+        icon: "credit_card",
+        title: "Credit & Debit Cards",
+        description:
+          "Accept Visa, Mastercard, RuPay, and Maestro cards with seamless OTP verification.",
+      },
+      {
+        icon: "account_balance",
+        title: "Net Banking Rails",
+        description:
+          "Direct bank-to-bank settlement covering 50+ Indian commercial and cooperative banks.",
+      },
+      {
+        icon: "bolt",
+        title: "Instant Reconciliation",
+        description:
+          "Automated real-time webhook confirmation synchronizing table settlements directly with order tickets.",
+      },
+    ],
+    prerequisites: [
+      {
+        icon: "check_circle",
+        title: "Verified PhonePe Business Account",
+        detail:
+          "Active Merchant ID (MID) and Salt Key from PhonePe Merchant Portal.",
+      },
+      {
+        icon: "check_circle",
+        title: "Active PREST Cloud POS Terminal",
+        detail:
+          "Online connectivity enabled on POS register for dynamic checkout dispatch.",
+      },
+      {
+        icon: "currency_rupee",
+        title: "Settlement Bank Account",
+        detail:
+          "Registered Indian merchant current account for automated T+1 / instant settlements.",
+      },
+    ],
+    permissions: [
+      "Payments Read/Write",
+      "Webhooks",
+      "Refund Processing",
+    ],
+    terms: {
+      licenseType: "Free Marketplace Integration",
+      platformSurcharge: "0% PREST Gateway Surcharge",
+      taxes: "Applicable standard PhonePe MDR",
+    },
     isPublished: true,
     displayOrder: 4,
   },
@@ -549,19 +691,20 @@ export const INITIAL_LEDGER_SEEDS = [
  * Ensures global marketplace listings exist; seeds them if missing.
  */
 export async function ensureCatalogSeeded(ctx: MutationCtx | QueryCtx) {
-  const existingCount = (await ctx.db.query("marketplaceListings").take(1)).length;
-  if (existingCount > 0) return;
-
   if (!("insert" in ctx.db)) return; // QueryCtx cannot insert
   const mutationDb = (ctx as MutationCtx).db;
 
+  const existingListings = await mutationDb.query("marketplaceListings").collect();
+  const existingSlugs = new Set(existingListings.map((l) => l.slug));
   const now = Date.now();
   for (const item of DEFAULT_CATALOG_LISTINGS) {
-    await mutationDb.insert("marketplaceListings", {
-      ...item,
-      createdAt: now,
-      updatedAt: now,
-    });
+    if (!existingSlugs.has(item.slug)) {
+      await mutationDb.insert("marketplaceListings", {
+        ...item,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
   }
 }
 
@@ -584,6 +727,19 @@ export async function resolveListing(
       .query("marketplaceListings")
       .withIndex("by_slug", (q) => q.eq("slug", appIdOrSlug))
       .first();
+  }
+
+  if (!listing && (appIdOrSlug === "phonepe-payment-gateway" || appIdOrSlug === "phonepe_gateway")) {
+    listing = await ctx.db
+      .query("marketplaceListings")
+      .withIndex("by_slug", (q) => q.eq("slug", "phonepe_gateway"))
+      .first();
+    if (!listing) {
+      listing = await ctx.db
+        .query("marketplaceListings")
+        .withIndex("by_slug", (q) => q.eq("slug", "phonepe-payment-gateway"))
+        .first();
+    }
   }
 
   if (!listing && appIdOrSlug.startsWith("fake_id_")) {
@@ -686,10 +842,10 @@ export async function getOrCreateWallet(
     });
   }
 
-  // Pre-seed initial installed apps for WhatsApp Business, GA4, Surveys
+  // Pre-seed initial installed apps for WhatsApp Business, GA4, Surveys, Digital Receipts
   const preInstalledSlugs = [
     { slug: "whatsapp-business", status: "installed", actionType: "setup", isPaid: false },
-    { slug: "phonepe-payment-gateway", status: "attention", actionType: "fix", isPaid: false },
+    { slug: "prest-digital-receipts", status: "live", actionType: "settings", isPaid: false },
     { slug: "google-analytics-4", status: "live", actionType: "open", isPaid: false },
     { slug: "customer-feedback-surveys", status: "live", actionType: "settings", isPaid: false },
   ];
@@ -743,7 +899,7 @@ export const listCatalog = query({
       .withIndex("by_published", (q) => q.eq("isPublished", true))
       .collect();
 
-    // Fallback to static catalog if table hasn't been seeded by mutation yet
+    // Fallback or merge static catalog for any unseeded items
     if (listings.length === 0) {
       listings = DEFAULT_CATALOG_LISTINGS.map((l, idx) => ({
         ...l,
@@ -752,6 +908,19 @@ export const listCatalog = query({
         createdAt: Date.now(),
         updatedAt: Date.now(),
       }));
+    } else {
+      const existingSlugs = new Set(listings.map((l) => l.slug));
+      for (const [idx, defaultItem] of DEFAULT_CATALOG_LISTINGS.entries()) {
+        if (!existingSlugs.has(defaultItem.slug)) {
+          listings.push({
+            ...defaultItem,
+            _id: `fake_id_default_${defaultItem.slug}` as unknown as Id<"marketplaceListings">,
+            _creationTime: Date.now(),
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          } as any);
+        }
+      }
     }
 
     // 3. Fetch current organization's installations
@@ -765,6 +934,11 @@ export const listCatalog = query({
     const isExplicitlyUninstalledLoyalty = installations.some(
       (inst) => inst.appSlug === "prest-loyalty-rewards" && inst.status === "uninstalled"
     );
+
+    const voucherSettings = await ctx.db
+      .query("voucherModuleSettings")
+      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+      .first();
 
     // Check payment gateway connections for this store organization
     const paymentConnections = await ctx.db
@@ -791,6 +965,12 @@ export const listCatalog = query({
       .collect();
     const hasPublishedLoyaltyRule = loyaltyRules.some((r) => r.status !== "draft");
 
+    const phonepeConn = paymentConnections.find(
+      (c) =>
+        (c.provider === "phonepe" || c.provider === "phonepe_gateway") &&
+        c.status !== "disconnected"
+    );
+
     // 4. Merge listings with organization installation state
     let apps = listings.map((l) => {
       const inst = installedMap.get(l.slug);
@@ -813,11 +993,15 @@ export const listCatalog = query({
         } else if (inst.status === "live") {
           statusText = "Installed & Active";
           actionText =
-            l.slug === "google-analytics-4" || l.slug === "prest-loyalty-rewards"
+            l.slug === "google-analytics-4" ||
+            l.slug === "prest-loyalty-rewards" ||
+            l.slug === "vouchers-gift-cards"
               ? "Open Dashboard"
               : "Settings";
           actionType =
-            l.slug === "google-analytics-4" || l.slug === "prest-loyalty-rewards"
+            l.slug === "google-analytics-4" ||
+            l.slug === "prest-loyalty-rewards" ||
+            l.slug === "vouchers-gift-cards"
               ? "open"
               : "settings";
         } else if (inst.status === "attention") {
@@ -851,6 +1035,15 @@ export const listCatalog = query({
           actionText = "Start Setup";
           actionType = "setup";
         }
+      }
+
+      // Sync vouchers-gift-cards with authoritative voucherModuleSettings
+      if (l.slug === "vouchers-gift-cards" && voucherSettings?.status === "active") {
+        isInstalled = true;
+        statusText = "Installed & Active";
+        statusType = "live";
+        actionText = "Open Dashboard";
+        actionType = "open";
       }
 
       // Check authoritative payment gateway connection for Razorpay
@@ -906,6 +1099,30 @@ export const listCatalog = query({
         }
       }
 
+      // Check authoritative payment gateway connection for PhonePe
+      if (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway") {
+        if (phonepeConn) {
+          if (phonepeConn.status === "connected") {
+            isInstalled = true;
+            statusText = "Connected";
+            statusType = "live";
+            actionText = "Manage";
+            actionType = "open";
+          } else if (phonepeConn.status === "needs_attention" || phonepeConn.status === "error") {
+            isInstalled = true;
+            statusText = "Connection Needs Attention";
+            statusType = "attention";
+            actionText = "Fix Connection";
+            actionType = "fix";
+          } else if (phonepeConn.status === "pending") {
+            statusText = "Verification In Progress";
+            statusType = "pending";
+            actionText = "Verifying...";
+            actionType = "pending";
+          }
+        }
+      }
+
       const effectiveId =
         typeof l._id === "string" && (l._id.startsWith("fake_id_") || l._id === l.slug)
           ? l.slug
@@ -926,9 +1143,14 @@ export const listCatalog = query({
               ? "Recommended for Restaurants"
               : l.slug === "razorpay" && razorpayConn?.status === "connected"
                 ? "Connected"
-                : isInstalled
-                  ? "Installed"
-                  : l.badge,
+                : (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway") &&
+                    phonepeConn?.status === "connected"
+                  ? "Connected"
+                  : (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway")
+                    ? "Featured"
+                    : isInstalled
+                      ? "Installed"
+                      : l.badge,
         iconName: l.iconName,
         rating: l.rating,
         version: l.version,
@@ -940,11 +1162,17 @@ export const listCatalog = query({
         actionText,
         actionType,
         isInstalled,
-        installedAt: inst?.installedAt || razorpayConn?.connectedAt || stripeConn?.connectedAt,
+        installedAt:
+          inst?.installedAt ||
+          razorpayConn?.connectedAt ||
+          stripeConn?.connectedAt ||
+          phonepeConn?.connectedAt,
         practicalFeatures: l.practicalFeatures,
         prerequisites: l.prerequisites,
         permissions: l.permissions,
         terms: l.terms,
+        tags: (l as any).tags,
+        displayOrder: (l as any).displayOrder ?? 99,
         configuration:
           l.slug === "stripe" && stripeConn
             ? {
@@ -962,7 +1190,15 @@ export const listCatalog = query({
                   merchantName: razorpayConn.merchantName,
                   providerAccountId: razorpayConn.providerAccountId,
                 }
-              : inst?.configuration,
+              : (l.slug === "phonepe_gateway" || l.slug === "phonepe-payment-gateway") && phonepeConn
+                ? {
+                    connected: phonepeConn.status === "connected",
+                    status: phonepeConn.status,
+                    accountMode: phonepeConn.accountMode,
+                    merchantName: phonepeConn.merchantName,
+                    providerAccountId: phonepeConn.providerAccountId,
+                  }
+                : inst?.configuration,
       };
     });
 
@@ -988,6 +1224,8 @@ export const listCatalog = query({
       apps = apps.filter(
         (app) =>
           app.title.toLowerCase().includes(q) ||
+          app.slug.toLowerCase().includes(q) ||
+          (app.subtitle && app.subtitle.toLowerCase().includes(q)) ||
           app.vendor.toLowerCase().includes(q) ||
           app.description.toLowerCase().includes(q) ||
           app.category.toLowerCase().includes(q)
@@ -1007,7 +1245,7 @@ export const listCatalog = query({
         break;
       case "recommended":
       default:
-        // Preserves default curated order
+        apps.sort((a, b) => ((a as any).displayOrder ?? 99) - ((b as any).displayOrder ?? 99));
         break;
     }
 
@@ -1333,6 +1571,39 @@ export const purchaseApp = mutation({
       throw new Error(`Marketplace app '${args.appIdOrSlug}' not found.`);
     }
 
+    // 2.5 Check if already installed (idempotent guard against duplicate charges)
+    const existingInstBeforeDebit = await ctx.db
+      .query("marketplaceInstallations")
+      .withIndex("by_org_and_app", (q) =>
+        q.eq("organizationId", org._id).eq("appSlug", listing!.slug)
+      )
+      .first();
+
+    if (existingInstBeforeDebit && existingInstBeforeDebit.status !== "uninstalled") {
+      if (listing.slug === "vouchers-gift-cards") {
+        const vs = await ctx.db
+          .query("voucherModuleSettings")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .first();
+        if (vs && vs.status !== "active") {
+          await ctx.db.patch(vs._id, {
+            status: "active",
+            installationId: existingInstBeforeDebit._id,
+            activatedAt: Date.now(),
+            updatedAt: Date.now(),
+          });
+        }
+      }
+      const currentWallet = await getOrCreateWallet(ctx, org._id);
+      return {
+        success: true,
+        transactionCode: "ALREADY_ACTIVE",
+        newBalance: currentWallet.balance,
+        appTitle: listing.title,
+        idempotentReplay: true,
+      };
+    }
+
     // 3. Resolve Wallet & Check Balance
     const wallet = await getOrCreateWallet(ctx, org._id);
     const price = listing.priceAmount > 0 ? listing.priceAmount : 5000;
@@ -1385,24 +1656,30 @@ export const purchaseApp = mutation({
       )
       .first();
 
+    const isVoucherModule = listing.slug === "vouchers-gift-cards";
+    const targetInstStatus = isVoucherModule ? "live" : "installed";
+    const targetStatusText = isVoucherModule ? "Installed & Active" : "Installed — Setup Required";
+    const targetActionType = isVoucherModule ? "open" : "setup";
+
+    let installationId = existingInst?._id;
     if (existingInst) {
       await ctx.db.patch(existingInst._id, {
-        status: "installed",
-        statusText: "Installed — Setup Required",
-        actionType: "setup",
+        status: targetInstStatus,
+        statusText: targetStatusText,
+        actionType: targetActionType,
         isPaid: true,
         purchasedAt: now,
         uninstalledAt: undefined,
         updatedAt: now,
       });
     } else {
-      await ctx.db.insert("marketplaceInstallations", {
+      installationId = await ctx.db.insert("marketplaceInstallations", {
         organizationId: org._id,
         listingId: listing._id,
         appSlug: listing.slug,
-        status: "installed",
-        statusText: "Installed — Setup Required",
-        actionType: "setup",
+        status: targetInstStatus,
+        statusText: targetStatusText,
+        actionType: targetActionType,
         isPaid: true,
         licenseType: listing.isOneTime ? "one_time" : "subscription",
         purchasedAt: now,
@@ -1411,6 +1688,65 @@ export const purchaseApp = mutation({
         createdAt: now,
         updatedAt: now,
       });
+    }
+
+    if (isVoucherModule) {
+      const existingVoucherSettings = await ctx.db
+        .query("voucherModuleSettings")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .first();
+      const orgCurrency = resolveOrganizationCurrency(org);
+      if (existingVoucherSettings) {
+        await ctx.db.patch(existingVoucherSettings._id, {
+          status: "active",
+          installationId,
+          purchaseReference: txCode,
+          activatedAt: now,
+          activatedByUserId: identity.subject,
+          updatedAt: now,
+        });
+      } else {
+        await ctx.db.insert("voucherModuleSettings", {
+          organizationId: org._id,
+          status: "active",
+          defaultCurrency: orgCurrency.currencyCode,
+          defaultCurrencySymbol: orgCurrency.symbol,
+          enabledFunctionality: {
+            gifting: true,
+            promotionalBonus: true,
+            partialRedemption: true,
+            multiVoucherPerOrder: true,
+          },
+          defaultVoucherPreferences: {
+            validityType: "relative",
+            defaultValidityDays: 90,
+            allowGifting: true,
+          },
+          policyConfig: {
+            validityUnit: "Days after purchase",
+            allowCampaignOverrides: true,
+            usageType: "multiple",
+            purchaseMode: "both",
+            redemptionTouchpoints: ["Cashier POS", "Customer QR Ordering"],
+            minBillRequirementPaise: 0,
+            maxPerOrderUsagePaise: 0,
+            allowStacking: true,
+            allowMultipleVouchers: true,
+            allowPartialRedemption: true,
+            applicableOrderTypes: ["dine_in", "takeaway", "delivery"],
+            branchScope: "all",
+            selectedBranches: [],
+            menuScope: "all",
+          },
+          moduleIdentifier: "vouchers-gift-cards",
+          installationId,
+          purchaseReference: txCode,
+          activatedAt: now,
+          activatedByUserId: identity.subject,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
     }
 
     return {
@@ -1502,6 +1838,21 @@ export const topupWallet = mutation({
       idempotencyKey: args.idempotencyKey,
       initiatedByUserId: identity.subject,
       createdAt: now,
+    });
+
+    scheduleMutationLog(ctx, {
+      severityText: "INFO",
+      operation: "topupWallet",
+      functionName: "marketplace:topupWallet",
+      message: `Wallet top-up of ₹${args.amount} processed successfully`,
+      storeId: org._id,
+      organizationId: org._id,
+      attributes: {
+        amount: args.amount,
+        paymentMethod: args.paymentMethod,
+        transactionCode: txCode,
+        newBalance,
+      },
     });
 
     return {
@@ -1769,6 +2120,22 @@ export const confirmRazorpayTopup = mutation({
         createdAt: now,
       });
     }
+
+    scheduleMutationLog(ctx, {
+      severityText: "INFO",
+      operation: "confirmRazorpayTopup",
+      functionName: "marketplace:confirmRazorpayTopup",
+      message: `Razorpay wallet top-up of ₹${args.amount} confirmed successfully`,
+      storeId: org._id,
+      organizationId: org._id,
+      attributes: {
+        amount: args.amount,
+        paymentMethod: args.paymentMethod,
+        transactionCode: txCode,
+        newBalance,
+        razorpayOrderId: args.razorpayOrderId,
+      },
+    });
 
     return {
       success: true,

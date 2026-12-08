@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useQuery, useMutation } from "convex/react";
 import { PosShell } from "../components/PosShell";
+import { usePermissions } from "../lib/usePermissions";
+import { PermissionAction } from "../components/PermissionAction";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import {
@@ -16,6 +18,7 @@ type OrderTypeFilter = "all" | "dine-in" | "takeaway" | "delivery";
 
 export default function WorkstationPage() {
   const router = useRouter();
+  const { canUpdate: canUpdateWorkstation } = usePermissions();
 
   // 1. Organization Context
   const organizations = useQuery(api.organizations.list);
@@ -195,6 +198,10 @@ export default function WorkstationPage() {
   // Handle advancing an order
   const handleAdvanceOrder = async (e: React.MouseEvent | null, order: any) => {
     if (e) e.stopPropagation();
+    if (!canUpdateWorkstation("workstation")) {
+      showToast("Forbidden: You do not have update permission for Workstation.", "error");
+      return;
+    }
     if (actionInProgressId || !order.nextActionStatus) return;
 
     setActionInProgressId(order._id);
@@ -735,10 +742,11 @@ export default function WorkstationPage() {
                         </button>
 
                         {order.nextActionLabel && (
-                          <button
-                            type="button"
-                            disabled={isItemActionPending}
-                            onClick={(e) => handleAdvanceOrder(e, order)}
+                          <PermissionAction allowed={canUpdateWorkstation("workstation")} action="update">
+                            <button
+                              type="button"
+                              disabled={!canUpdateWorkstation("workstation") || isItemActionPending}
+                              onClick={(e) => canUpdateWorkstation("workstation") && handleAdvanceOrder(e, order)}
                             className={`px-3.5 py-1.5 rounded-full text-xs font-medium tracking-wide shadow-xs active:scale-95 transition-all cursor-pointer ${
                               order.statusKey === "READY"
                                 ? "bg-amber-900 text-white hover:bg-amber-950"
@@ -747,6 +755,7 @@ export default function WorkstationPage() {
                           >
                             {isItemActionPending ? "SAVING..." : order.nextActionLabel}
                           </button>
+                          </PermissionAction>
                         )}
                       </div>
                     </div>

@@ -1,7 +1,7 @@
 import { mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
-import { requireStaffMember } from "./stations";
+import { requirePermission } from "./rbac";
 import { recordOrderActivity } from "./orders";
 
 // ==========================================
@@ -90,6 +90,7 @@ export const listWorkstationOrders = query({
       };
     }
 
+    await requirePermission(ctx, "workstation", "read", org._id);
     const orgId = org._id;
     const timeZone = org.organizationTimeZone || "Asia/Kolkata";
     const now = Date.now();
@@ -346,7 +347,7 @@ export const advanceOrderLifecycle = mutation({
       throw new Error("Cannot advance a completed or cancelled order");
     }
 
-    const { org } = await requireStaffMember(ctx, order.organizationId);
+    const { org } = await requirePermission(ctx, "workstation", "update", order.organizationId);
     const now = Date.now();
 
     // Determine current status key
