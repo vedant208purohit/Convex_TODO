@@ -674,6 +674,17 @@ export default defineSchema({
     isBlock: v.optional(v.boolean()),
     isRequested: v.optional(v.boolean()),
     currentOrderId: v.optional(v.string()),
+    currentQueueId: v.optional(v.id("organizationQueues")),
+    occupancySource: v.optional(
+      v.union(
+        v.literal("captain_direct"),
+        v.literal("cashier_direct"),
+        v.literal("waitlist_seated"),
+        v.literal("reservation_checked_in"),
+        v.literal("pos_user_customer")
+      )
+    ),
+    activeDiningSessionId: v.optional(v.string()),
     layoutId: v.optional(v.id("organizationLayouts")),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -1041,6 +1052,9 @@ postpaidOrderRequests: defineTable({
 
     reservationDate: v.optional(v.string()),
     reservationTime: v.optional(v.number()),
+    reservationDurationMinutes: v.optional(v.number()),
+    estimatedWaitMinutes: v.optional(v.number()),
+    diningSessionId: v.optional(v.string()),
 
     notes: v.optional(v.string()),
     reason: v.optional(v.string()),
@@ -1191,6 +1205,8 @@ postpaidOrderRequests: defineTable({
 
     createdAt: v.number(),
     updatedAt: v.number(),
+    diningSessionId: v.optional(v.string()),
+    queueId: v.optional(v.id("organizationQueues")),
   })
     .index("by_org", ["organizationId"])
     .index("by_org_status", ["organizationId", "orderStatusId"])
@@ -1199,7 +1215,8 @@ postpaidOrderRequests: defineTable({
     .index("by_customer", ["customerId"])
     .index("by_user_address", ["userAddressId"])
     .index("by_qr", ["qrId"])
-    .index("by_session", ["sessionId"]),
+    .index("by_session", ["sessionId"])
+    .index("by_dining_session", ["diningSessionId"]),
 
   orderItems: defineTable({
     organizationId: v.id("organizations"),

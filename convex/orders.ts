@@ -22,6 +22,15 @@ import {
 import { findCallerMembership, requireAnyModulePermission } from "./rbac";
 import type { CrudAction } from "../lib/rbac";
 import { resolveOrganizationCurrency } from "../lib/constants/countries";
+import {
+  checkTableAvailability,
+  inferStaffOccupancySource,
+  isStaffCreatedOrder,
+  TABLE_UNAVAILABLE_CODE,
+  TABLE_UNAVAILABLE_MESSAGE,
+  type OccupancySource,
+} from "./tableAvailability";
+import { computeOrderPaymentSummary } from "./orderPaymentSummary";
 
 async function enforceOrdersPermission(
   ctx: any,
@@ -1038,6 +1047,55 @@ export const createOrder = mutation({
       }
     }
 
+    const isStaffOrder = isStaffCreatedOrder(args);
+    let resolvedDiningSessionId: string | undefined;
+    let resolvedQueueId: Id<"organizationQueues"> | undefined;
+
+    // Atomic Dine-In Table & Store Relationship Validation (runs before inserting order)
+    if (args.orderType === "DineIn" && effectiveTableId) {
+      if (autoQrId) {
+        const qrDoc = await ctx.db.get(autoQrId);
+        if (qrDoc) {
+          if (qrDoc.organizationId && qrDoc.organizationId !== args.organizationId) {
+            throw new ConvexError({
+              code: TABLE_UNAVAILABLE_CODE,
+              message: TABLE_UNAVAILABLE_MESSAGE,
+            });
+          }
+        }
+      }
+
+      const tableDoc = await ctx.db.get(effectiveTableId);
+      const availability = await checkTableAvailability(ctx, {
+        organizationId: args.organizationId,
+        tableId: effectiveTableId,
+        now,
+      });
+
+      if (isStaffOrder) {
+        if (
+          !availability.available &&
+          (availability.reason === "TABLE_NOT_FOUND" || availability.reason === "ACTIVE_ORDER")
+        ) {
+          throw new ConvexError({
+            code: TABLE_UNAVAILABLE_CODE,
+            message: TABLE_UNAVAILABLE_MESSAGE,
+          });
+        }
+      } else if (!availability.canOrderDineIn) {
+        throw new ConvexError({
+          code: TABLE_UNAVAILABLE_CODE,
+          message: TABLE_UNAVAILABLE_MESSAGE,
+        });
+      }
+
+      resolvedDiningSessionId =
+        tableDoc?.activeDiningSessionId ||
+        availability.diningSessionId ||
+        `session_${effectiveTableId}_${now}`;
+      resolvedQueueId = tableDoc?.currentQueueId;
+    }
+
     // 6. Insert Order Header
     const orderId = await ctx.db.insert("orders", {
       organizationId: args.organizationId,
@@ -1052,6 +1110,8 @@ export const createOrder = mutation({
       isModify: false,
       tableId: effectiveTableId,
       qrId: autoQrId,
+      ...(resolvedDiningSessionId ? { diningSessionId: resolvedDiningSessionId } : {}),
+      ...(resolvedQueueId ? { queueId: resolvedQueueId } : {}),
       waiterUserId: args.waiterUserId,
       cashierUserId: args.cashierUserId,
       membersOnTable: args.membersOnTable ?? 1,
@@ -1302,21 +1362,47 @@ export const createOrder = mutation({
     }
 
     // 9. Dine-In Table Locking & Postpaid Request Linking
-    if (reqTableId) {
-      const table = await ctx.db.get(reqTableId);
+    if (effectiveTableId) {
+      const table = await ctx.db.get(effectiveTableId);
       if (table) {
-        await ctx.db.patch(reqTableId, {
-          currentOrderId: orderId,
-          isRequested: false,
-          updatedAt: now,
-        });
+        const isSessionAssisted =
+          table.occupancySource === "waitlist_seated" ||
+          table.occupancySource === "reservation_checked_in";
+        if (isSessionAssisted) {
+          await ctx.db.patch(effectiveTableId, {
+            currentOrderId: table.currentOrderId || orderId,
+            activeDiningSessionId: table.activeDiningSessionId || resolvedDiningSessionId,
+            isRequested: false,
+            updatedAt: now,
+          });
+        } else {
+          const nextOccupancySource: OccupancySource = isStaffOrder
+            ? inferStaffOccupancySource(args)
+            : "pos_user_customer";
+          await ctx.db.patch(effectiveTableId, {
+            currentOrderId: orderId,
+            occupancySource: nextOccupancySource,
+            activeDiningSessionId: resolvedDiningSessionId,
+            isRequested: false,
+            updatedAt: now,
+          });
+        }
+        if (table.currentQueueId) {
+          const queueDoc = await ctx.db.get(table.currentQueueId);
+          if (queueDoc && !queueDoc.orderId) {
+            await ctx.db.patch(table.currentQueueId, {
+              orderId,
+              updatedAt: now,
+            });
+          }
+        }
       }
 
       // Link orderId to active approved postpaid request for this table
       const activePostpaidReqs = await ctx.db
         .query("postpaidOrderRequests")
         .withIndex("by_table_and_status", (q) =>
-          q.eq("tableId", reqTableId).eq("status", "approved")
+          q.eq("tableId", effectiveTableId).eq("status", "approved")
         )
         .collect();
 
@@ -1787,12 +1873,22 @@ export const listCustomerOrders = query({
         tableInfo = await ctx.db.get(order.tableId);
       }
 
+      const paymentSummary = await computeOrderPaymentSummary(ctx, order);
+
       enrichedOrders.push({
         ...order,
+        paymentStatus: paymentSummary.effectivePaymentStatus,
+        totalCredit: paymentSummary.totalCredit,
+        totalDebit: paymentSummary.totalDebit,
+        netPaid: paymentSummary.netPaid,
+        remainingDue: paymentSummary.remainingDue,
+        refundableAmount: paymentSummary.refundableAmount,
         display_sub_total: (order.subTotal / 100).toFixed(2),
         display_tax_total: (order.taxTotal / 100).toFixed(2),
         display_discount_amount: order.discountAmount ? (order.discountAmount / 100).toFixed(2) : "0.00",
         display_total_amount: (order.totalAmount / 100).toFixed(2),
+        display_net_paid: (paymentSummary.netPaid / 100).toFixed(2),
+        display_remaining_due: (paymentSummary.remainingDue / 100).toFixed(2),
         items: items.map((i) => ({
           ...i,
           display_item_price: (i.itemPrice / 100).toFixed(2),
@@ -1993,6 +2089,20 @@ export const updateOrderStatus = mutation({
       } catch (err) {
         console.error("Failed to reconcile loyalty on order status cancel/reject:", err);
       }
+
+      if (order.tableId) {
+        const table = await ctx.db.get(order.tableId);
+        if (table && table.currentOrderId === order._id.toString()) {
+          await ctx.db.patch(order.tableId, {
+            currentOrderId: undefined,
+            currentQueueId: undefined,
+            occupancySource: undefined,
+            activeDiningSessionId: undefined,
+            isRequested: false,
+            updatedAt: now,
+          });
+        }
+      }
     }
 
     // 4. Resolve process notifications if order status actually transitioned and not suppressed
@@ -2062,22 +2172,67 @@ export const completeOrder = mutation({
 
     const now = Date.now();
 
-    // 0. Validate Payment Mode Availability
-    if (args.paymentModeId || args.paymentMode) {
+    // 0. Check authoritative payment summary before settling & releasing table
+    const paymentSummary = await computeOrderPaymentSummary(ctx, order);
+    const isCustomerOrder =
+      !order.waiterUserId &&
+      !order.cashierUserId &&
+      ["prest-qr", "prest-online"].includes((order.orderSource || "").trim().toLowerCase());
+
+    if (isCustomerOrder && paymentSummary.remainingDue > 0) {
+      const remainingStr = (paymentSummary.remainingDue / 100).toFixed(2);
+      throw new ConvexError({
+        code: "PAYMENT_PENDING",
+        message: `Payment pending: ₹${remainingStr}. The customer must complete the remaining payment through their POS-user My Orders page before this table can be cleared.`,
+        totalAmount: order.totalAmount,
+        netPaid: paymentSummary.netPaid,
+        remainingDue: paymentSummary.remainingDue,
+      });
+    }
+
+    if (order.diningSessionId) {
+      const sessionOrders = await ctx.db
+        .query("orders")
+        .withIndex("by_dining_session", (q) => q.eq("diningSessionId", order.diningSessionId))
+        .collect();
+      for (const sessionOrder of sessionOrders) {
+        if (sessionOrder._id === order._id || sessionOrder.isRejected) {
+          continue;
+        }
+        const sessionOrderIsCustomer =
+          !sessionOrder.waiterUserId &&
+          !sessionOrder.cashierUserId &&
+          ["prest-qr", "prest-online"].includes((sessionOrder.orderSource || "").trim().toLowerCase());
+        if (!sessionOrderIsCustomer) continue;
+        const sessionOrderSummary = await computeOrderPaymentSummary(ctx, sessionOrder);
+        if (sessionOrderSummary.remainingDue > 0) {
+          const remainingStr = (sessionOrderSummary.remainingDue / 100).toFixed(2);
+          throw new ConvexError({
+            code: "PAYMENT_PENDING",
+            message: `Payment pending: ₹${remainingStr}. The customer must complete the remaining payment through their POS-user My Orders page before this table can be cleared.`,
+            totalAmount: sessionOrder.totalAmount,
+            netPaid: sessionOrderSummary.netPaid,
+            remainingDue: sessionOrderSummary.remainingDue,
+          });
+        }
+      }
+    }
+
+    // 1. Validate Payment Mode Availability (only if collecting remaining balance)
+    if (paymentSummary.remainingDue > 0 && (args.paymentModeId || args.paymentMode)) {
       await validateActivePaymentMode(ctx, order.organizationId, {
         paymentModeId: args.paymentModeId,
         paymentModeName: args.paymentMode,
       });
     }
 
-    // 2. Record Payment Log
+    // 2. Record Payment Log for remaining balance if any
     let payModeName = args.paymentMode || order.paymentMode;
     if (args.paymentModeId) {
       const pm = await ctx.db.get(args.paymentModeId);
       if (pm) payModeName = pm.name;
     }
 
-    // 1. Mark Order Completed & Paid
     await ctx.db.patch(order._id, {
       isCompleted: true,
       paymentStatus: "Paid",
@@ -2085,15 +2240,20 @@ export const completeOrder = mutation({
       updatedAt: now,
     });
 
-    await ctx.db.insert("orderPayments", {
-      organizationId: order.organizationId,
-      orderId: order._id,
-      paymentModeId: args.paymentModeId,
-      paymentModeName: payModeName,
-      amount: order.totalAmount,
-      transactionReference: args.transactionReference,
-      createdAt: now,
-    });
+    if (paymentSummary.remainingDue > 0) {
+      await ctx.db.insert("orderPayments", {
+        organizationId: order.organizationId,
+        orderId: order._id,
+        paymentModeId: args.paymentModeId,
+        paymentModeName: payModeName,
+        paymentType: "Credit",
+        amount: paymentSummary.remainingDue,
+        payAmount: paymentSummary.remainingDue,
+        refundAmount: 0,
+        transactionReference: args.transactionReference,
+        createdAt: now,
+      });
+    }
 
     // Close any open order activities on completion
     const openActivities = await ctx.db
@@ -2137,9 +2297,16 @@ export const completeOrder = mutation({
       }
 
       const table = await ctx.db.get(orderTableId);
-      if (table && table.currentOrderId === order._id.toString()) {
+      if (
+        table &&
+        (table.currentOrderId === order._id.toString() ||
+          (order.diningSessionId && table.activeDiningSessionId === order.diningSessionId))
+      ) {
         await ctx.db.patch(orderTableId, {
           currentOrderId: undefined,
+          currentQueueId: undefined,
+          occupancySource: undefined,
+          activeDiningSessionId: undefined,
           isRequested: false,
           updatedAt: now,
         });
@@ -2312,12 +2479,22 @@ export const listOrders = query({
         tableInfo = await ctx.db.get(order.tableId);
       }
 
+      const paymentSummary = await computeOrderPaymentSummary(ctx, order);
+
       enrichedOrders.push({
         ...order,
+        paymentStatus: paymentSummary.effectivePaymentStatus,
+        totalCredit: paymentSummary.totalCredit,
+        totalDebit: paymentSummary.totalDebit,
+        netPaid: paymentSummary.netPaid,
+        remainingDue: paymentSummary.remainingDue,
+        refundableAmount: paymentSummary.refundableAmount,
         display_sub_total: (order.subTotal / 100).toFixed(2),
         display_tax_total: (order.taxTotal / 100).toFixed(2),
         display_discount_amount: order.discountAmount ? (order.discountAmount / 100).toFixed(2) : "0.00",
         display_total_amount: (order.totalAmount / 100).toFixed(2),
+        display_net_paid: (paymentSummary.netPaid / 100).toFixed(2),
+        display_remaining_due: (paymentSummary.remainingDue / 100).toFixed(2),
         item_count: items.length,
         items: items.map((i) => ({
           ...i,
@@ -2489,6 +2666,7 @@ export const addOrderPayment = mutation({
 export const confirmOrderPayment = mutation({
   args: {
     orderId: v.id("orders"),
+    amountMinor: v.optional(v.number()),
     paymentMode: v.optional(v.string()),
     transactionReference: v.optional(v.string()),
     providerOrderId: v.optional(v.string()),
@@ -2501,44 +2679,62 @@ export const confirmOrderPayment = mutation({
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
-    await enforceOrdersPermission(ctx, "update", order.organizationId);
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity) {
+      const membership = await findCallerMembership(ctx, identity.subject, order.organizationId);
+      if (membership) {
+        await enforceOrdersPermission(ctx, "update", order.organizationId);
+      }
+    }
 
     const now = Date.now();
     const payModeName = args.paymentMode || order.paymentMode || "PhonePe";
 
-    // 1. Mark payment status Paid WITHOUT prematurely completing the order
-    if (order.paymentStatus !== "Paid" || order.paymentMode !== payModeName) {
-      await ctx.db.patch(order._id, {
-        paymentStatus: "Paid",
-        paymentMode: payModeName,
-        updatedAt: now,
-      });
-    }
+    // 1. Compute authoritative pre-payment ledger state
+    const beforeSummary = await computeOrderPaymentSummary(ctx, order);
 
-    // 2. Idempotently record Credit entry in orderPayments
-    const existingPayments = await ctx.db
-      .query("orderPayments")
-      .withIndex("by_order", (q) => q.eq("orderId", order._id))
-      .collect();
-
-    const alreadyRecordedPayment = existingPayments.some(
+    const alreadyRecordedPayment = beforeSummary.payments.some(
       (p) =>
         (args.transactionReference && p.transactionReference === args.transactionReference) ||
-        (args.providerOrderId && p.transactionReference === args.providerOrderId) ||
-        (order.paymentStatus === "Paid" && p.paymentType === "Credit")
+        (args.providerOrderId && p.transactionReference === args.providerOrderId)
     );
 
-    if (!alreadyRecordedPayment) {
+    const creditAmount =
+      args.amountMinor !== undefined && args.amountMinor > 0
+        ? Math.round(args.amountMinor)
+        : beforeSummary.remainingDue > 0
+          ? beforeSummary.remainingDue
+          : beforeSummary.payments.length === 0
+            ? order.totalAmount
+            : 0;
+
+    // 2. Idempotently record Credit entry in orderPayments
+    if (!alreadyRecordedPayment && creditAmount > 0) {
       await ctx.db.insert("orderPayments", {
         organizationId: order.organizationId,
         orderId: order._id,
         paymentModeName: payModeName,
         paymentType: "Credit",
-        amount: order.totalAmount,
-        payAmount: order.totalAmount,
+        amount: creditAmount,
+        payAmount: creditAmount,
         refundAmount: 0,
         transactionReference: args.transactionReference || args.providerOrderId,
         createdAt: now,
+      });
+    }
+
+    // Recompute authoritative post-payment summary
+    const afterSummary = await computeOrderPaymentSummary(ctx, order);
+
+    // 3. Update order paymentStatus based on totalPaid vs totalAmount (without completing kitchen lifecycle)
+    if (
+      order.paymentStatus !== afterSummary.effectivePaymentStatus ||
+      order.paymentMode !== payModeName
+    ) {
+      await ctx.db.patch(order._id, {
+        paymentStatus: afterSummary.effectivePaymentStatus,
+        paymentMode: payModeName,
+        updatedAt: now,
       });
     }
 
@@ -2672,7 +2868,7 @@ export const confirmOrderPayment = mutation({
           ...(providerOrderId ? { providerOrderId } : {}),
           internalOrderId: order._id,
           ...(order.customerId ? { customerId: order.customerId } : {}),
-          amountMinor: order.totalAmount,
+          amountMinor: creditAmount > 0 ? creditAmount : existingTxn.amountMinor,
           currency,
           paymentMethod: normalizedMethod,
           providerMethodDetails: resolvedMethodDetails,
@@ -2701,7 +2897,7 @@ export const confirmOrderPayment = mutation({
           ...(providerOrderId ? { providerOrderId } : {}),
           internalOrderId: order._id,
           ...(order.customerId ? { customerId: order.customerId } : {}),
-          amountMinor: order.totalAmount,
+          amountMinor: creditAmount > 0 ? creditAmount : order.totalAmount,
           currency,
           paymentMethod: normalizedMethod,
           providerMethodDetails: resolvedMethodDetails,
@@ -2724,14 +2920,22 @@ export const confirmOrderPayment = mutation({
       console.warn("Failed recording payment_transactions in confirmOrderPayment (non-fatal):", txErr?.message);
     }
 
-    // Settle any deferred "Paid Orders Only" loyalty points
-    try {
-      await settlePendingLoyaltyEarnForOrderInternal(ctx, order._id);
-    } catch (loyaltyErr) {
-      console.warn("Loyalty settlement notice for confirmOrderPayment:", loyaltyErr);
+    // Settle any deferred "Paid Orders Only" loyalty points once fully paid
+    if (afterSummary.effectivePaymentStatus === "Paid") {
+      try {
+        await settlePendingLoyaltyEarnForOrderInternal(ctx, order._id);
+      } catch (loyaltyErr) {
+        console.warn("Loyalty settlement notice for confirmOrderPayment:", loyaltyErr);
+      }
     }
 
-    return { success: true, orderId: order._id, paymentStatus: "Paid" };
+    return {
+      success: true,
+      orderId: order._id,
+      paymentStatus: afterSummary.effectivePaymentStatus,
+      netPaid: afterSummary.netPaid,
+      remainingDue: afterSummary.remainingDue,
+    };
   },
 });
 
@@ -3011,6 +3215,9 @@ export const cancelOrder = mutation({
       if (table && table.currentOrderId === order._id.toString()) {
         await ctx.db.patch(order.tableId, {
           currentOrderId: undefined,
+          currentQueueId: undefined,
+          occupancySource: undefined,
+          activeDiningSessionId: undefined,
           updatedAt: now,
         });
       }
@@ -3196,6 +3403,25 @@ export const addItemsToExistingOrder = mutation({
       });
     }
 
+    // Preserve prior paid amount in orderPayments if order was marked Paid without a ledger row (e.g. 100% voucher/legacy)
+    const preAddPayments = await ctx.db
+      .query("orderPayments")
+      .withIndex("by_order", (q) => q.eq("orderId", order._id))
+      .collect();
+    if (preAddPayments.length === 0 && order.paymentStatus === "Paid" && order.totalAmount > 0) {
+      await ctx.db.insert("orderPayments", {
+        organizationId: order.organizationId,
+        orderId: order._id,
+        paymentModeName: order.paymentMode || "Paid",
+        paymentType: "Credit",
+        amount: order.totalAmount,
+        payAmount: order.totalAmount,
+        refundAmount: 0,
+        transactionReference: `initial_paid_${order._id}`,
+        createdAt: now,
+      });
+    }
+
     // 2. Fetch all order items and recalculate
     const allItems = await ctx.db
       .query("orderItems")
@@ -3213,10 +3439,18 @@ export const addItemsToExistingOrder = mutation({
     const delivery = order.deliveryCharge ?? 0;
     const newTotalAmount = Math.max(0, newSubTotal + newTaxTotal - discount + delivery);
 
+    const updatedSummary = await computeOrderPaymentSummary(ctx, {
+      _id: order._id,
+      totalAmount: newTotalAmount,
+      paymentStatus: order.paymentStatus,
+    });
+
     await ctx.db.patch(order._id, {
       subTotal: newSubTotal,
       taxTotal: newTaxTotal,
       totalAmount: newTotalAmount,
+      paymentStatus:
+        updatedSummary.remainingDue > 0 ? "Pending" : updatedSummary.effectivePaymentStatus,
       isModify: true,
       updatedAt: now,
     });
@@ -3340,11 +3574,20 @@ export const moveOrderTable = mutation({
     const now = Date.now();
 
     // 1. Release old table if any
+    let transferredOccupancySource: OccupancySource | undefined;
+    let transferredQueueId: Id<"organizationQueues"> | undefined;
+    let transferredSessionId: string | undefined = order.diningSessionId;
     if (order.tableId && order.tableId !== args.newTableId) {
       const oldTable = await ctx.db.get(order.tableId);
       if (oldTable && oldTable.currentOrderId === order._id.toString()) {
+        transferredOccupancySource = oldTable.occupancySource as OccupancySource | undefined;
+        transferredQueueId = oldTable.currentQueueId;
+        transferredSessionId = transferredSessionId ?? oldTable.activeDiningSessionId;
         await ctx.db.patch(order.tableId, {
           currentOrderId: undefined,
+          currentQueueId: undefined,
+          occupancySource: undefined,
+          activeDiningSessionId: undefined,
           isRequested: false,
           updatedAt: now,
         });
@@ -3354,6 +3597,9 @@ export const moveOrderTable = mutation({
     // 2. Bind new table
     await ctx.db.patch(args.newTableId, {
       currentOrderId: order._id.toString(),
+      ...(transferredOccupancySource ? { occupancySource: transferredOccupancySource } : {}),
+      ...(transferredQueueId ? { currentQueueId: transferredQueueId } : {}),
+      ...(transferredSessionId ? { activeDiningSessionId: transferredSessionId } : {}),
       isRequested: false,
       updatedAt: now,
     });
