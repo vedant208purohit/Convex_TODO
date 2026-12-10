@@ -396,7 +396,6 @@ export function CashierRoyalRewardsPanel({
   const showOtpBox =
     selection.mode === "burn_reward" && Boolean(selection.requiresOtp);
 
-  console.log(loyaltyCheckoutDetails.earning.eligibleOrderRupees.toFixed(2));
   return (
     <div
       className="p-5 sm:p-6 bg-[#fffdf7] border-2 border-amber-200/80 rounded-2xl space-y-3.5 shadow-sm relative overflow-hidden"
