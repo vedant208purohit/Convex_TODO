@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireAuth, resolveStoreOrganization, getCallerMembership, requireMember } from "./organizationUsers";
 import { requirePermission } from "./rbac";
+import { checkTableAvailability } from "./tableAvailability";
 
 // ----------------------------------------------------
 // AUTHORIZATION HELPERS
@@ -314,6 +315,8 @@ export const create = mutation({
     barbequeSeat: v.optional(v.boolean()),
     reservationDate: v.string(), // YYYY-MM-DD
     reservationTime: v.optional(v.number()),
+    reservationDurationMinutes: v.optional(v.number()),
+    estimatedWaitMinutes: v.optional(v.number()),
     notes: v.optional(v.string()),
     reason: v.optional(v.string()),
     layoutId: v.optional(v.id("organizationLayouts")),
@@ -396,6 +399,14 @@ export const create = mutation({
       barbequeSeat: args.barbequeSeat ?? false,
       reservationDate: args.reservationDate,
       reservationTime: args.reservationTime ?? now,
+      reservationDurationMinutes:
+        args.reservationDurationMinutes !== undefined && args.reservationDurationMinutes > 0
+          ? Math.round(args.reservationDurationMinutes)
+          : undefined,
+      estimatedWaitMinutes:
+        args.estimatedWaitMinutes !== undefined && args.estimatedWaitMinutes > 0
+          ? Math.round(args.estimatedWaitMinutes)
+          : undefined,
       notes: args.notes?.trim() || undefined,
       reason: args.reason?.trim() || undefined,
       layoutId: args.layoutId,
@@ -419,6 +430,8 @@ export const update = mutation({
   args: {
     id: v.id("organizationQueues"),
     totalGuests: v.optional(v.number()),
+    estimatedWaitMinutes: v.optional(v.number()),
+    extendWaitMinutes: v.optional(v.number()),
     kidsSeat: v.optional(v.boolean()),
     disabledSeat: v.optional(v.boolean()),
     barbequeSeat: v.optional(v.boolean()),
@@ -466,8 +479,44 @@ export const update = mutation({
       }
     }
 
+    const nextEstimatedWaitMinutes =
+      args.extendWaitMinutes !== undefined && args.extendWaitMinutes > 0
+        ? (queue.estimatedWaitMinutes ?? 0) + Math.round(args.extendWaitMinutes)
+        : args.estimatedWaitMinutes !== undefined && args.estimatedWaitMinutes > 0
+          ? Math.round(args.estimatedWaitMinutes)
+          : queue.estimatedWaitMinutes;
+
+    const targetTableId = args.tableId !== undefined ? args.tableId : queue.tableId;
+    let nextDiningSessionId = queue.diningSessionId;
+
+    // If a reservation with an assigned table is checked in ("arrived"), transition table into reservation_checked_in dining session
+    if (
+      isStatusChanged &&
+      args.queueStatus === "arrived" &&
+      (queue.queueType === "reservation" || queue.queueType === "reservation_off") &&
+      targetTableId
+    ) {
+      const availability = await checkTableAvailability(ctx, {
+        tableId: targetTableId,
+        now,
+        excludeQueueId: queue._id,
+      });
+      if (availability.status === "OCCUPIED" || availability.reason === "TABLE_BLOCKED") {
+        throw new Error("The assigned table is currently occupied by another session");
+      }
+      nextDiningSessionId = nextDiningSessionId || `session_${queue._id}_${now}`;
+      await ctx.db.patch(targetTableId, {
+        currentQueueId: queue._id,
+        occupancySource: "reservation_checked_in",
+        activeDiningSessionId: nextDiningSessionId,
+        updatedAt: now,
+      });
+    }
+
     await ctx.db.patch(args.id, {
       totalGuests: args.totalGuests !== undefined ? args.totalGuests : queue.totalGuests,
+      estimatedWaitMinutes: nextEstimatedWaitMinutes,
+      diningSessionId: nextDiningSessionId,
       kidsSeat: args.kidsSeat !== undefined ? args.kidsSeat : queue.kidsSeat,
       disabledSeat: args.disabledSeat !== undefined ? args.disabledSeat : queue.disabledSeat,
       barbequeSeat: args.barbequeSeat !== undefined ? args.barbequeSeat : queue.barbequeSeat,
@@ -484,6 +533,22 @@ export const update = mutation({
     // Record QueueActivity log if status changed
     if (isStatusChanged && args.queueStatus) {
       await recordQueueActivity(ctx, queue._id, args.queueStatus, identity.subject, args.reason);
+      if (
+        (args.queueStatus === "cancelled_by_admin" ||
+          args.queueStatus === "cancelled_by_user" ||
+          args.queueStatus === "rejected") &&
+        queue.tableId
+      ) {
+        const assignedTable = await ctx.db.get(queue.tableId);
+        if (assignedTable && assignedTable.currentQueueId === queue._id) {
+          await ctx.db.patch(queue.tableId, {
+            currentQueueId: undefined,
+            occupancySource: undefined,
+            activeDiningSessionId: undefined,
+            updatedAt: now,
+          });
+        }
+      }
     }
 
     return (await ctx.db.get(args.id))!;
@@ -512,16 +577,34 @@ export const assignTable = mutation({
       throw new Error("Organization table not found");
     }
 
-    if (table.isBlock || table.currentOrderId) {
+    const availability = await checkTableAvailability(ctx, {
+      tableId: table._id,
+      now: Date.now(),
+      excludeQueueId: queue._id,
+    });
+    if (availability.status !== "AVAILABLE") {
       throw new Error("The table is busy now");
     }
 
     const resolvedLayoutId = args.layoutId ?? table.layoutId ?? queue.layoutId;
     const now = Date.now();
+    const diningSessionId = queue.diningSessionId || `session_${queue._id}_${now}`;
+    const occupancySource =
+      queue.queueType === "reservation" || queue.queueType === "reservation_off"
+        ? ("reservation_checked_in" as const)
+        : ("waitlist_seated" as const);
 
     await ctx.db.patch(queue._id, {
       tableId: table._id,
       layoutId: resolvedLayoutId,
+      diningSessionId,
+      updatedAt: now,
+    });
+
+    await ctx.db.patch(table._id, {
+      currentQueueId: queue._id,
+      occupancySource,
+      activeDiningSessionId: diningSessionId,
       updatedAt: now,
     });
 

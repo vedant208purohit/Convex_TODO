@@ -381,6 +381,7 @@ export default function QueueDashboardPage() {
   const [isTogglingIntake, setIsTogglingIntake] = useState(false);
   const [isAddReservationOpen, setIsAddReservationOpen] = useState(false);
   const [isChangeStatusOpen, setIsChangeStatusOpen] = useState(false);
+  const [isSubmittingStatus, setIsSubmittingStatus] = useState(false);
   const [statusSubTab, setStatusSubTab] = useState<"assign" | "late" | "cancel">("assign");
   const [isNotifyModalOpen, setIsNotifyModalOpen] = useState(false);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
@@ -422,6 +423,9 @@ export default function QueueDashboardPage() {
   const [resBarbequeSeat, setResBarbequeSeat] = useState(false);
   const [resNotes, setResNotes] = useState("");
   const [resLayoutId, setResLayoutId] = useState<Id<"organizationLayouts"> | "">("");
+  const [resTableId, setResTableId] = useState<Id<"organizationTables"> | "">("");
+  const [editingEstQueueId, setEditingEstQueueId] = useState<Id<"organizationQueues"> | null>(null);
+  const [editingEstMins, setEditingEstMins] = useState<number>(20);
 
   // Drawer Form Inputs for Running Late / Cancel Reason
   const [latePresetMins, setLatePresetMins] = useState<number>(10);
@@ -678,7 +682,7 @@ export default function QueueDashboardPage() {
   const queueList = useQuery(api.organizationQueues.list, {});
   const queueConfig = useQuery(api.organizationQueueConfigurations.get, {});
   const layoutList = useQuery(api.organizationLayouts.list, {});
-  const tableList = useQuery(api.organizationTables.list, {});
+  const tableList = useQuery(api.organizationTables.listCaptainTables, {});
 
   const auditQueueData = useQuery(
     api.organizationQueues.get,
@@ -689,6 +693,7 @@ export default function QueueDashboardPage() {
   const createQueue = useMutation(api.organizationQueues.create);
   const updateQueue = useMutation(api.organizationQueues.update);
   const assignTableQueue = useMutation(api.organizationQueues.assignTable);
+  const clearTableOrder = useMutation(api.organizationTables.clearOrder);
   const removeQueue = useMutation(api.organizationQueues.remove);
   const updateConfig = useMutation(api.organizationQueueConfigurations.update);
 
@@ -968,6 +973,7 @@ export default function QueueDashboardPage() {
         disabledSeat: waitlistDisabledSeat,
         barbequeSeat: waitlistBarbequeSeat,
         reservationDate: selectedDate,
+        estimatedWaitMinutes: waitlistEstTime,
         notes: `${fullName} (${fullPhone}) ${waitlistNotes ? "- " + waitlistNotes : ""}`.trim(),
         layoutId: waitlistLayoutId ? (waitlistLayoutId as Id<"organizationLayouts">) : undefined,
       });
@@ -1012,6 +1018,7 @@ export default function QueueDashboardPage() {
         reservationTime: ts,
         notes: `${fullName} (${fullPhone}) ${resNotes ? "- " + resNotes : ""}`.trim(),
         layoutId: resLayoutId ? (resLayoutId as Id<"organizationLayouts">) : undefined,
+        tableId: resTableId ? (resTableId as Id<"organizationTables">) : undefined,
       });
       setIsAddReservationOpen(false);
       showToast("Table reservation created successfully!");
@@ -1019,6 +1026,7 @@ export default function QueueDashboardPage() {
       setResFirstName("");
       setResLastName("");
       setResNotes("");
+      setResTableId("");
     } catch (err: any) {
       showToast(`Failed to add reservation: ${err.message}`);
     }
@@ -1026,8 +1034,9 @@ export default function QueueDashboardPage() {
 
   // Execute Status Drawer Action
   async function handleExecuteStatusAction() {
-    if (!activeQueueItem) return;
+    if (!activeQueueItem || isSubmittingStatus) return;
 
+    setIsSubmittingStatus(true);
     try {
       if (statusSubTab === "assign") {
         if (selectedAssignTableId) {
@@ -1052,9 +1061,10 @@ export default function QueueDashboardPage() {
         await updateQueue({
           id: activeQueueItem._id,
           queueStatus: "running_late",
+          extendWaitMinutes: effectiveMins,
           reason: `Guest running late (${effectiveMins} mins grace period applied)`,
         });
-        showToast(`Running late grace period applied (${effectiveMins}m)`);
+        showToast(`Running late grace period applied (+${effectiveMins}m)`);
       } else if (statusSubTab === "cancel") {
         await updateQueue({
           id: activeQueueItem._id,
@@ -1067,6 +1077,21 @@ export default function QueueDashboardPage() {
       setActiveQueueItem(null);
     } catch (err: any) {
       showToast(`Error: ${err.message}`);
+    } finally {
+      setIsSubmittingStatus(false);
+    }
+  }
+
+  async function handleCheckInReservation(queueId: Id<"organizationQueues">) {
+    try {
+      await updateQueue({
+        id: queueId,
+        queueStatus: "arrived",
+        reason: "Guest checked in for reservation",
+      });
+      showToast("Reservation guest checked in! QR ordering enabled for assigned table.");
+    } catch (err: any) {
+      showToast(`Failed to check in: ${err.message}`);
     }
   }
 
@@ -1646,14 +1671,89 @@ export default function QueueDashboardPage() {
                                     </div>
                                   </td>
                                   <td className="py-3.5 px-4 whitespace-nowrap">
-                                    <div className="flex flex-col">
-                                      <span className="font-medium font-mono text-[#1e1b19] text-xs">
-                                        {formatTimestampTime((item.createdAt || Date.now()) + (queueConfig?.defaultWaitTime ? parseInt(queueConfig.defaultWaitTime, 10) * 60000 : 1200000))}
-                                      </span>
-                                      <span className="text-[#645d58] text-[11px]">
-                                        ({queueConfig?.defaultWaitTime || 20} mins)
-                                      </span>
-                                    </div>
+                                    {(() => {
+                                      const parsedDefault = queueConfig?.defaultWaitTime
+                                        ? parseInt(queueConfig.defaultWaitTime, 10)
+                                        : NaN;
+                                      const estMins =
+                                        typeof item.estimatedWaitMinutes === "number" &&
+                                        item.estimatedWaitMinutes > 0
+                                          ? item.estimatedWaitMinutes
+                                          : !isNaN(parsedDefault) && parsedDefault > 0
+                                            ? parsedDefault
+                                            : null;
+                                      const isEditing = editingEstQueueId === item._id;
+                                      if (isEditing) {
+                                        return (
+                                          <div className="flex items-center gap-1.5">
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={360}
+                                              value={editingEstMins}
+                                              onChange={(e) =>
+                                                setEditingEstMins(
+                                                  Math.max(1, parseInt(e.target.value, 10) || 1)
+                                                )
+                                              }
+                                              className="w-14 px-2 py-1 text-xs font-mono bg-[#f4ece8] border border-[#d6cdc7] rounded-lg text-[#1e1b19]"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={async () => {
+                                                try {
+                                                  await updateQueue({
+                                                    id: item._id,
+                                                    estimatedWaitMinutes: editingEstMins,
+                                                  });
+                                                  setEditingEstQueueId(null);
+                                                  showToast(`Updated wait estimate to ${editingEstMins} mins`);
+                                                } catch (err: any) {
+                                                  showToast(err?.message || "Failed to update estimate", "error");
+                                                }
+                                              }}
+                                              className="px-2 py-1 text-[11px] font-semibold bg-black text-white rounded-lg cursor-pointer"
+                                            >
+                                              Save
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingEstQueueId(null)}
+                                              className="px-1.5 py-1 text-[11px] text-[#645d58] hover:text-[#1e1b19] cursor-pointer"
+                                            >
+                                              ✕
+                                            </button>
+                                          </div>
+                                        );
+                                      }
+                                      return (
+                                        <div className="flex items-center gap-1.5">
+                                          <div className="flex flex-col">
+                                            <span className="font-medium font-mono text-[#1e1b19] text-xs">
+                                              {estMins !== null
+                                                ? formatTimestampTime(
+                                                    (item.createdAt || Date.now()) + estMins * 60000
+                                                  )
+                                                : "--:--"}
+                                            </span>
+                                            <span className="text-[#645d58] text-[11px]">
+                                              {estMins !== null ? `(${estMins} mins)` : "(Not set)"}
+                                            </span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingEstQueueId(item._id);
+                                              setEditingEstMins(estMins ?? 15);
+                                            }}
+                                            title="Edit Wait Estimate"
+                                            className="p-1 rounded-full text-[#645d58] hover:text-[#1e1b19] hover:bg-[#f4ece8] transition cursor-pointer"
+                                          >
+                                            <span className="material-symbols-outlined text-[14px]">edit</span>
+                                          </button>
+                                        </div>
+                                      );
+                                    })()}
                                   </td>
                                   <td className="py-3.5 px-4 whitespace-nowrap">
                                     <LiveWaitlistStopwatch createdAt={item.createdAt} />
@@ -2088,14 +2188,27 @@ export default function QueueDashboardPage() {
                                           </button>
                                         </>
                                       ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenStatusDrawer(item, "assign")}
-                                          className="px-3 py-1 rounded-full bg-[#000000] text-white text-xs font-medium hover:bg-neutral-800 flex items-center gap-1 shadow-xs"
-                                        >
-                                          <span className="material-symbols-outlined text-[15px]">check_circle</span>
-                                          <span>Seat</span>
-                                        </button>
+                                        <>
+                                          {item.tableId && item.queueStatus !== "arrived" && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleCheckInReservation(item._id)}
+                                              className="px-3 py-1 rounded-full bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 flex items-center gap-1 shadow-xs"
+                                              title="Check In Guest"
+                                            >
+                                              <span className="material-symbols-outlined text-[15px]">how_to_reg</span>
+                                              <span>Check In</span>
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenStatusDrawer(item, "assign")}
+                                            className="px-3 py-1 rounded-full bg-[#000000] text-white text-xs font-medium hover:bg-neutral-800 flex items-center gap-1 shadow-xs"
+                                          >
+                                            <span className="material-symbols-outlined text-[15px]">check_circle</span>
+                                            <span>Seat</span>
+                                          </button>
+                                        </>
                                       )}
                                       <button
                                         type="button"
@@ -2259,14 +2372,26 @@ export default function QueueDashboardPage() {
                                   </button>
                                 </div>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenStatusDrawer(item, "assign")}
-                                  className="px-4 py-1.5 rounded-full bg-[#000000] text-white text-xs font-semibold hover:bg-neutral-800 shadow-xs flex items-center gap-1"
-                                >
-                                  <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                                  <span>Seat</span>
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  {item.tableId && item.queueStatus !== "arrived" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCheckInReservation(item._id)}
+                                      className="px-3 py-1.5 rounded-full bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 shadow-xs flex items-center gap-1"
+                                    >
+                                      <span className="material-symbols-outlined text-[15px]">how_to_reg</span>
+                                      <span>Check In</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenStatusDrawer(item, "assign")}
+                                    className="px-4 py-1.5 rounded-full bg-[#000000] text-white text-xs font-semibold hover:bg-neutral-800 shadow-xs flex items-center gap-1"
+                                  >
+                                    <span className="material-symbols-outlined text-[16px]">check_circle</span>
+                                    <span>Seat</span>
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </div>
@@ -2351,14 +2476,36 @@ export default function QueueDashboardPage() {
                           (t) =>
                             selectedFloorLayoutId === "all" || t.layoutId === selectedFloorLayoutId
                         )
-                        .map((table) => {
-                          const isOccupied = Boolean(table.currentOrderId);
-                          const isBlocked = Boolean(table.isBlock);
-                          const borderTopClass = isBlocked
+                        .map((table: any) => {
+                          const hasActiveOrder = Boolean(table.currentOrder);
+                          const hasSeatedQueue = Boolean(table.currentQueue);
+                          const hasActiveReservation = Boolean(table.activeReservation);
+                          const isOccupied =
+                            table.occupancyStatus === "OCCUPIED" || hasActiveOrder || hasSeatedQueue;
+                          const isReserved =
+                            !isOccupied &&
+                            (table.occupancyStatus === "RESERVED" ||
+                              Boolean(table.isBlock) ||
+                              hasActiveReservation);
+                          const borderTopClass = isReserved
                             ? "bg-rose-500"
                             : isOccupied
                               ? "bg-sky-500"
                               : "bg-emerald-500";
+
+                          const occupantLabel = hasActiveOrder
+                            ? `Order ${table.currentOrder.orderNumber || ""} • ${table.currentOrder.customerName || "Dine-In Guest"}`
+                            : hasSeatedQueue
+                              ? `${table.currentQueue.queueNumber || "Waitlist"} • ${parseCustomerInfo(table.currentQueue.notes).name}`
+                              : hasActiveReservation
+                                ? `${table.activeReservation.queueNumber || "Reservation"} • ${parseCustomerInfo(table.activeReservation.notes).name}`
+                                : null;
+
+                          const guestCount =
+                            table.currentOrder?.membersOnTable ??
+                            table.currentQueue?.totalGuests ??
+                            table.activeReservation?.totalGuests ??
+                            null;
 
                           return (
                             <div
@@ -2376,14 +2523,30 @@ export default function QueueDashboardPage() {
                                   </h3>
                                 </div>
                                 <span
-                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${isBlocked
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${isReserved
                                     ? "bg-rose-100 text-rose-900"
                                     : isOccupied
                                       ? "bg-sky-100 text-sky-900"
                                       : "bg-emerald-100 text-emerald-900"
                                     }`}
                                 >
-                                  {isBlocked ? "Blocked / VIP" : isOccupied ? "Seated / In Use" : "Available"}
+                                  {hasActiveReservation && !isOccupied
+                                    ? "Reserved"
+                                    : isReserved
+                                      ? "Blocked / VIP"
+                                      : table.occupancySource === "reservation_checked_in"
+                                        ? "Reservation Checked In"
+                                        : table.occupancySource === "waitlist_seated" || (hasSeatedQueue && !hasActiveOrder)
+                                          ? "Waitlist Seated"
+                                          : table.occupancySource === "captain_direct"
+                                            ? "Captain Direct"
+                                            : table.occupancySource === "cashier_direct"
+                                              ? "Cashier Direct"
+                                              : table.occupancySource === "pos_user_customer"
+                                                ? "QR Dine-In"
+                                                : isOccupied
+                                                  ? "Seated / In Use"
+                                                  : "Available"}
                                 </span>
                               </div>
 
@@ -2394,31 +2557,62 @@ export default function QueueDashboardPage() {
                                     {table.seatingCapacity}
                                   </span>
                                   {isOccupied ? (
-                                    <span className="text-sky-900 font-medium">Occupied</span>
-                                  ) : isBlocked ? (
-                                    <span className="text-rose-800 font-medium">VIP Holding</span>
+                                    <span className="text-sky-900 font-medium">
+                                      {guestCount ? `${guestCount} guests` : "Occupied"}
+                                    </span>
+                                  ) : isReserved ? (
+                                    <span className="text-rose-800 font-medium">
+                                      {hasActiveReservation
+                                        ? formatTimestampTime(table.activeReservation.reservationTime)
+                                        : "VIP Holding"}
+                                    </span>
                                   ) : (
                                     <span className="text-emerald-700 font-medium">Ready</span>
                                   )}
                                 </div>
+                                {occupantLabel && (
+                                  <p className="text-xs font-medium text-[#1e1b19] truncate bg-[#f4ece8] px-2.5 py-1.5 rounded-lg">
+                                    {occupantLabel}
+                                  </p>
+                                )}
                               </div>
 
                               <div className="pt-2">
-                                {!isOccupied && !isBlocked ? (
+                                {!isOccupied && !isReserved ? (
                                   <button
                                     type="button"
                                     onClick={() => handleSeatNextOnTable(table._id)}
-                                    className="w-full py-1.5 rounded-full bg-[#000000] text-white text-xs font-medium hover:bg-neutral-800 transition-colors"
+                                    className="w-full py-1.5 rounded-full bg-[#000000] text-white text-xs font-medium hover:bg-neutral-800 transition-colors cursor-pointer"
                                   >
                                     Seat Next Guest
+                                  </button>
+                                ) : isOccupied ? (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await clearTableOrder({ id: table._id });
+                                        showToast(`Table ${table.tableNumber} released`);
+                                      } catch (err: any) {
+                                        const msg = err?.data?.message || err?.message || "Cannot release table";
+                                        showToast(msg, "error");
+                                      }
+                                    }}
+                                    className="w-full py-1.5 rounded-full bg-[#f4ece8] text-[#1e1b19] text-xs font-medium hover:bg-[#e9e1dd] transition-colors cursor-pointer"
+                                  >
+                                    Release Table
                                   </button>
                                 ) : (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      showToast(`Table ${table.tableNumber} is currently occupied`)
+                                      showToast(
+                                        hasActiveReservation
+                                          ? `Table ${table.tableNumber} reserved (${table.activeReservation.queueNumber})`
+                                          : `Table ${table.tableNumber} is currently blocked`
+                                      )
                                     }
-                                    className="w-full py-1.5 rounded-full bg-[#f4ece8] text-[#1e1b19] text-xs font-medium hover:bg-[#e9e1dd] transition-colors"
+                                    className="w-full py-1.5 rounded-full bg-[#f4ece8] text-[#1e1b19] text-xs font-medium hover:bg-[#e9e1dd] transition-colors cursor-pointer"
                                   >
                                     View Table Details
                                   </button>
@@ -3079,6 +3273,32 @@ export default function QueueDashboardPage() {
                     </div>
                   </div>
 
+                  {/* Assign Specific Table (Optional) */}
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-[#1e1b19] block">
+                      Assign Table (Optional)
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={resTableId}
+                        onChange={(e) => setResTableId(e.target.value as any)}
+                        className="w-full appearance-none bg-[#f4ece8] pl-4 pr-10 py-2.5 rounded-xl text-sm font-medium text-[#1e1b19] focus:outline-none focus:bg-white border border-[#e9e1dd] cursor-pointer shadow-xs"
+                      >
+                        <option value="">Assign later at arrival</option>
+                        {tableList
+                          ?.filter((t: any) => !t.isBlock && (!resLayoutId || t.layoutId === resLayoutId))
+                          .map((t: any) => (
+                            <option key={t._id} value={t._id}>
+                              Table {t.tableNumber} (Cap: {t.seatingCapacity})
+                            </option>
+                          ))}
+                      </select>
+                      <span className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-[18px] text-[#645d58] pointer-events-none">
+                        expand_more
+                      </span>
+                    </div>
+                  </div>
+
                   {/* Notes & Special Requests */}
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-[#1e1b19] block">
@@ -3225,7 +3445,7 @@ export default function QueueDashboardPage() {
                     </span>
                     <div className="space-y-3">
                       {tableList
-                        ?.filter((t) => !t.currentOrderId && !t.isBlock)
+                        ?.filter((t: any) => !t.currentOrderId && !t.currentQueueId && !t.isBlock && !t.activeReservation)
                         ?.filter((t) => {
                           if (dispatchLayoutId === "all" || !dispatchLayoutId) return true;
                           if (t.layoutId === dispatchLayoutId) return true;
@@ -3388,8 +3608,9 @@ export default function QueueDashboardPage() {
                     {statusSubTab === "late" ? (
                       <button
                         type="button"
+                        disabled={isSubmittingStatus}
                         onClick={handleExecuteStatusAction}
-                        className="px-6 py-2.5 rounded-full bg-[#8c3d00] text-white text-sm font-semibold shadow-md hover:bg-[#723200] flex items-center gap-2"
+                        className="px-6 py-2.5 rounded-full bg-[#8c3d00] text-white text-sm font-semibold shadow-md hover:bg-[#723200] disabled:opacity-50 flex items-center gap-2"
                       >
                         <span className="material-symbols-outlined text-[18px]">schedule</span>
                         <span>Confirm Delay</span>

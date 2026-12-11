@@ -723,6 +723,30 @@ export default function CashierTablesView(props?: any) {
     return cartTaxCalculation.totalPayablePaise / 100;
   }, [activeOrder, cartTaxCalculation.totalPayablePaise]);
 
+  const orderNetPaidMinor = activeOrder
+    ? typeof activeOrder.netPaid === "number"
+      ? activeOrder.netPaid
+      : activeOrder.paymentStatus === "Paid"
+        ? (activeOrder.totalAmount || 0)
+        : 0
+    : 0;
+
+  const orderRemainingMinor = activeOrder
+    ? typeof activeOrder.remainingDue === "number"
+      ? activeOrder.remainingDue
+      : activeOrder.paymentStatus === "Paid"
+        ? 0
+        : (activeOrder.totalAmount || 0)
+    : 0;
+
+  const isCustomerOrderForTable = Boolean(
+    activeOrder &&
+      !activeOrder.waiterUserId &&
+      !activeOrder.cashierUserId &&
+      ["prest-qr", "prest-online"].includes((activeOrder.orderSource || "").trim().toLowerCase())
+  );
+  const isCustomerPaymentPending = isCustomerOrderForTable && orderRemainingMinor > 0;
+
   const exclusiveTaxAmount = useMemo(() => {
     if (activeOrder) {
       const sub = activeOrder.subTotal || activeOrder.totalAmount || 0;
@@ -1427,11 +1451,24 @@ export default function CashierTablesView(props?: any) {
                   const posX = table.xPosition ? parseInt(table.xPosition, 10) : 60 + (idx % 4) * 160;
                   const posY = table.yPosition ? parseInt(table.yPosition, 10) : 60 + Math.floor(idx / 4) * 150;
 
-                  const isOccupied = Boolean(table.currentOrder);
-                  const isBlocked = Boolean(table.isBlock);
+                  const isOccupied = Boolean(table.currentOrder || (table as any).currentQueue);
+                  const isBlocked = !isOccupied && Boolean(table.isBlock || (table as any).activeReservation);
                   const hasRequest = Boolean(table.postpaidOrderRequest);
+                  const occSource = (table as any).occupancySource as string | null | undefined;
+                  const occSourceLabel =
+                    occSource === "waitlist_seated"
+                      ? "Waitlist"
+                      : occSource === "reservation_checked_in"
+                        ? "Reservation"
+                        : occSource === "captain_direct"
+                          ? "Captain"
+                          : occSource === "cashier_direct"
+                            ? "Cashier"
+                            : occSource === "pos_user_customer"
+                              ? "QR Dine-In"
+                              : null;
 
-                  const orderCreatedAt = table.currentOrder?.createdAt;
+                  const orderCreatedAt = table.currentOrder?.createdAt ?? (table as any).currentQueue?.completionTime ?? (table as any).currentQueue?.createdAt;
                   const elapsedMs = orderCreatedAt ? Math.max(0, nowMs - orderCreatedAt) : 0;
                   const elapsedSecondsTotal = Math.floor(elapsedMs / 1000);
                   const elapsedHours = Math.floor(elapsedSecondsTotal / 3600);
@@ -1489,6 +1526,11 @@ export default function CashierTablesView(props?: any) {
                             {isOver2Hours
                               ? "> 2 hrs"
                               : `${elapsedHours}:${elapsedMins.toString().padStart(2, "0")}:${elapsedSecs.toString().padStart(2, "0")}`}
+                          </span>
+                        )}
+                        {isOccupied && occSourceLabel && (
+                          <span className="text-[10px] text-sky-300 font-medium mt-0.5">
+                            {occSourceLabel}
                           </span>
                         )}
                         {hasRequest && (
@@ -2470,11 +2512,49 @@ export default function CashierTablesView(props?: any) {
                     </div>
                   )}
 
+                  {/* Table-Session Payment Breakdown */}
+                  {activeOrder && (orderNetPaidMinor > 0 || orderRemainingMinor > 0) && (
+                    <div className="p-3.5 bg-[#fdf8f7] rounded-xl border border-[#e7e5e4] space-y-1.5 text-xs">
+                      <div className="flex justify-between text-[#5e5e5e]">
+                        <span>Total Payable</span>
+                        <span className="font-mono font-semibold text-[#0c0a09]">
+                          {currencySymbol}{formatCurrencyAmount((activeOrder.totalAmount || 0) / 100, activeOrg?.country)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[#059669]">
+                        <span>Already Paid</span>
+                        <span className="font-mono font-semibold">
+                          {currencySymbol}{formatCurrencyAmount(orderNetPaidMinor / 100, activeOrg?.country)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[#0c0a09] pt-1 border-t border-[#e7e5e4]">
+                        <span className="font-bold">Outstanding Balance</span>
+                        <span className={`font-mono font-bold ${orderRemainingMinor > 0 ? "text-amber-700" : "text-[#059669]"}`}>
+                          {currencySymbol}{formatCurrencyAmount(orderRemainingMinor / 100, activeOrg?.country)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {isCustomerPaymentPending && (
+                    <div
+                      role="alert"
+                      className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-900 leading-relaxed"
+                    >
+                      Payment pending: {currencySymbol}{formatCurrencyAmount(orderRemainingMinor / 100, activeOrg?.country)}. The customer must complete the remaining payment through their POS-user My Orders page before this table can be cleared.
+                    </div>
+                  )}
+
                   {/* Settle Action */}
                   <div className="pt-3">
                     <button
                       onClick={handleCompletePayment}
-                      className="w-full py-3.5 bg-[#059669] hover:bg-[#047857] text-white text-sm font-bold rounded-xl transition shadow-md hover:shadow-lg flex items-center justify-center space-x-2 cursor-pointer active:scale-[0.99]"
+                      disabled={isCustomerPaymentPending}
+                      className={`w-full py-3.5 text-white text-sm font-bold rounded-xl transition shadow-md flex items-center justify-center space-x-2 ${
+                        isCustomerPaymentPending
+                          ? "bg-stone-300 text-stone-500 cursor-not-allowed opacity-75"
+                          : "bg-[#059669] hover:bg-[#047857] hover:shadow-lg cursor-pointer active:scale-[0.99]"
+                      }`}
                     >
                       <svg className="w-4 h-4 text-white shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
