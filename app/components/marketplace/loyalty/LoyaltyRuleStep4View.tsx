@@ -426,7 +426,11 @@ export function LoyaltyRuleStep4View() {
           </div>
 
           {/* Step 5 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(5))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               5
             </div>
@@ -438,10 +442,14 @@ export function LoyaltyRuleStep4View() {
                 Dates &amp; Limits
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 6 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(6))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               6
             </div>
@@ -453,7 +461,7 @@ export function LoyaltyRuleStep4View() {
                 Check &amp; Start
               </span>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -880,7 +888,7 @@ export function LoyaltyRuleStep4View() {
                 disabled={isSaving}
                 className="flex-1 sm:flex-none px-4 py-2.5 rounded-lg bg-white border border-[#e7e5e4] text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-[#faf2ee] text-xs sm:text-sm font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : "Save for Later"}
+                {isSaving ? "Saving..." : "Save as Draft"}
               </button>
               <button
                 type="button"

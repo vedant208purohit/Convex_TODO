@@ -337,7 +337,9 @@ export function MarketplaceView() {
       } else if (app.isInstalled) {
         router.push("/marketplace/loyalty/settings");
       } else {
-        router.push("/marketplace/loyalty/activation");
+        setIsDrawerOpen(false);
+        setSelectedApp(app);
+        setIsPurchaseModalOpen(true);
       }
       return;
     }
@@ -511,6 +513,9 @@ export function MarketplaceView() {
       showToast(`${app.title} activated successfully!`, "success", `Ref: ${res.transactionCode}`);
       setIsPurchaseModalOpen(false);
       setIsDrawerOpen(false);
+      if (app.slug === "prest-loyalty-rewards") {
+        router.push("/marketplace/loyalty/settings");
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : `Failed to purchase ${app.title}`;
       showToast(msg, "error");
@@ -1185,7 +1190,11 @@ export function MarketplaceView() {
           onClose={() => setIsDrawerOpen(false)}
           onInstall={() => {
             setIsDrawerOpen(false);
-            router.push("/marketplace/loyalty/activation");
+            if (selectedApp?.isInstalled) {
+              router.push("/marketplace/loyalty/settings");
+            } else {
+              setIsPurchaseModalOpen(true);
+            }
           }}
         />
       ) : (

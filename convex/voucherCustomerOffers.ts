@@ -148,6 +148,9 @@ export const listPublishedVoucherOffers = query({
       allowGifting: o.giftingConfig.giftingEnabled || o.giftingConfig.bothEnabled,
       selfPurchaseEnabled: o.giftingConfig.selfPurchaseEnabled || o.giftingConfig.bothEnabled,
       voucherImageUrl: o.voucherImageUrl,
+      voucherImageAssetId: o.voucherImageAssetId,
+      visualTheme: o.visualTheme,
+      artworkPresetId: o.artworkPresetId,
       stats: o.stats,
     }));
   },
@@ -437,7 +440,13 @@ export const getVoucherPurchase = query({
         ? {
             offerStatus: offer.status,
             isOfferAvailable,
+            title: offer.customerDisplayName || offer.internalName,
+            description: offer.customerDescription || offer.internalDescription,
+            category: offer.category,
             voucherImageUrl: offer.voucherImageUrl,
+            voucherImageAssetId: offer.voucherImageAssetId,
+            visualTheme: offer.visualTheme,
+            artworkPresetId: offer.artworkPresetId,
             validityType: offer.validityConfig?.validityType,
             validityDurationDays: offer.validityConfig?.validityDurationDays,
             fixedExpiryDate: offer.validityConfig?.fixedExpiryDate,

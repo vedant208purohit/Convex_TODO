@@ -20,6 +20,7 @@ import { OrganizationPrinters } from "../components/OrganizationPrinters";
 import { OrganizationLiveScreens } from "../components/OrganizationLiveScreens";
 import { OrganizationQrManagement } from "../components/OrganizationQrManagement";
 import { OrganizationFrontDisplaySettings } from "../components/OrganizationFrontDisplaySettings";
+import { OrganizationDeliverySettings } from "../components/OrganizationDeliverySettings";
 
 // ==========================================
 // PIXEL-PERFECT SETTINGS SVG ICONS
@@ -302,6 +303,16 @@ function FrontDisplayIcon({ className = "w-4 h-4" }: { className?: string }) {
   );
 }
 
+function DeliveryIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+      <path d="M3 7h11v8H3zM14 10h4l3 3v2h-7" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="7" cy="17" r="1.8" />
+      <circle cx="17" cy="17" r="1.8" />
+    </svg>
+  );
+}
+
 type SettingsTab =
   | "organization"
   | "features"
@@ -313,6 +324,7 @@ type SettingsTab =
   | "printers"
   | "liveScreens"
   | "onlineStore"
+  | "delivery"
   | "digitalStore"
   | "frontDisplay"
   | "branding"
@@ -374,6 +386,11 @@ const SETTINGS_TABS: SettingsNavOption[] = [
     id: "onlineStore",
     label: "Online Store",
     icon: <OnlineStoreIcon className="w-4 h-4" />,
+  },
+  {
+    id: "delivery",
+    label: "Delivery & Platforms",
+    icon: <DeliveryIcon className="w-4 h-4" />,
   },
   {
     id: "digitalStore",
@@ -615,6 +632,7 @@ function SettingsContent() {
             {activeTab === "printers" && <OrganizationPrinters />}
             {activeTab === "liveScreens" && <OrganizationLiveScreens />}
             {activeTab === "onlineStore" && <OrganizationOnlineStore />}
+            {activeTab === "delivery" && <OrganizationDeliverySettings />}
             {activeTab === "digitalStore" && <OrganizationDigitalStore />}
             {activeTab === "frontDisplay" && <OrganizationFrontDisplaySettings />}
             {activeTab === "branding" && <OrganizationBranding />}

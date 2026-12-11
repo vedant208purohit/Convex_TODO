@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
   BurnPassTheme,
@@ -823,7 +823,7 @@ export function LoyaltyBurnWizardFrame({
             <span className="material-symbols-outlined text-[16px]">
               bookmark_border
             </span>
-            <span>{isSaving ? "Saving..." : "Save for Later"}</span>
+            <span>{isSaving ? "Saving..." : "Save as Draft"}</span>
           </button>
         </div>
       </div>
@@ -928,7 +928,7 @@ export function LoyaltyBurnWizardFrame({
                 disabled={isSaving || isPrimaryBusy}
                 className="px-4 py-2 rounded-lg bg-white border border-stone-200/80 text-stone-800 shadow-xs hover:bg-stone-50 text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : "Save for Later"}
+                {isSaving ? "Saving..." : "Save as Draft"}
               </button>
               {onContinue && (
                 <button
@@ -1053,10 +1053,9 @@ export function BurnBannerUploadBox({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const generateUploadUrl = useMutation(api.organizations.generateUploadUrl);
-  const resolveBurnAssetUploadUrl = useMutation(
-    (api.loyalty as any).resolveBurnAssetUploadUrl,
-  );
+  const createAssetUpload = useAction(api.r2.createAssetUpload);
+  const confirmAssetUpload = useAction(api.r2.confirmAssetUpload);
+  const getAssetDownloadUrl = useAction(api.r2.getAssetDownloadUrl);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1071,28 +1070,35 @@ export function BurnBannerUploadBox({
       setUploadError("Banner file size must be 5 MB or smaller.");
       return;
     }
+    if (!orgId) {
+      setUploadError("Organization not ready yet.");
+      return;
+    }
 
     try {
       setIsUploading(true);
-      const uploadUrl = await generateUploadUrl();
-      const resp = await fetch(uploadUrl, {
-        method: "POST",
-        headers: { "Content-Type": file.type },
+      const uploadResult = await createAssetUpload({
+        assetType: "general",
+        fileName: file.name,
+        contentType: file.type || "image/png",
+        fileSize: file.size,
+        organizationId: orgId as any,
+      });
+
+      const resp = await fetch(uploadResult.uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": file.type || "image/png" },
         body: file,
       });
       if (!resp.ok) {
         throw new Error(`Upload failed (${resp.status})`);
       }
-      const { storageId } = (await resp.json()) as { storageId?: string };
-      if (!storageId) {
-        throw new Error("Missing storage ID from upload response.");
-      }
-      const publicUrl = await resolveBurnAssetUploadUrl({
-        ...(orgId ? { explicitOrgId: orgId as any } : {}),
-        storageId: storageId as any,
-      });
+
+      await confirmAssetUpload({ assetId: uploadResult.assetId });
+      const dl = await getAssetDownloadUrl({ assetId: uploadResult.assetId });
+      const publicUrl = dl?.downloadUrl;
       if (!publicUrl) {
-        throw new Error("Could not resolve uploaded banner URL.");
+        throw new Error("Could not resolve R2 banner URL.");
       }
       onUploaded(publicUrl);
     } catch (err: any) {

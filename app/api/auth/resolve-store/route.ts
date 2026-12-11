@@ -1,15 +1,15 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
 import crypto from "crypto";
 import { log } from "@/lib/logger";
 import { scheduleLogFlush } from "@/lib/posthog-server";
+import { getAuthenticatedUserId } from "@/lib/clerkRequestAuth";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function resolveStoreForAuthenticatedUser(request?: Request) {
   scheduleLogFlush();
-  const { userId } = await auth();
+  const userId = await getAuthenticatedUserId(request);
 
   if (!userId) {
     log.warn("Store resolution rejected: No active Clerk session");

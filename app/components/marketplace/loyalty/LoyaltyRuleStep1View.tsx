@@ -237,7 +237,7 @@ export function LoyaltyRuleStep1View() {
             <span className="material-symbols-outlined text-[16px]">
               bookmark_border
             </span>
-            <span>{isSaving ? "Saving..." : "Save for Later"}</span>
+            <span>{isSaving ? "Saving..." : "Save as Draft"}</span>
           </button>
         </div>
       </div>
@@ -261,7 +261,11 @@ export function LoyaltyRuleStep1View() {
           </div>
 
           {/* Step 2 */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(2))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100 hover:bg-stone-100 transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-stone-200 text-stone-600 flex items-center justify-center text-xs font-semibold shrink-0">
               2
             </div>
@@ -273,10 +277,14 @@ export function LoyaltyRuleStep1View() {
                 How They Earn
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 3 */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(3))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100 hover:bg-stone-100 transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-stone-200 text-stone-600 flex items-center justify-center text-xs font-semibold shrink-0">
               3
             </div>
@@ -288,10 +296,14 @@ export function LoyaltyRuleStep1View() {
                 Orders Count
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 4 */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(4))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100 hover:bg-stone-100 transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-stone-200 text-stone-600 flex items-center justify-center text-xs font-semibold shrink-0">
               4
             </div>
@@ -303,10 +315,14 @@ export function LoyaltyRuleStep1View() {
                 Thresholds
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 5 */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(5))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100 hover:bg-stone-100 transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-stone-200 text-stone-600 flex items-center justify-center text-xs font-semibold shrink-0">
               5
             </div>
@@ -318,10 +334,14 @@ export function LoyaltyRuleStep1View() {
                 Dates &amp; Caps
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 6 */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(6))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-stone-400 bg-stone-50 border border-stone-100 hover:bg-stone-100 transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-stone-200 text-stone-600 flex items-center justify-center text-xs font-semibold shrink-0">
               6
             </div>
@@ -333,7 +353,7 @@ export function LoyaltyRuleStep1View() {
                 Check &amp; Launch
               </span>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -936,7 +956,7 @@ export function LoyaltyRuleStep1View() {
                 disabled={isSaving}
                 className="px-4 py-2 rounded-lg bg-white border border-stone-200/80 text-stone-800 shadow-xs hover:bg-stone-50 text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : "Save for Later"}
+                {isSaving ? "Saving..." : "Save as Draft"}
               </button>
               <button
                 type="button"

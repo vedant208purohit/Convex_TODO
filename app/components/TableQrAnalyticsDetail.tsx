@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { DynamicQrCode } from "./DynamicQrCode";
 import { formatCurrencyAmount, getCurrencyForCountry } from "@/lib/constants/countries";
+import { getCanonicalStorefrontUrl } from "../../lib/storefrontUrl";
 
 interface TableItem {
   id: string;
@@ -633,7 +634,15 @@ export function TableQrAnalyticsDetail({
                     ? table.qrUrl
                     : table.qrUrl
                       ? `${table.qrUrl}${table.qrUrl.includes("?") ? "&" : "?"}store=${encodeURIComponent(storeSlug)}`
-                      : `${process.env.NEXT_PUBLIC_DIGITAL_STORE_BASE_URL || "https://dev-pos-user.get-prest.com/store"}?store=${encodeURIComponent(storeSlug)}&qr_id=${table.qrId || table.id}&type=DineIn&qr_name=${encodeURIComponent(table.name)}`
+                      : getCanonicalStorefrontUrl({
+                          slug: storeSlug,
+                          path: "/store",
+                          params: {
+                            qr_id: table.qrId || table.id,
+                            type: "DineIn",
+                            qr_name: table.name,
+                          },
+                        })
                 }
                 size={80}
               />

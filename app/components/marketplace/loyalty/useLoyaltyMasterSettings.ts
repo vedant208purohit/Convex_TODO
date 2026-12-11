@@ -72,7 +72,9 @@ export function useLoyaltyMasterSettings(
       takeaway: s?.channels?.takeaway !== false,
       delivery: s?.channels?.delivery !== false,
     };
-    const allowWithGiftCards = Boolean(s?.allowWithGiftCards ?? false);
+    const allowWithGiftCards = Boolean(
+      s?.conditions?.allowWithGiftCards ?? s?.allowWithGiftCards ?? true,
+    );
     const isConfigured = Boolean(savedData?.isConfigured);
     const isSetupMissing = Boolean(
       savedData &&

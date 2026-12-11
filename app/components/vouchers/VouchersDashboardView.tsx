@@ -1107,19 +1107,35 @@ export function VouchersDashboardView() {
                           No voucher activity recorded yet.
                         </div>
                       ) : (
-                        recentActivityLogs.map((log) => {
+                        recentActivityLogs.map((log: any) => {
                           const { label, icon } = formatActivityAction(log.action);
-                          const actor = log.actorName || log.actorUserId || "System";
+                          const actor =
+                            log.resolvedActorName ||
+                            (!log.actorName?.startsWith("user_") ? log.actorName : null) ||
+                            "Store Staff";
+                          const txType = log.resolvedTransactionType || label;
+                          const offerName = log.resolvedOfferName || log.metadata?.offerName || log.entityId;
+                          const txStatus = log.resolvedStatus || "Completed";
+                          const refId = log.resolvedReferenceId || log.entityId;
+                          const channelOrBranch = log.resolvedChannelOrBranch;
                           const metaAmount =
-                            typeof log.metadata?.purchaseAmount === "number"
-                              ? log.metadata.purchaseAmount
-                              : typeof log.metadata?.redeemedAmount === "number"
-                                ? log.metadata.redeemedAmount
-                                : typeof log.metadata?.amount === "number"
-                                  ? log.metadata.amount
-                                  : typeof log.metadata?.remainingBalance === "number"
-                                    ? log.metadata.remainingBalance
+                            typeof log.resolvedAmount === "number"
+                              ? log.resolvedAmount
+                              : typeof log.metadata?.purchaseAmount === "number"
+                                ? log.metadata.purchaseAmount
+                                : typeof log.metadata?.redeemedAmount === "number"
+                                  ? log.metadata.redeemedAmount
+                                  : typeof log.metadata?.amount === "number"
+                                    ? log.metadata.amount
                                     : null;
+                          const statusBadgeClass =
+                            txStatus === "Reversed"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : txStatus === "Failed"
+                                ? "bg-rose-50 text-rose-800 border-rose-200"
+                                : txStatus === "Pending"
+                                  ? "bg-stone-100 text-stone-700 border-stone-200"
+                                  : "bg-emerald-50 text-emerald-800 border-emerald-200";
                           return (
                             <div
                               key={log._id}
@@ -1131,13 +1147,17 @@ export function VouchersDashboardView() {
                                 </div>
                                 <div className="flex flex-col min-w-0">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-xs font-semibold text-[#0c0a09] truncate">{actor}</span>
+                                    <span className="text-xs font-semibold text-[#0c0a09] truncate">{offerName}</span>
                                     <span className="px-1.5 py-0.5 rounded text-[10px] bg-white border border-[#e7e5e4] text-[#5e5e5e] font-medium">
-                                      {label}
+                                      {txType}
+                                    </span>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] border font-semibold ${statusBadgeClass}`}>
+                                      {txStatus}
                                     </span>
                                   </div>
                                   <span className="text-[11px] text-[#5e5e5e] truncate">
-                                    {log.metadata?.offerName || log.entityId} • {formatDateTime(log.timestamp)}
+                                    {actor} • Ref: <span className="font-mono">{refId}</span>
+                                    {channelOrBranch ? ` • ${channelOrBranch}` : ""} • {formatDateTime(log.timestamp)}
                                   </span>
                                 </div>
                               </div>
@@ -1688,9 +1708,15 @@ export function VouchersDashboardView() {
                         No activity logs found.
                       </div>
                     ) : (
-                      allActivityLogs.map((log) => {
+                      allActivityLogs.map((log: any) => {
                         const { label, icon } = formatActivityAction(log.action);
-                        const actor = log.actorName || log.actorUserId || "System";
+                        const actor = log.resolvedActorName || "Store Staff";
+                        const txType = log.resolvedTransactionType || label;
+                        const offerName = log.resolvedOfferName || log.metadata?.offerName || log.entityId;
+                        const txStatus = log.resolvedStatus || "Completed";
+                        const refId = log.resolvedReferenceId || log.entityId;
+                        const channelOrBranch = log.resolvedChannelOrBranch;
+                        const metaAmount = typeof log.resolvedAmount === "number" ? log.resolvedAmount : null;
                         return (
                           <div
                             key={log._id}
@@ -1702,16 +1728,25 @@ export function VouchersDashboardView() {
                               </div>
                               <div className="flex flex-col min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs font-semibold text-[#0c0a09]">{actor}</span>
+                                  <span className="text-xs font-semibold text-[#0c0a09]">{offerName}</span>
                                   <span className="px-1.5 py-0.5 rounded text-[10px] bg-white border border-[#e7e5e4] text-[#5e5e5e] font-medium">
-                                    {label}
+                                    {txType}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                                    {txStatus}
                                   </span>
                                 </div>
                                 <span className="text-[11px] text-[#5e5e5e] truncate">
-                                  {log.entityType} • {log.entityId} • {formatDateTime(log.timestamp)}
+                                  {actor} • Ref: <span className="font-mono">{refId}</span>
+                                  {channelOrBranch ? ` • ${channelOrBranch}` : ""} • {formatDateTime(log.timestamp)}
                                 </span>
                               </div>
                             </div>
+                            {metaAmount !== null && (
+                              <span className="font-mono text-xs font-bold text-[#0c0a09] shrink-0">
+                                {formatMoney(metaAmount)}
+                              </span>
+                            )}
                           </div>
                         );
                       })

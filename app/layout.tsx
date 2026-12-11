@@ -1,9 +1,51 @@
+import type { Metadata } from "next";
+import { Inter, EB_Garamond } from "next/font/google";
 import "./globals.css";
 import AppProviders from "./AppProviders";
+import DeferredIconFont from "./components/DeferredIconFont";
 
-export const metadata = {
-  title: "Store POS Application",
-  description: "Store POS with Clerk authentication",
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
+const ebGaramond = EB_Garamond({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  style: ["normal", "italic"],
+  variable: "--font-eb-garamond",
+  display: "swap",
+});
+
+const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "https://dev-default.get-prest.com";
+
+export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: "PREST POS — Restaurant Store Application",
+    template: "%s | PREST POS",
+  },
+  description:
+    "PREST POS is a cloud restaurant point-of-sale, kitchen display, order management, and store operations platform.",
+  openGraph: {
+    type: "website",
+    title: "PREST POS — Restaurant Store Application",
+    description:
+      "Sign in to access your restaurant workspace, POS tools, kitchen display, and store operations.",
+    siteName: "PREST POS",
+  },
+  twitter: {
+    card: "summary",
+    title: "PREST POS — Restaurant Store Application",
+    description:
+      "Sign in to access your restaurant workspace, POS tools, kitchen display, and store operations.",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function RootLayout({
@@ -12,20 +54,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700&display=swap"
-        />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
-        />
-      </head>
+    <html
+      lang="en"
+      className={`${inter.variable} ${ebGaramond.variable}`}
+      suppressHydrationWarning
+    >
       <body suppressHydrationWarning className="font-sans antialiased text-[#1c1b1b] bg-[#fdf8f7]">
+        <DeferredIconFont />
         <AppProviders>{children}</AppProviders>
       </body>
     </html>

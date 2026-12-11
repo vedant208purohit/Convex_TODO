@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { useQuery } from "convex/react";
+import { SalesChannelCard } from "./SalesChannelCard";
 import { api } from "../../../convex/_generated/api";
 import {
   formatPriceWithSymbol,
@@ -10,6 +11,7 @@ import {
   formatStoreTime,
   getTimezoneForCountry,
   getCurrencyForCountry,
+  formatCurrencyAmount,
 } from "../../../lib/constants/countries";
 import { DateRange, ChevronRightIcon } from "./ReportHeader";
 import {
@@ -1165,40 +1167,12 @@ export function SalesReportView({
           </div>
         </div>
 
-        {/* Right 4 Cols: Total Discounts (Coming Soon) */}
-        <div className="lg:col-span-4 bg-white border border-[#e7e5e4] rounded-xl p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <span className="text-[11px] uppercase tracking-wider text-[#5e5e5e] font-semibold">
-                Total Discounts
-              </span>
-              <span className="material-symbols-outlined text-[18px] text-[#78716c]">
-                sell
-              </span>
-            </div>
-
-            <div className="pt-8 pb-6">
-              <h2
-                className="text-2xl sm:text-3xl font-normal text-[#0c0a09] leading-tight"
-                style={{ fontFamily: "'EB Garamond', Georgia, serif" }}
-              >
-                Coming Soon
-              </h2>
-              <p className="text-xs text-[#78716c] mt-1.5">
-                Discount tracking integration in progress
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-[#e7e5e4] flex items-center justify-between">
-            <div className="flex items-center gap-1.5 bg-[#fdf8f7] border border-[#e7e5e4] rounded-full px-2.5 py-1 w-fit">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#78716c] shrink-0"></span>
-              <span className="text-[11px] text-[#5e5e5e] font-medium whitespace-nowrap">
-                Telemetry coming soon
-              </span>
-            </div>
-          </div>
-        </div>
+        {/* Right 4 Cols: Sales by channel (POS, QR, online store, delivery platforms) */}
+        <SalesChannelCard
+          orders={orders}
+          loading={loading}
+          formatMoney={(minor) => `${currencySymbol}${formatCurrencyAmount(minor / 100, countryCode)}`}
+        />
       </section>
 
       {/* Daily Ledger Settlement Table Panel (Matching Customer Report Table Styling) */}

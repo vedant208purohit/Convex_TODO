@@ -700,7 +700,7 @@ export function LoyaltyDashboardView({
             className="h-9 px-4 bg-white text-[#0c0a09] border border-[#e7e5e4] rounded-lg text-xs sm:text-sm font-semibold shadow-2xs hover:bg-[#faf2ee] transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <span className="material-symbols-outlined text-[16px] text-[#7a716b]">tune</span>
-            <span>{activeProgramTab === "burning" ? "Redemption Rules" : "Loyalty Settings"}</span>
+            <span>Loyalty Settings</span>
           </button>
           {activeProgramTab === "burning" ? (
             <button

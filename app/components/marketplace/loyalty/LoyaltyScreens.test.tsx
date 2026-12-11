@@ -278,10 +278,10 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("10 Points = ₹1.00");
     });
 
-    it("renders navigation buttons: Cancel, Save for Later, and Continue", () => {
+    it("renders navigation buttons: Cancel, Save as Draft, and Continue", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep1View />);
       expect(html).toContain("Cancel");
-      expect(html).toContain("Save for Later");
+      expect(html).toContain("Save as Draft");
       expect(html).toContain("Continue to How Customers Earn");
     });
   });
@@ -447,10 +447,10 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("Rewarding Dine-in Guests");
     });
 
-    it("renders navigation buttons: Go Back, Save for Later, and Continue to Conditions", () => {
+    it("renders navigation buttons: Go Back, Save as Draft, and Continue to Conditions", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep3View />);
       expect(html).toContain("Go Back");
-      expect(html).toContain("Save for Later");
+      expect(html).toContain("Save as Draft");
       expect(html).toContain("Continue to Conditions");
     });
 
@@ -527,10 +527,10 @@ describe("Loyalty & Rewards Screens Suite", () => {
       );
     });
 
-    it("renders navigation buttons: Go Back, Save for Later, and Continue to Dates & Limits", () => {
+    it("renders navigation buttons: Go Back, Save as Draft, and Continue to Dates & Limits", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep4View />);
       expect(html).toContain("Go Back");
-      expect(html).toContain("Save for Later");
+      expect(html).toContain("Save as Draft");
       expect(html).toContain("Continue to Dates &amp; Limits");
     });
 
@@ -610,10 +610,10 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("₹1,000 minimum bill");
     });
 
-    it("renders navigation buttons: Go Back, Save for Later, and Continue to Check & Start", () => {
+    it("renders navigation buttons: Go Back, Save as Draft, and Continue to Check & Start", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep5View />);
       expect(html).toContain("Go Back");
-      expect(html).toContain("Save for Later");
+      expect(html).toContain("Save as Draft");
       expect(html).toContain("Continue to Check &amp; Start");
     });
 
@@ -689,10 +689,10 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(html).toContain("100% READY");
     });
 
-    it("renders navigation buttons: Go Back, Save for Later, and Schedule for Later", () => {
+    it("renders navigation buttons: Go Back, Save as Draft, and Schedule for Later", () => {
       const html = renderToStaticMarkup(<LoyaltyRuleStep6View />);
       expect(html).toContain("Go Back");
-      expect(html).toContain("Save for Later");
+      expect(html).toContain("Save as Draft");
       expect(html).toContain("Publish");
     });
 
@@ -1301,7 +1301,7 @@ describe("Loyalty & Rewards Screens Suite", () => {
       expect(burningHtml).toContain("Redemption Share by Category");
       expect(burningHtml).toContain("Recent Redemptions");
       expect(burningHtml).toContain("Burn Rate Ratio");
-      expect(burningHtml).toContain("Redemption Rules");
+      expect(burningHtml).toContain("Loyalty Settings");
       expect(burningHtml).toContain("Create New Reward");
       expect(burningHtml).toContain("No Burning Rewards Created Yet");
     });

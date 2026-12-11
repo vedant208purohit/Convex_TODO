@@ -39,9 +39,8 @@ export function LoyaltyDetailDrawer({
       setIsSubmitting(true);
       if (onInstall) {
         await onInstall();
+        return;
       }
-      // Navigate to Screen 3 (Activation)
-      router.push("/marketplace/loyalty/activation");
     } catch (err) {
       console.error("Installation failed:", err);
     } finally {
@@ -104,9 +103,9 @@ export function LoyaltyDetailDrawer({
                   Reward Diners, Drive Repeat Reservations
                 </h3>
                 <p className="text-xs sm:text-sm text-stone-600 mt-1 leading-relaxed">
-                  Build customer loyalty by giving points on restaurant orders. Customers can check
-                  their points, earn extra points on special days and use points when paying their
-                  bills.
+                  Build customer loyalty by giving points on restaurant orders.
+                  Customers can check their points, earn extra points on special
+                  days and use points when paying their bills.
                 </p>
               </div>
 
@@ -142,7 +141,9 @@ export function LoyaltyDetailDrawer({
               <span className="text-[11px] font-bold text-stone-500 uppercase tracking-wider">
                 What You Get
               </span>
-              <span className="text-xs text-stone-500">8 Built-in Features</span>
+              <span className="text-xs text-stone-500">
+                8 Built-in Features
+              </span>
             </div>
 
             {/* Feature Cards Grid (2-column layout) */}
@@ -151,13 +152,18 @@ export function LoyaltyDetailDrawer({
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
                   <span className="material-symbols-outlined text-[18px]">
-                    {currencyInfo.code === "INR" ? "currency_rupee" : "payments"}
+                    {currencyInfo.code === "INR"
+                      ? "currency_rupee"
+                      : "payments"}
                   </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">Points on Orders</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    Points on Orders
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Set points diners receive based on order total (e.g. {currencySymbol}100 = 10 pts).
+                    Set points diners receive based on order total (e.g.{" "}
+                    {currencySymbol}100 = 10 pts).
                   </span>
                 </div>
               </div>
@@ -165,12 +171,17 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 2 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">military_tech</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    military_tech
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">First Order Bonus</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    First Order Bonus
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Give new customers extra bonus points on their first order automatically.
+                    Give new customers extra bonus points on their first order
+                    automatically.
                   </span>
                 </div>
               </div>
@@ -178,12 +189,17 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 3 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">cake</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    cake
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">Birthday Bonus</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    Birthday Bonus
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Award celebration points 3 days before guest registered birthday.
+                    Award celebration points 3 days before guest registered
+                    birthday.
                   </span>
                 </div>
               </div>
@@ -191,12 +207,17 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 4 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">event_repeat</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    event_repeat
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">Special Day Points</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    Special Day Points
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Configure 2x double point multipliers on slower midweek shifts.
+                    Configure 2x double point multipliers on slower midweek
+                    shifts.
                   </span>
                 </div>
               </div>
@@ -204,12 +225,17 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 5 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">receipt_long</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    receipt_long
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">Use Points on Bills</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    Use Points on Bills
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Redeem accumulated points directly for instantaneous checkout discounts.
+                    Redeem accumulated points directly for instantaneous
+                    checkout discounts.
                   </span>
                 </div>
               </div>
@@ -217,12 +243,17 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 6 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">hourglass_bottom</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    hourglass_bottom
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">Points Expiry</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    Points Expiry
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Set validity periods (e.g. 90 days rolling) and automated alert nudges.
+                    Set validity periods (e.g. 90 days rolling) and automated
+                    alert nudges.
                   </span>
                 </div>
               </div>
@@ -230,12 +261,17 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 7 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">chat</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    chat
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">Customer Alerts</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    Customer Alerts
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Notify diners via SMS &amp; WhatsApp when points credit or redeem.
+                    Notify diners via SMS &amp; WhatsApp when points credit or
+                    redeem.
                   </span>
                 </div>
               </div>
@@ -243,12 +279,17 @@ export function LoyaltyDetailDrawer({
               {/* Benefit 8 */}
               <div className="p-3.5 rounded-xl bg-[#eff4ff]/60 border border-blue-50/80 shadow-xs flex gap-3 items-start hover:bg-[#e5eeff]/80 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-stone-900 shadow-xs flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">qr_code_2</span>
+                  <span className="material-symbols-outlined text-[18px]">
+                    qr_code_2
+                  </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-stone-900">Customer Points Page</span>
+                  <span className="text-xs font-semibold text-stone-900">
+                    Customer Points Page
+                  </span>
                   <span className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
-                    Mobile view for diners to check points balances &amp; earn offers on QR menus.
+                    Mobile view for diners to check points balances &amp; earn
+                    offers on QR menus.
                   </span>
                 </div>
               </div>
@@ -285,18 +326,23 @@ export function LoyaltyDetailDrawer({
           {/* Section: BEFORE YOU START (Callout Note) */}
           <div className="rounded-xl bg-[#eff4ff]/70 p-4 border border-blue-100 shadow-xs flex gap-3.5 items-start">
             <div className="w-8 h-8 rounded-lg bg-blue-100/80 flex items-center justify-center text-blue-900 flex-shrink-0 mt-0.5">
-              <span className="material-symbols-outlined text-[20px]">info</span>
+              <span className="material-symbols-outlined text-[20px]">
+                info
+              </span>
             </div>
             <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-xs font-bold text-stone-900">Before You Start</span>
+              <span className="text-xs font-bold text-stone-900">
+                Before You Start
+              </span>
               <ul className="text-xs text-stone-600 flex flex-col gap-1 list-disc pl-4 leading-relaxed">
                 <li>
-                  After installing, you can configure your rewards name, points value, earning rules,
-                  and redemption ratios in <strong className="text-stone-900">Loyalty Settings</strong>.
+                  After installing, you can configure your rewards name, points
+                  value, earning rules, and redemption ratios in{" "}
+                  <strong className="text-stone-900">Loyalty Settings</strong>.
                 </li>
                 <li>
-                  Your existing restaurant menu, pricing tiers, and active captain ordering processes
-                  will remain completely unchanged.
+                  Your existing restaurant menu, pricing tiers, and active
+                  captain ordering processes will remain completely unchanged.
                 </li>
               </ul>
             </div>
@@ -324,7 +370,9 @@ export function LoyaltyDetailDrawer({
                   }}
                   className="h-10 px-4 rounded-lg bg-[#eff4ff] hover:bg-blue-100 text-[#0b1c30] text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-[16px]">tune</span>
+                  <span className="material-symbols-outlined text-[16px]">
+                    tune
+                  </span>
                   <span>Program Settings</span>
                 </button>
                 <button
@@ -335,7 +383,9 @@ export function LoyaltyDetailDrawer({
                   }}
                   className="h-10 px-5 rounded-lg bg-black text-white hover:bg-stone-800 text-xs sm:text-sm font-semibold shadow-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-[16px]">dashboard</span>
+                  <span className="material-symbols-outlined text-[16px]">
+                    dashboard
+                  </span>
                   <span>Open Dashboard</span>
                 </button>
               </div>
@@ -355,7 +405,9 @@ export function LoyaltyDetailDrawer({
                   </>
                 ) : (
                   <>
-                    <span className="material-symbols-outlined text-[18px]">verified</span>
+                    <span className="material-symbols-outlined text-[18px]">
+                      verified
+                    </span>
                     <span>Purchase &amp; Install Add-on</span>
                   </>
                 )}
@@ -363,7 +415,9 @@ export function LoyaltyDetailDrawer({
             )}
           </div>
           <div className="flex items-center justify-center gap-1.5 text-center">
-            <span className="material-symbols-outlined text-[14px] text-emerald-600">lock</span>
+            <span className="material-symbols-outlined text-[14px] text-emerald-600">
+              lock
+            </span>
             <span className="text-[11px] text-stone-500 font-sans">
               No external accounts required. Managed directly in PREST POS.
             </span>
@@ -373,4 +427,3 @@ export function LoyaltyDetailDrawer({
     </div>
   );
 }
-

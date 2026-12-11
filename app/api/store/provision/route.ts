@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { getRequestAuth, getRequestUserProfile } from "@/lib/clerkRequestAuth";
 import { ConvexHttpClient } from "convex/browser";
 import { exec, execFileSync } from "child_process";
 import os from "os";
@@ -84,12 +84,13 @@ async function generateHmacSha256(secret: string, message: string): Promise<stri
 
 export async function POST(req: Request) {
   try {
-    const { userId } = await auth();
-    const user = await currentUser();
-
-    if (!userId) {
+    // Web sends the Clerk session cookie; the mobile app sends a Bearer token.
+    const requestAuth = await getRequestAuth(req);
+    if (!requestAuth) {
       return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
     }
+    const { userId } = requestAuth;
+    const user = await getRequestUserProfile(requestAuth);
 
     const managementToken =
       process.env.CONVEX_MANAGEMENT_TOKEN || process.env.CONVEX_MANAGEMENT_API_KEY;

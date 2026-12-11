@@ -1,5 +1,14 @@
-"use client";
+import type { Metadata } from "next";
+import Link from "next/link";
 import { SignIn } from "@clerk/nextjs";
+
+export const metadata: Metadata = {
+  title: "Restaurant User Login",
+  description: "Sign in to access your PREST restaurant workspace and POS tools.",
+  alternates: {
+    canonical: "/sign-in",
+  },
+};
 
 export default function SignInPage() {
   return (
@@ -62,12 +71,12 @@ export default function SignInPage() {
         <div className="mt-4 text-center">
           <p className="text-sm text-slate-400">
             Don&apos;t have an account?{" "}
-            <a
+            <Link
               href="/sign-up"
               className="text-indigo-400 hover:text-indigo-300 font-semibold underline underline-offset-2 transition-colors"
             >
               Sign up
-            </a>
+            </Link>
           </p>
         </div>
 

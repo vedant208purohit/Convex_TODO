@@ -48,6 +48,16 @@ import {
   CashierOrderConfirmationView,
   hasConfirmedVoucherRedemption,
 } from "./CashierOrderConfirmationView";
+import {
+  CashierAggregatorDetails,
+  CashierDeliveryDetails,
+  describeDeliveryQuote,
+} from "./CashierDeliveryPanels";
+import {
+  computeDeliveryCharge,
+  distanceBetween,
+  getEnabledAggregatorPlatforms,
+} from "../../convex/orderChannels";
 
 // ==========================================
 // DYNAMIC DIETARY MARK RENDERER
@@ -101,7 +111,10 @@ interface CartTab {
   id: string;
   label: string;
   items: CartItem[];
-  orderType: "DineIn" | "TakeAway" | "Delivery" | "Scheduled";
+  orderType: "DineIn" | "TakeAway" | "Delivery" | "Scheduled" | "Aggregator";
+  aggregatorPlatformKey?: string;
+  aggregatorOrderId?: string;
+  deliveryMapLocation?: string;
   isTableRequired?: boolean;
   tableId?: string;
   tableName?: string;
@@ -131,6 +144,8 @@ interface CartTab {
     city: string;
     zipCode: string;
     label?: string;
+    latitude?: number;
+    longitude?: number;
   };
   appliedVoucher?: AppliedVoucherState | null;
 }
@@ -259,6 +274,11 @@ function CashierPosContent() {
   const isTakeAwayActive = Boolean(activeOrg?.isTakeAway ?? true);
   const isDeliveryActive = Boolean(activeOrg?.isDelivery);
   const isScheduledPickupActive = Boolean(activeOrg?.scheduledPickup);
+  const enabledAggregatorPlatforms = useMemo(
+    () => getEnabledAggregatorPlatforms(activeOrg?.aggregatorSettings),
+    [activeOrg?.aggregatorSettings],
+  );
+  const isAggregatorActive = enabledAggregatorPlatforms.length > 0;
   const isTableTabAllowed = isDineInActive && showTableTabInCashier;
 
   // 5. Mutations & Imperative Client
@@ -878,8 +898,8 @@ function CashierPosContent() {
         taxExclusivePaise: 0,
         taxInclusivePaise: 0,
         totalTaxPaise: 0,
-        deliveryFeePaise: activeCart?.orderType === "Delivery" ? 5800 : 0,
-        totalPayablePaise: activeCart?.orderType === "Delivery" ? 5800 : 0,
+        deliveryFeePaise: 0,
+        totalPayablePaise: 0,
         componentBreakdown: [] as Array<{
           name: string;
           rate: number;
@@ -1155,7 +1175,13 @@ function CashierPosContent() {
       }
     }
 
-    const deliveryFeePaise = activeCart.orderType === "Delivery" ? 5800 : 0;
+    const deliveryFeePaise =
+      activeCart.orderType === "Delivery"
+        ? computeDeliveryCharge(activeOrg?.deliveryChargeSettings, {
+            subTotal: subtotalPaise,
+            distanceKm: distanceBetween(activeOrg, activeCart.deliveryAddress),
+          }).amount
+        : 0;
     // For inclusive taxes: subtotalPaise already includes tax, so payable is subtotal + deliveryFee
     // For exclusive taxes: taxExclusivePaise is added on top of subtotal
     const totalPayablePaise =
@@ -1173,7 +1199,20 @@ function CashierPosContent() {
       isTaxExempt: subtotalPaise > 0 && totalTaxPaise === 0,
       currencySymbol,
     };
-  }, [activeCart, storeTaxSettings, taxGroups, taxComponents, allCatalogItems]);
+  }, [activeCart, storeTaxSettings, taxGroups, taxComponents, allCatalogItems, activeOrg]);
+
+  // Delivery fee explanation for the cashier (same rule the server applies)
+  const deliveryFeeDescription = useMemo(() => {
+    if (!activeCart || activeCart.orderType !== "Delivery") return "";
+    const distanceKm = distanceBetween(activeOrg, activeCart.deliveryAddress);
+    return describeDeliveryQuote(
+      computeDeliveryCharge(activeOrg?.deliveryChargeSettings, {
+        subTotal: taxCalculation.subtotalPaise,
+        distanceKm,
+      }),
+      distanceKm,
+    );
+  }, [activeCart, activeOrg, taxCalculation.subtotalPaise]);
 
   // Backward-compatible calculation variables
   const cartSubtotalPaise = taxCalculation.subtotalPaise;
@@ -1206,6 +1245,15 @@ function CashierPosContent() {
     cashierLoyaltySelection,
   ]);
 
+  const preQueryVoucherDiscountPaise = activeCart?.appliedVoucher
+    ? Math.min(
+        activeCart.appliedVoucher.amountPaise,
+        Math.max(0, taxCalculation.totalPayablePaise - preQueryDiscountPaise),
+      )
+    : 0;
+  const totalPreQueryDiscountPaise =
+    preQueryDiscountPaise + preQueryVoucherDiscountPaise;
+
   const rawLoyaltyCheckoutDetails = useQuery(
     api.loyalty.getMemberLoyaltyCheckoutDetails,
     activeOrg && hasCustomerPhone && cartSubtotalPaise > 0
@@ -1215,11 +1263,19 @@ function CashierPosContent() {
           subtotalPaise: cartSubtotalPaise,
           orderType: activeCart?.orderType,
           channel: "cashier",
-          billTotalPaise: Math.max(0, taxCalculation.totalPayablePaise - preQueryDiscountPaise),
-          discountAmountPaise: preQueryDiscountPaise > 0 ? preQueryDiscountPaise : undefined,
+          billTotalPaise: Math.max(
+            0,
+            taxCalculation.totalPayablePaise - totalPreQueryDiscountPaise,
+          ),
+          discountAmountPaise:
+            totalPreQueryDiscountPaise > 0
+              ? totalPreQueryDiscountPaise
+              : undefined,
           taxPaise: taxCalculation.taxExclusivePaise,
           hasDiscountApplied:
-            redeemedLoyaltyPoints > 0 || cashierLoyaltySelection.mode !== "none",
+            redeemedLoyaltyPoints > 0 ||
+            cashierLoyaltySelection.mode !== "none" ||
+            preQueryVoucherDiscountPaise > 0,
           cartItems: (activeCart?.items || []).map((ci) => {
             const addOnTotal = (ci.customizations || []).reduce(
               (acc: number, c: any) => acc + (c.price || 0),
@@ -2457,8 +2513,27 @@ function CashierPosContent() {
         return;
       }
 
+      const isAggregatorOrder = activeCart.orderType === "Aggregator";
+      const aggregatorPlatform = isAggregatorOrder
+        ? enabledAggregatorPlatforms.find((p) => p.key === activeCart.aggregatorPlatformKey)
+        : undefined;
+      if (isAggregatorOrder) {
+        if (!aggregatorPlatform) {
+          showToast("Choose the delivery platform for this order.");
+          return;
+        }
+        if (!activeCart.aggregatorOrderId?.trim()) {
+          showToast(`Enter the ${aggregatorPlatform.name} order ID.`);
+          return;
+        }
+      }
+      if (activeCart.orderType === "Delivery" && !activeCart.deliveryAddress?.addressLine1?.trim()) {
+        showToast("Enter the customer's delivery address.");
+        return;
+      }
+
       const lowerMode = selectedPaymentMode.toLowerCase();
-      if (!isPostpaidOrder && !isVoucherFullyCovering && remainingPayablePaise > 0) {
+      if (!isPostpaidOrder && !isAggregatorOrder && !isVoucherFullyCovering && remainingPayablePaise > 0) {
         if (lowerMode.includes("cash")) {
           const cashStr =
             tenderCashGiven.trim() || (remainingPayablePaise / 100).toFixed(2);
@@ -2548,13 +2623,8 @@ function CashierPosContent() {
           : `${firstName} ${lastName}`);
 
       let resolvedNotes = activeCart.specialNotes || "";
-      if (activeCart.orderType === "Delivery") {
-        if (activeCart.deliveryInstructions) {
-          resolvedNotes = resolvedNotes
-            ? `[Delivery Note: ${activeCart.deliveryInstructions}] ${resolvedNotes}`
-            : `[Delivery Note: ${activeCart.deliveryInstructions}]`;
-        }
-      } else if (activeCart.orderType === "Scheduled") {
+      // Rider instructions are stored on the order (deliveryInstructions), not in kitchen notes.
+      if (activeCart.orderType === "Scheduled") {
         const sDate = activeCart.scheduledDate || "Today";
         const sTime = activeCart.scheduledTime || "Standard Slot";
         resolvedNotes = resolvedNotes
@@ -2579,7 +2649,9 @@ function CashierPosContent() {
       const resolvedOrderType =
         activeCart.orderType === "Scheduled"
           ? "ScheduledPickup"
-          : activeCart.orderType;
+          : activeCart.orderType === "Aggregator"
+            ? "Delivery"
+            : activeCart.orderType;
 
       // Build full international phone number with dynamic country dial code
       // Auto-generate unique non-repeating 10-digit series starting with 90 if customer phone is not provided
@@ -2631,25 +2703,41 @@ function CashierPosContent() {
           resolvedOrderType === "ScheduledPickup"
             ? activeCart.scheduledTime || undefined
             : undefined,
-        deliveryCharge: activeCart.orderType === "Delivery" ? 5800 : undefined,
+        deliveryCharge:
+          activeCart.orderType === "Delivery" ? taxCalculation.deliveryFeePaise : undefined,
         deliveryAddress:
-          activeCart.orderType === "Delivery"
-            ? activeCart.deliveryAddress || {
-                addressLine1: "",
-                landmark: "",
-                city: activeOrg?.city || "",
-                zipCode: "",
-                addressType: "Home",
+          activeCart.orderType === "Delivery" && activeCart.deliveryAddress
+            ? {
+                addressLine1: activeCart.deliveryAddress.addressLine1.trim(),
+                landmark: activeCart.deliveryAddress.landmark?.trim() || undefined,
+                city: activeCart.deliveryAddress.city?.trim() || activeOrg?.city || undefined,
+                zipCode: activeCart.deliveryAddress.zipCode?.trim() || undefined,
+                addressType: activeCart.deliveryAddress.label || "Home",
+                latitude: activeCart.deliveryAddress.latitude,
+                longitude: activeCart.deliveryAddress.longitude,
               }
             : undefined,
+        deliveryInstructions:
+          activeCart.orderType === "Delivery"
+            ? activeCart.deliveryInstructions?.trim() || undefined
+            : undefined,
+        aggregator: aggregatorPlatform
+          ? {
+              platformKey: aggregatorPlatform.key,
+              externalOrderId: activeCart.aggregatorOrderId!.trim(),
+            }
+          : undefined,
         specialNotes: resolvedNotes || undefined,
         orderSource: "Prest-Cashier",
-        paymentMode: isPostpaidOrder
-          ? "Pending"
-          : isVoucherFullyCovering
-            ? "Voucher"
-            : selectedPaymentMode,
-        paymentStatus: isPostpaidOrder ? ("Pending" as const) : ("Paid" as const),
+        paymentMode: aggregatorPlatform
+          ? aggregatorPlatform.name
+          : isPostpaidOrder
+            ? "Pending"
+            : isVoucherFullyCovering
+              ? "Voucher"
+              : selectedPaymentMode,
+        paymentStatus:
+          isPostpaidOrder && !aggregatorPlatform ? ("Pending" as const) : ("Paid" as const),
         voucherReservationId: activeCart.appliedVoucher?.reservationId || undefined,
         discountAmount:
           loyaltyDiscountPaise + voucherDeductionPaise > 0
@@ -2726,11 +2814,13 @@ function CashierPosContent() {
         orderNumber: res.orderNumber,
         tokenNumber: res.tokenNumber,
         orderType: resolvedOrderType,
-        orderSource: "Prest-Cashier",
+        orderSource: aggregatorPlatform ? "Prest-Aggregator" : "Prest-Cashier",
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
         customerEmail: activeCart.customerEmail || undefined,
-        paymentMode: isPostpaidOrder
+        paymentMode: aggregatorPlatform
+          ? aggregatorPlatform.name
+          : isPostpaidOrder
           ? "Pending"
           : confirmedVoucherDeductionPaise > 0 && remainingPayablePaise === 0
             ? "Voucher"
@@ -2957,6 +3047,7 @@ function CashierPosContent() {
     showMemberNumberOnCashierCard,
     goToStep,
     handleClearCart,
+    enabledAggregatorPlatforms,
   ]);
 
   // Primary Action (Order / Next Step / Settle) triggered by F5 or UI button
@@ -4364,15 +4455,10 @@ function CashierPosContent() {
 
                     {activeCart.orderType === "Delivery" && (
                       <div className="flex justify-between text-stone-700 font-medium">
-                        <span className="flex items-center gap-1">
-                          Delivery Fee
-                          <span className="text-[10px] bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded border border-stone-200">
-                            Zone 1
-                          </span>
-                        </span>
+                        <span className="flex items-center gap-1">Delivery Fee</span>
                         <span className="text-stone-900">
                           {taxCalculation.currencySymbol}
-                          {formatCurrencyAmount(58, activeOrg?.country)}
+                          {formatCurrencyAmount(taxCalculation.deliveryFeePaise / 100, activeOrg?.country)}
                         </span>
                       </div>
                     )}
@@ -4786,7 +4872,7 @@ function CashierPosContent() {
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-700 mb-2">
                       Select Order Service Mode
                     </label>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
                       {/* Dine In (Only visible if Dine In active) */}
                       {isDineInActive && (
                         <button
@@ -4886,33 +4972,79 @@ function CashierPosContent() {
                         </span>
                       </button>
 
-                      {/* Delivery (Disabled / Coming Soon) */}
-                      <button
-                        type="button"
-                        disabled
-                        className="relative flex items-center justify-center space-x-1.5 py-3 px-3.5 rounded-xl font-medium text-xs bg-stone-100/75 border border-dashed border-stone-300 text-stone-400 cursor-not-allowed select-none opacity-75"
-                        title="Delivery service mode is coming soon"
-                      >
-                        <svg
-                          className="w-4 h-4 text-stone-400 shrink-0"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
+                      {/* Delivery (own riders or Porter) */}
+                      {isDeliveryActive && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCartTabs((prev) =>
+                              prev.map((c) =>
+                                c.id === activeCartId
+                                  ? { ...c, orderType: "Delivery" }
+                                  : c,
+                              ),
+                            )
+                          }
+                          className={`flex items-center justify-center space-x-2 py-3 px-4 rounded-xl font-medium text-xs transition cursor-pointer ${
+                            activeCart.orderType === "Delivery"
+                              ? "bg-black text-white shadow-md border-2 border-black"
+                              : "bg-white hover:bg-stone-50 border border-stone-200 text-stone-800"
+                          }`}
                         >
-                          <path
-                            d="M13 10V3L4 14h7v7l9-11h-7z"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth="2"
-                          />
-                        </svg>
-                        <span className="text-stone-500 font-medium">
-                          Delivery
-                        </span>
-                        <span className="text-[9px] font-semibold uppercase tracking-wider bg-stone-200/80 text-stone-500 px-1.5 py-0.5 rounded-full ml-1 border border-stone-300/60 shrink-0">
-                          Soon
-                        </span>
-                      </button>
+                          <svg
+                            className={`w-4 h-4 ${activeCart.orderType === "Delivery" ? "text-white stroke-[2.5]" : "text-stone-700"}`}
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path d="M13 10V3L4 14h7v7l9-11h-7z" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+                          </svg>
+                          <span className={activeCart.orderType === "Delivery" ? "text-white font-semibold" : "text-stone-800 font-medium"}>
+                            Delivery
+                          </span>
+                        </button>
+                      )}
+
+                      {/* Delivery platform order (Swiggy, Zomato, Uber Eats...) */}
+                      {isAggregatorActive && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCartTabs((prev) =>
+                              prev.map((c) =>
+                                c.id === activeCartId
+                                  ? {
+                                      ...c,
+                                      orderType: "Aggregator",
+                                      aggregatorPlatformKey:
+                                        c.aggregatorPlatformKey &&
+                                        enabledAggregatorPlatforms.some((p) => p.key === c.aggregatorPlatformKey)
+                                          ? c.aggregatorPlatformKey
+                                          : enabledAggregatorPlatforms[0]?.key,
+                                    }
+                                  : c,
+                              ),
+                            )
+                          }
+                          className={`flex items-center justify-center space-x-2 py-3 px-4 rounded-xl font-medium text-xs transition cursor-pointer ${
+                            activeCart.orderType === "Aggregator"
+                              ? "bg-black text-white shadow-md border-2 border-black"
+                              : "bg-white hover:bg-stone-50 border border-stone-200 text-stone-800"
+                          }`}
+                        >
+                          <svg
+                            className={`w-4 h-4 ${activeCart.orderType === "Aggregator" ? "text-white stroke-[2.5]" : "text-stone-700"}`}
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path d="M4 6h16M4 12h16M4 18h10" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+                          </svg>
+                          <span className={activeCart.orderType === "Aggregator" ? "text-white font-semibold" : "text-stone-800 font-medium"}>
+                            Platform order
+                          </span>
+                        </button>
+                      )}
 
                       {/* Scheduled (Only visible if scheduledPickup active) */}
                       {isScheduledPickupActive && (
@@ -5367,175 +5499,57 @@ function CashierPosContent() {
 
                   {/* STATE C: DELIVERY DETAILS CONTAINER */}
                   {activeCart.orderType === "Delivery" && (
-                    <div
-                      className="mt-6 bg-[#fdf8f7] border border-[#eadfd6] rounded-xl p-6 space-y-5"
-                      data-purpose="delivery-details-card"
-                    >
-                      {/* Delivery Details Section Title */}
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-600">
-                          Delivery Details
-                        </span>
-                        <span className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full font-medium flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Instant Dispatch Active
-                        </span>
-                      </div>
+                    <CashierDeliveryDetails
+                      address={activeCart.deliveryAddress}
+                      defaultCity={activeOrg?.city || ""}
+                      mapLocationText={activeCart.deliveryMapLocation || ""}
+                      instructions={activeCart.deliveryInstructions || ""}
+                      customerContact={
+                        activeCart.customerPhone
+                          ? `${activeCart.customerCountryCode || defaultOrgCountryCode} ${activeCart.customerPhone}`
+                          : ""
+                      }
+                      feeLabel={`${currencySymbol}${formatCurrencyAmount(taxCalculation.deliveryFeePaise / 100, activeOrg?.country)}`}
+                      feeDescription={deliveryFeeDescription}
+                      onAddressChange={(address) =>
+                        setCartTabs((prev) =>
+                          prev.map((c) => (c.id === activeCartId ? { ...c, deliveryAddress: address } : c)),
+                        )
+                      }
+                      onMapLocationTextChange={(text) =>
+                        setCartTabs((prev) =>
+                          prev.map((c) => (c.id === activeCartId ? { ...c, deliveryMapLocation: text } : c)),
+                        )
+                      }
+                      onInstructionsChange={(text) =>
+                        setCartTabs((prev) =>
+                          prev.map((c) => (c.id === activeCartId ? { ...c, deliveryInstructions: text } : c)),
+                        )
+                      }
+                    />
+                  )}
 
-                      {/* Customer Address Section */}
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <label className="text-xs font-semibold text-stone-900">
-                            Customer Delivery Address
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const newAddr = prompt(
-                                "Enter new delivery address:",
-                              );
-                              if (newAddr) {
-                                setCartTabs((prev) =>
-                                  prev.map((c) =>
-                                    c.id === activeCartId
-                                      ? {
-                                          ...c,
-                                          deliveryAddress: {
-                                            addressLine1: newAddr,
-                                            city: activeOrg?.city || "",
-                                            zipCode: "",
-                                            landmark: "",
-                                            label: "Delivery Address",
-                                          },
-                                        }
-                                      : c,
-                                  ),
-                                );
-                              }
-                            }}
-                            className="text-xs font-medium text-stone-800 hover:text-stone-950 border border-stone-300 rounded-full px-3 py-1 bg-white hover:bg-stone-50 transition shadow-2xs cursor-pointer"
-                          >
-                            + Add New Address
-                          </button>
-                        </div>
-
-                        {/* Selected Saved Address Card */}
-                        <div className="p-4 bg-white rounded-xl border-2 border-stone-900 shadow-xs flex items-start space-x-3.5">
-                          <div className="mt-0.5">
-                            <span className="w-4 h-4 rounded-full border-4 border-stone-900 bg-white flex items-center justify-center shrink-0" />
-                          </div>
-                          <div className="flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] font-bold tracking-wider uppercase bg-stone-900 text-white px-2 py-0.5 rounded">
-                                {activeCart.deliveryAddress?.label || "Home"}
-                              </span>
-                              <p className="text-xs font-semibold text-stone-950">
-                                {activeCart.deliveryAddress?.addressLine1 ||
-                                  "No delivery address selected"}
-                              </p>
-                            </div>
-                            <p className="text-xs text-stone-500 mt-1.5 flex items-center gap-2 flex-wrap">
-                              <span>
-                                <strong className="font-medium text-stone-700">
-                                  Landmark:
-                                </strong>{" "}
-                                {activeCart.deliveryAddress?.landmark || ""}
-                              </span>
-                              <span>•</span>
-                              <span>
-                                <strong className="font-medium text-stone-700">
-                                  Contact on delivery:
-                                </strong>{" "}
-                                {activeCart.customerPhone
-                                  ? `${activeCart.customerCountryCode || defaultOrgCountryCode} ${activeCart.customerPhone}`
-                                  : "Not provided"}
-                              </span>
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Operational Delivery Metrics Row (3-column cards) */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                        {/* 1. Expected Delivery */}
-                        <div className="bg-white border border-stone-200 rounded-lg p-3.5 shadow-2xs">
-                          <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider block">
-                            Expected Delivery
-                          </span>
-                          <div className="mt-1 flex items-baseline gap-1.5">
-                            <span className="font-serif text-xl font-bold text-stone-950">
-                              38 mins
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-stone-500 mt-0.5">
-                            Estimated dispatch in 18 min
-                          </p>
-                        </div>
-
-                        {/* 2. Delivery Charge */}
-                        <div className="bg-white border border-stone-200 rounded-lg p-3.5 shadow-2xs">
-                          <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider block">
-                            Delivery Charge
-                          </span>
-                          <div className="mt-1 flex items-baseline gap-1.5">
-                            <span className="font-serif text-xl font-bold text-stone-950">
-                              {currencySymbol}58.00
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-stone-500 mt-0.5">
-                            Standard zone (within 4.5 km)
-                          </p>
-                        </div>
-
-                        {/* 3. Delivery Partner / Rider */}
-                        <div className="bg-white border border-stone-200 rounded-lg p-3.5 shadow-2xs">
-                          <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider block">
-                            Delivery Partner / Rider
-                          </span>
-                          <div className="mt-1 flex items-center justify-between">
-                            <span className="font-serif text-lg font-bold text-stone-950">
-                              PORTER Express
-                            </span>
-                          </div>
-                          <div className="mt-1 flex items-center justify-between text-[11px]">
-                            <span className="bg-stone-100 text-stone-800 font-medium px-1.5 py-0.5 rounded border border-stone-200 text-[10px]">
-                              Assigned:{" "}
-                              {activeCart.deliveryRider || "Rajesh K."}
-                            </span>
-                            <span className="text-stone-400">#PTR-9942</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Delivery Instructions for Rider */}
-                      <div>
-                        <label
-                          className="block text-[11px] font-semibold uppercase tracking-wider text-stone-600 mb-1.5"
-                          htmlFor="delivery-notes"
-                        >
-                          Delivery Instructions for Rider
-                        </label>
-                        <input
-                          id="delivery-notes"
-                          type="text"
-                          className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-xs text-stone-900 focus:border-stone-950 focus:ring-1 focus:ring-stone-950 focus:outline-none transition"
-                          placeholder="Ring doorbell twice, leave at reception desk if unavailable..."
-                          value={activeCart.deliveryInstructions || ""}
-                          onChange={(e) =>
-                            setCartTabs((prev) =>
-                              prev.map((c) =>
-                                c.id === activeCartId
-                                  ? {
-                                      ...c,
-                                      deliveryInstructions: e.target.value,
-                                    }
-                                  : c,
-                              ),
-                            )
-                          }
-                        />
-                      </div>
-                    </div>
+                  {/* STATE C2: DELIVERY PLATFORM ORDER */}
+                  {activeCart.orderType === "Aggregator" && (
+                    <CashierAggregatorDetails
+                      platforms={enabledAggregatorPlatforms}
+                      platformKey={activeCart.aggregatorPlatformKey || ""}
+                      externalOrderId={activeCart.aggregatorOrderId || ""}
+                      orderTotalPaise={taxCalculation.totalPayablePaise}
+                      formatMoney={(paise) =>
+                        `${currencySymbol}${formatCurrencyAmount(paise / 100, activeOrg?.country)}`
+                      }
+                      onPlatformChange={(key) =>
+                        setCartTabs((prev) =>
+                          prev.map((c) => (c.id === activeCartId ? { ...c, aggregatorPlatformKey: key } : c)),
+                        )
+                      }
+                      onExternalOrderIdChange={(id) =>
+                        setCartTabs((prev) =>
+                          prev.map((c) => (c.id === activeCartId ? { ...c, aggregatorOrderId: id } : c)),
+                        )
+                      }
+                    />
                   )}
 
                   {/* STATE D: SCHEDULED PICKUP CONTAINER */}
@@ -5855,6 +5869,7 @@ function CashierPosContent() {
                     }
                     selection={cashierLoyaltySelection}
                     onChangeSelection={handleCashierLoyaltySelectionChange}
+                    hasAppliedVoucher={Boolean(activeCart?.appliedVoucher)}
                   />
                 )}
               </section>
@@ -6103,8 +6118,10 @@ function CashierPosContent() {
                         : activeCart.orderType === "TakeAway"
                           ? ` • Takeaway`
                           : activeCart.orderType === "Delivery"
-                            ? ` • Delivery (Porter)`
-                            : ` • Scheduled (${activeCart.scheduledDate || "Tomorrow"})`}
+                            ? ` • Delivery`
+                            : activeCart.orderType === "Aggregator"
+                              ? ` • ${enabledAggregatorPlatforms.find((p) => p.key === activeCart.aggregatorPlatformKey)?.name || "Platform"} order`
+                              : ` • Scheduled (${activeCart.scheduledDate || "Tomorrow"})`}
                     </p>
                     <p className="text-[11px] text-[#8a7e75] truncate">
                       {activeCart.orderType === "DineIn"
@@ -6114,8 +6131,10 @@ function CashierPosContent() {
                         : activeCart.orderType === "TakeAway"
                           ? `Pickup: ${activeCart.pickupLocation || "Main Counter (Front Desk)"}`
                           : activeCart.orderType === "Delivery"
-                            ? `Rider: ${activeCart.deliveryRider || "Porter Rider"}`
-                            : `Slot: ${activeCart.scheduledTime || "01:30 PM - 02:00 PM"}`}
+                            ? `To: ${activeCart.deliveryAddress?.addressLine1 || "address not entered"}`
+                            : activeCart.orderType === "Aggregator"
+                              ? `Platform ID: ${activeCart.aggregatorOrderId || "not entered"}`
+                              : `Slot: ${activeCart.scheduledTime || "01:30 PM - 02:00 PM"}`}
                     </p>
                   </div>
                 </div>
@@ -6237,10 +6256,10 @@ function CashierPosContent() {
 
                   {activeCart.orderType === "Delivery" && (
                     <div className="flex justify-between text-[#5e5e5e]">
-                      <span>Delivery Fee (Zone 1)</span>
+                      <span>Delivery Fee</span>
                       <span className="font-medium text-[#1c1b1b]">
                         {taxCalculation.currencySymbol}
-                        {formatCurrencyAmount(58, activeOrg?.country)}
+                        {formatCurrencyAmount(taxCalculation.deliveryFeePaise / 100, activeOrg?.country)}
                       </span>
                     </div>
                   )}

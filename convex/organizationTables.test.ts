@@ -355,4 +355,53 @@ describe("Organization Tables Domain Unit & Business Logic Tests", () => {
       expect(tables[0].currentOrder).toBeNull();
     });
   });
+
+  describe("Customer table assistance", () => {
+    test("Unauthenticated customer can page staff by table id", async () => {
+      const { t, asAdmin } = await setupStoreWithAdmin();
+      const tableId = await asAdmin.mutation(api.organizationTables.create, {
+        tableNumber: "A1",
+        seatingCapacity: 2,
+        placement: "Indoor",
+      });
+
+      const res = await t.mutation(api.organizationTables.requestTableAssistance, {
+        tableId,
+        tableNumber: "A1",
+        requestType: "call_server",
+      });
+      expect(res.success).toBe(true);
+      expect(res.message).toContain("Table A1");
+
+      const tableDoc = await asAdmin.query(api.organizationTables.get, { id: tableId });
+      expect(tableDoc?.isRequested).toBe(true);
+    });
+
+    test("Falls back to table number when the id is not a valid table id", async () => {
+      const { t, asAdmin } = await setupStoreWithAdmin();
+      const tableId = await asAdmin.mutation(api.organizationTables.create, {
+        tableNumber: "B7",
+        seatingCapacity: 4,
+        placement: "Outdoor",
+      });
+
+      await t.mutation(api.organizationTables.requestTableAssistance, {
+        tableId: "not-a-real-id",
+        tableNumber: "B7",
+        requestType: "request_water",
+      });
+
+      const tableDoc = await asAdmin.query(api.organizationTables.get, { id: tableId });
+      expect(tableDoc?.isRequested).toBe(true);
+    });
+
+    test("Unknown table still returns success without writing", async () => {
+      const { t } = await setupStoreWithAdmin();
+      const res = await t.mutation(api.organizationTables.requestTableAssistance, {
+        tableNumber: "ZZ",
+        requestType: "request_water",
+      });
+      expect(res.success).toBe(true);
+    });
+  });
 });

@@ -716,6 +716,7 @@ export const getBySlug = query({
 });
 
 export const list = query({
+  args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     const allOrgs = await ctx.db.query("organizations").collect();

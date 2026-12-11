@@ -6,10 +6,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 
 export type CashierLoyaltyRedemptionMode =
-  | "none"
-  | "points_offset"
-  | "burn_reward"
-  | "claimed_voucher";
+  "none" | "points_offset" | "burn_reward" | "claimed_voucher";
 
 export interface SelectedCashierLoyaltyReward {
   mode: CashierLoyaltyRedemptionMode;
@@ -41,6 +38,7 @@ interface CashierRoyalRewardsPanelProps {
   customerCountryCode?: string;
   selection: SelectedCashierLoyaltyReward;
   onChangeSelection: (next: SelectedCashierLoyaltyReward) => void;
+  hasAppliedVoucher?: boolean;
 }
 
 export function CashierRoyalRewardsPanel({
@@ -53,6 +51,7 @@ export function CashierRoyalRewardsPanel({
   customerCountryCode = "+91",
   selection,
   onChangeSelection,
+  hasAppliedVoucher = false,
 }: CashierRoyalRewardsPanelProps) {
   const convex = useConvex();
   const sendPosOtpAction = useAction(
@@ -70,7 +69,8 @@ export function CashierRoyalRewardsPanel({
   )
     ? loyaltyCheckoutDetails.claimedVouchers
     : [];
-  const hasRewardsCatalog = burnRewards.length > 0 || claimedVouchers.length > 0;
+  const hasRewardsCatalog =
+    burnRewards.length > 0 || claimedVouchers.length > 0;
 
   const [activeTab, setActiveTab] = useState<"offset" | "rewards">(() =>
     selection.mode === "burn_reward" || selection.mode === "claimed_voucher"
@@ -79,6 +79,17 @@ export function CashierRoyalRewardsPanel({
         ? "rewards"
         : "offset",
   );
+
+  const allowWithGiftCards = Boolean(
+    loyaltyCheckoutDetails?.redemption?.allowWithGiftCards ?? true,
+  );
+  const isBlockedByVoucher = Boolean(hasAppliedVoucher) && !allowWithGiftCards;
+
+  useEffect(() => {
+    if (isBlockedByVoucher && selection.mode !== "none") {
+      onChangeSelection(INITIAL_CASHIER_LOYALTY_SELECTION);
+    }
+  }, [isBlockedByVoucher, selection.mode, onChangeSelection]);
 
   useEffect(() => {
     if (
@@ -111,7 +122,10 @@ export function CashierRoyalRewardsPanel({
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
-    const timer = setTimeout(() => setOtpCooldown((c) => Math.max(0, c - 1)), 1000);
+    const timer = setTimeout(
+      () => setOtpCooldown((c) => Math.max(0, c - 1)),
+      1000,
+    );
     return () => clearTimeout(timer);
   }, [otpCooldown]);
 
@@ -145,7 +159,8 @@ export function CashierRoyalRewardsPanel({
   const programTitle = loyaltyCheckoutDetails.programName || "Royal Rewards";
   const ptsCurrencyName = loyaltyCheckoutDetails.currencyName || "Royal Points";
   const nextTierInfo = loyaltyCheckoutDetails.earning?.nextTier;
-  const isOffsetApplied = selection.mode === "points_offset" && selection.pointsToDeduct > 0;
+  const isOffsetApplied =
+    selection.mode === "points_offset" && selection.pointsToDeduct > 0;
 
   const bestClaimableReward = useMemo(
     () => burnRewards.find((r) => r.isClaimable) || null,
@@ -213,7 +228,9 @@ export function CashierRoyalRewardsPanel({
   };
 
   const handleVerifyVoucherCode = async (overrideCode?: string) => {
-    const trimmed = (typeof overrideCode === "string" ? overrideCode : voucherCodeInput).trim();
+    const trimmed = (
+      typeof overrideCode === "string" ? overrideCode : voucherCodeInput
+    ).trim();
     if (!trimmed) {
       setVoucherLookupError("Enter a 6-character voucher code.");
       return;
@@ -253,8 +270,13 @@ export function CashierRoyalRewardsPanel({
 
     const startCamera = async () => {
       setQrScannerError(null);
-      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-        setQrScannerError("Camera access is not available in this browser. Use a USB scanner or enter code manually.");
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        setQrScannerError(
+          "Camera access is not available in this browser. Use a USB scanner or enter code manually.",
+        );
         return;
       }
       try {
@@ -292,7 +314,9 @@ export function CashierRoyalRewardsPanel({
           }
         }, 250);
       } catch {
-        setQrScannerError("Unable to access camera. Check browser permissions or enter the code manually.");
+        setQrScannerError(
+          "Unable to access camera. Check browser permissions or enter the code manually.",
+        );
       }
     };
 
@@ -349,9 +373,7 @@ export function CashierRoyalRewardsPanel({
         });
       }
     } catch (err) {
-      setOtpError(
-        err instanceof Error ? err.message : "Invalid OTP code.",
-      );
+      setOtpError(err instanceof Error ? err.message : "Invalid OTP code.");
     } finally {
       setOtpBusy(false);
     }
@@ -482,8 +504,17 @@ export function CashierRoyalRewardsPanel({
         </button>
       </div>
 
+      {/* Gift Voucher Conflict Guardrail */}
+      {isBlockedByVoucher ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-3 text-xs text-amber-900 font-medium">
+          Loyalty points &amp; rewards cannot be combined with an active Gift
+          Voucher (per Loyalty Settings). Remove the Gift Voucher to redeem
+          points here.
+        </div>
+      ) : null}
+
       {/* Tab 1: Instant Bill Offset */}
-      {activeTab === "offset" && (
+      {!isBlockedByVoucher && activeTab === "offset" && (
         <div className="bg-white rounded-xl border border-stone-200/80 p-4 space-y-3.5">
           <div className="min-w-0">
             <span className="text-xs font-bold text-[#0c0a09] block">
@@ -604,7 +635,7 @@ export function CashierRoyalRewardsPanel({
       )}
 
       {/* Tab 2: Redeem Rewards & Vouchers */}
-      {activeTab === "rewards" && (
+      {!isBlockedByVoucher && activeTab === "rewards" && (
         <div className="bg-white rounded-xl border border-amber-200/70 p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-[#0c0a09] uppercase tracking-wider">
@@ -613,7 +644,9 @@ export function CashierRoyalRewardsPanel({
             {selection.mode !== "none" && (
               <button
                 type="button"
-                onClick={() => onChangeSelection(INITIAL_CASHIER_LOYALTY_SELECTION)}
+                onClick={() =>
+                  onChangeSelection(INITIAL_CASHIER_LOYALTY_SELECTION)
+                }
                 className="text-xs font-semibold text-stone-600 hover:text-[#0c0a09] underline cursor-pointer"
               >
                 Clear Selection
@@ -631,7 +664,9 @@ export function CashierRoyalRewardsPanel({
                 <input
                   type="text"
                   value={voucherCodeInput}
-                  onChange={(e) => setVoucherCodeInput(e.target.value.toUpperCase())}
+                  onChange={(e) =>
+                    setVoucherCodeInput(e.target.value.toUpperCase())
+                  }
                   placeholder="e.g. RW8421"
                   className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white text-xs font-mono uppercase focus:border-[#0c0a09] outline-none w-36"
                 />
@@ -707,6 +742,36 @@ export function CashierRoyalRewardsPanel({
                   selection.burnRewardId === String(reward.rewardId);
                 const claimable = Boolean(reward.isClaimable);
                 const remaining = Math.max(0, currentBal - reward.pointsCost);
+                const passThemeMap: Record<
+                  string,
+                  { cardBg: string; border: string; accentPill: string; mutedText: string }
+                > = {
+                  noir: {
+                    cardBg: "bg-gradient-to-br from-[#0c0a09] via-[#1c1917] to-[#292524] text-white",
+                    border: "border-stone-800",
+                    accentPill: "bg-white/15 text-amber-200 border border-white/15",
+                    mutedText: "text-stone-300",
+                  },
+                  amber: {
+                    cardBg: "bg-gradient-to-br from-[#451a03] via-[#78350f] to-[#904d00] text-white",
+                    border: "border-amber-900/50",
+                    accentPill: "bg-amber-200/20 text-amber-100 border border-amber-200/30",
+                    mutedText: "text-amber-100/80",
+                  },
+                  emerald: {
+                    cardBg: "bg-gradient-to-br from-[#022c22] via-[#064e3b] to-[#065f46] text-white",
+                    border: "border-emerald-900/50",
+                    accentPill: "bg-emerald-200/15 text-emerald-100 border border-emerald-200/25",
+                    mutedText: "text-emerald-100/80",
+                  },
+                  navy: {
+                    cardBg: "bg-gradient-to-br from-[#0f172a] via-[#1e293b] to-[#334155] text-white",
+                    border: "border-slate-700",
+                    accentPill: "bg-sky-200/15 text-sky-100 border border-sky-200/25",
+                    mutedText: "text-slate-300",
+                  },
+                };
+                const themeStyle = passThemeMap[(reward as any).passTheme || "noir"] || passThemeMap.noir;
 
                 return (
                   <button
@@ -714,70 +779,72 @@ export function CashierRoyalRewardsPanel({
                     type="button"
                     disabled={!claimable}
                     onClick={() => handleSelectBurnReward(reward)}
-                    className={`text-left p-3.5 rounded-xl border-2 flex flex-col justify-between transition-all ${
+                    className={`text-left p-3.5 rounded-xl border-2 flex flex-col justify-between transition-all ${themeStyle.cardBg} ${
                       isSelected
-                        ? "border-[#0c0a09] bg-amber-50/60 shadow-xs cursor-pointer"
+                        ? "border-amber-300 ring-2 ring-amber-300/60 shadow-md cursor-pointer"
                         : claimable
-                          ? "border-stone-200 hover:border-stone-400 bg-white cursor-pointer"
-                          : "border-stone-200 bg-stone-50/70 opacity-75 cursor-not-allowed"
+                          ? `${themeStyle.border} hover:brightness-110 cursor-pointer shadow-xs`
+                          : `${themeStyle.border} opacity-65 cursor-not-allowed`
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <div
-                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border text-[10px] font-bold ${
-                            isSelected
-                              ? "bg-[#0c0a09] border-[#0c0a09] text-white"
-                              : claimable
-                                ? "border-stone-300 bg-white"
-                                : "border-stone-300 bg-stone-200"
-                          }`}
-                        >
-                          {isSelected ? "✓" : ""}
-                        </div>
-                        <div className="min-w-0">
-                          <span className="block font-bold text-xs text-[#0c0a09] truncate">
-                            {reward.title}
-                          </span>
-                          <span className="block text-[11px] text-stone-500 line-clamp-2 mt-0.5">
-                            {reward.description ||
-                              (reward.rewardCategory === "discount_reward"
-                                ? "Applicable across dining bill subtotal"
-                                : "Complimentary menu item privilege")}
-                          </span>
-                        </div>
-                      </div>
-
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <span
+                        className={`text-[9.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full whitespace-nowrap ${themeStyle.accentPill}`}
+                      >
+                        {(reward as any).badgeLabel ||
+                          (reward.rewardCategory === "discount_reward"
+                            ? "VIP PRIVILEGE"
+                            : "MEMBER REWARD")}
+                      </span>
                       {isSelected ? (
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#0c0a09] text-white shrink-0">
-                          Selected
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-300 text-[#0c0a09] shrink-0">
+                          ✓ Selected
                         </span>
                       ) : claimable ? (
-                        <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded shrink-0">
+                        <span className="text-[10px] font-semibold text-emerald-200 bg-emerald-500/20 border border-emerald-300/30 px-2 py-0.5 rounded-full shrink-0">
                           Claimable
                         </span>
                       ) : (
-                        <span className="text-[10px] font-semibold text-amber-900 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded shrink-0">
+                        <span className="text-[10px] font-semibold text-amber-200 bg-white/10 border border-white/15 px-2 py-0.5 rounded-full shrink-0">
                           {reward.lockReason || "Unavailable"}
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-3 pt-2 border-t border-stone-100 flex items-center justify-between text-xs">
-                      <span
-                        className={`font-bold tabular-nums ${
-                          claimable ? "text-amber-800" : "text-stone-500"
-                        }`}
-                      >
-                        {reward.pointsCost.toLocaleString()} PTS
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {(reward as any).customAssetUrl ? (
+                        <img
+                          src={(reward as any).customAssetUrl}
+                          alt={reward.title}
+                          className="w-10 h-10 rounded-lg object-cover border border-white/20 shrink-0 bg-black/25"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg border border-white/20 bg-white/10 flex items-center justify-center shrink-0 text-amber-200 text-sm">
+                          🎁
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <span className="block font-bold text-xs text-white truncate">
+                          {reward.title}
+                        </span>
+                        <span className={`block text-[11px] line-clamp-2 mt-0.5 ${themeStyle.mutedText}`}>
+                          {reward.description ||
+                            (reward.rewardCategory === "discount_reward"
+                              ? "Applicable across dining bill subtotal"
+                              : "Complimentary menu item privilege")}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 pt-2 border-t border-white/15 flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1 bg-white text-[#0c0a09] px-2 py-0.5 rounded-full font-bold tabular-nums text-[11px]">
+                        ★ {reward.pointsCost.toLocaleString()} pts
                       </span>
                       <span
                         className={`text-[11px] font-semibold ${
                           isSelected
-                            ? "text-emerald-700"
-                            : claimable
-                              ? "text-stone-500"
-                              : "text-stone-400"
+                            ? "text-amber-300"
+                            : themeStyle.mutedText
                         }`}
                       >
                         {isSelected
@@ -817,8 +884,8 @@ export function CashierRoyalRewardsPanel({
                     </>
                   ) : (
                     <>
-                      OTP required for reward voucher claim ({customerCountryCode}{" "}
-                      {customerPhone})
+                      OTP required for reward voucher claim (
+                      {customerCountryCode} {customerPhone})
                     </>
                   )}
                 </p>
@@ -883,6 +950,7 @@ export function CashierRoyalRewardsPanel({
       )}
 
       {/* Bottom Strip: Live Earning Preview + Next Tier Unlock Nudge */}
+      {loyaltyCheckoutDetails.earning?.hasEligibleItems !== false && (
       <div className="bg-white rounded-xl border border-amber-200/70 px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap">
         <div className="flex items-center gap-2 text-xs min-w-0">
           <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-800 font-bold flex items-center justify-center text-[11px] shrink-0">
@@ -892,12 +960,25 @@ export function CashierRoyalRewardsPanel({
             Current Eligible Order:{" "}
             <strong className="text-[#0c0a09]">
               {currencySymbol}
-              {(cartSubtotalPaise / 100).toFixed(2)}
-            </strong>{" "}
+              {loyaltyCheckoutDetails.earning?.eligibleOrderRupees !== undefined
+                ? loyaltyCheckoutDetails.earning.eligibleOrderRupees.toFixed(2)
+                : (cartSubtotalPaise / 100).toFixed(2)}
+            </strong>
+            {loyaltyCheckoutDetails.earning?.taxesExcluded ? (
+              <span className="text-[11px] text-[#7a716b] ml-1">
+                (excl. tax)
+              </span>
+            ) : null}{" "}
             →{" "}
             <span className="text-amber-800 font-bold">
-              Earning: {loyaltyCheckoutDetails.earning?.estimatedPointsEarned || 0}{" "}
+              Earning:{" "}
+              {loyaltyCheckoutDetails.earning?.estimatedPointsEarned || 0}{" "}
               {ptsCurrencyName}
+              {loyaltyCheckoutDetails.earning?.hasActiveEarningRule === false ? (
+                <span className="text-[11px] font-medium text-[#7a716b] ml-1.5">
+                  (Earning paused)
+                </span>
+              ) : null}
             </span>
           </span>
         </div>
@@ -911,6 +992,7 @@ export function CashierRoyalRewardsPanel({
           </span>
         )}
       </div>
+      )}
     </div>
   );
 }

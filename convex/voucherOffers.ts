@@ -451,6 +451,8 @@ export const createVoucherOffer = mutation({
     voucherImageUrl: v.optional(v.string()),
     voucherImageAssetId: v.optional(v.id("organization_assets")),
     voucherImageStorageId: v.optional(v.id("_storage")),
+    visualTheme: v.optional(v.string()),
+    artworkPresetId: v.optional(v.string()),
     category: v.string(),
     purchasePrice: v.number(),
     baseVoucherValue: v.number(),
@@ -504,6 +506,8 @@ export const createVoucherOffer = mutation({
       voucherImageUrl: args.voucherImageUrl,
       voucherImageAssetId: args.voucherImageAssetId,
       voucherImageStorageId: args.voucherImageStorageId,
+      visualTheme: args.visualTheme,
+      artworkPresetId: args.artworkPresetId,
       category: args.category.toLowerCase().trim(),
       status: "draft",
       latestDraftVersion: 1,
@@ -563,6 +567,8 @@ export const saveVoucherOfferDraft = mutation({
     customerDescription: v.optional(v.string()),
     voucherImageUrl: v.optional(v.string()),
     voucherImageAssetId: v.optional(v.id("organization_assets")),
+    visualTheme: v.optional(v.string()),
+    artworkPresetId: v.optional(v.string()),
     category: v.optional(v.string()),
     purchasePrice: v.optional(v.number()),
     baseVoucherValue: v.optional(v.number()),
@@ -598,6 +604,8 @@ export const saveVoucherOfferDraft = mutation({
       customerDescription: args.customerDescription ?? offer.customerDescription,
       voucherImageUrl: args.voucherImageUrl ?? offer.voucherImageUrl,
       voucherImageAssetId: args.voucherImageAssetId ?? offer.voucherImageAssetId,
+      visualTheme: args.visualTheme ?? offer.visualTheme,
+      artworkPresetId: args.artworkPresetId ?? offer.artworkPresetId,
       category: args.category ?? offer.category,
       purchasePrice: args.purchasePrice ?? offer.purchasePrice,
       baseVoucherValue: args.baseVoucherValue ?? offer.baseVoucherValue,
@@ -656,6 +664,8 @@ export const updateVoucherOffer = mutation({
     customerDescription: v.optional(v.string()),
     voucherImageUrl: v.optional(v.string()),
     voucherImageAssetId: v.optional(v.id("organization_assets")),
+    visualTheme: v.optional(v.string()),
+    artworkPresetId: v.optional(v.string()),
     category: v.optional(v.string()),
     purchasePrice: v.optional(v.number()),
     baseVoucherValue: v.optional(v.number()),
@@ -695,6 +705,8 @@ export const updateVoucherOffer = mutation({
       customerDescription: args.customerDescription ?? offer.customerDescription,
       voucherImageUrl: args.voucherImageUrl ?? offer.voucherImageUrl,
       voucherImageAssetId: args.voucherImageAssetId ?? offer.voucherImageAssetId,
+      visualTheme: args.visualTheme ?? offer.visualTheme,
+      artworkPresetId: args.artworkPresetId ?? offer.artworkPresetId,
       category: args.category ?? offer.category,
       purchasePrice: args.purchasePrice ?? offer.purchasePrice,
       baseVoucherValue: args.baseVoucherValue ?? offer.baseVoucherValue,
@@ -743,6 +755,8 @@ export const updateVoucherOffer = mutation({
           customerDisplayName: merged.customerDisplayName,
           category: merged.category,
           voucherImageUrl: merged.voucherImageUrl,
+          visualTheme: merged.visualTheme,
+          artworkPresetId: merged.artworkPresetId,
           internalDescription: merged.internalDescription,
           customerDescription: merged.customerDescription,
         },
@@ -838,6 +852,8 @@ export const publishVoucherOffer = mutation({
         voucherImageUrl: offer.voucherImageUrl,
         voucherImageAssetId: offer.voucherImageAssetId,
         voucherImageStorageId: offer.voucherImageStorageId,
+        visualTheme: offer.visualTheme,
+        artworkPresetId: offer.artworkPresetId,
         internalDescription: offer.internalDescription,
         customerDescription: offer.customerDescription,
       },
@@ -1288,5 +1304,59 @@ export const processScheduledOfferLifecycle = internalMutation({
       expiredCount,
       timestamp: now,
     };
+  },
+});
+
+/**
+ * Safely updates visualTheme / artworkPresetId / maximumRedemptionAmountPerOrder
+ * on an existing offer and its published version without altering balances or transactions.
+ */
+export const internalBackfillOfferDesignAndLimit = internalMutation({
+  args: {
+    offerDocId: v.id("voucherOffers"),
+    visualTheme: v.optional(v.string()),
+    artworkPresetId: v.optional(v.string()),
+    maximumRedemptionAmountPerOrder: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const offer = await ctx.db.get(args.offerDocId);
+    if (!offer) throw new Error("Offer not found");
+    const now = Date.now();
+    await ctx.db.patch(offer._id, {
+      ...(args.visualTheme ? { visualTheme: args.visualTheme } : {}),
+      ...(args.artworkPresetId ? { artworkPresetId: args.artworkPresetId } : {}),
+      ...(args.maximumRedemptionAmountPerOrder !== undefined
+        ? {
+            redemptionConfig: {
+              ...offer.redemptionConfig,
+              maximumRedemptionAmountPerOrder: args.maximumRedemptionAmountPerOrder,
+            },
+          }
+        : {}),
+      updatedAt: now,
+    });
+
+    if (offer.currentPublishedVersionId) {
+      const version = await ctx.db.get(offer.currentPublishedVersionId);
+      if (version) {
+        await ctx.db.patch(version._id, {
+          metadataSnapshot: {
+            ...version.metadataSnapshot,
+            ...(args.visualTheme ? { visualTheme: args.visualTheme } : {}),
+            ...(args.artworkPresetId ? { artworkPresetId: args.artworkPresetId } : {}),
+          },
+          ...(args.maximumRedemptionAmountPerOrder !== undefined
+            ? {
+                redemptionConfig: {
+                  ...version.redemptionConfig,
+                  maximumRedemptionAmountPerOrder: args.maximumRedemptionAmountPerOrder,
+                },
+              }
+            : {}),
+        });
+      }
+    }
+
+    return { success: true, offerId: offer.offerId };
   },
 });

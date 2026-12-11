@@ -4,6 +4,7 @@ import {
   action,
   internalMutation,
   internalAction,
+  internalQuery,
   QueryCtx,
   MutationCtx,
 } from "./_generated/server";
@@ -426,6 +427,8 @@ export const fetchDeliveryQuote = action({
     }),
   },
   handler: async (ctx, args) => {
+    // Porter quotes use the store's API key: only signed-in admins or cashiers may call it.
+    await ctx.runQuery(internal.orderDelivers.assertCanDispatch, {});
     try {
       const quoteReq: PorterQuoteRequest = {
         pickup: args.pickup,
@@ -463,7 +466,7 @@ export const fetchDeliveryQuote = action({
 /**
  * Action: Calls Porter order creation API and finalizes delivery status via internal mutations.
  */
-export const createPorterDispatch = action({
+export const createPorterDispatch = internalAction({
   args: {
     deliveryId: v.id("orderDelivers"),
     pickupDetails: v.object({
@@ -859,8 +862,13 @@ export const updateDeliveryLocation = mutation({
     longitude: v.number(),
   },
   handler: async (ctx, args) => {
+    const { org } = await requireStaffMember(ctx);
     const delivery = await ctx.db.get(args.deliveryId);
     if (!delivery || delivery.deletedAt !== undefined) {
+      throw new Error("Delivery attempt not found");
+    }
+    const deliveryOrder = await ctx.db.get(delivery.orderId);
+    if (!deliveryOrder || String(deliveryOrder.organizationId) !== String(org._id)) {
       throw new Error("Delivery attempt not found");
     }
 
@@ -881,5 +889,444 @@ export const updateDeliveryLocation = mutation({
     });
 
     return { success: true, deliveryId: delivery._id, latitude: args.latitude, longitude: args.longitude };
+  },
+});
+
+
+// ----------------------------------------------------
+// CASHIER DISPATCH FLOW (store-side address assembly)
+// ----------------------------------------------------
+
+type DispatchAddress = {
+  name: string;
+  phone: string;
+  addressLine1: string;
+  addressLine2?: string;
+  city: string;
+  state?: string;
+  pincode: string;
+  country?: string;
+  lat: number;
+  lng: number;
+};
+
+/**
+ * Builds Porter pickup and drop details from the store and the order, so the
+ * browser never supplies addresses or coordinates for a paid dispatch.
+ * Returns a list of what is missing instead of throwing, for the UI to show.
+ */
+export function buildDispatchDetails(
+  org: Doc<"organizations">,
+  order: Doc<"orders">
+):
+  | { ok: true; pickup: DispatchAddress; drop: DispatchAddress; instructions?: string }
+  | { ok: false; missing: string[] } {
+  const missing: string[] = [];
+  const addr = order.deliveryAddress;
+  if (org.latitude === undefined || org.longitude === undefined) missing.push("store map location");
+  if (!org.addressLine1) missing.push("store address");
+  if (!org.zipCode) missing.push("store PIN / ZIP code");
+  if (!org.phone && !org.mobile) missing.push("store phone");
+  if (!addr?.addressLine1) missing.push("customer address");
+  if (addr?.latitude === undefined || addr?.longitude === undefined) missing.push("customer map location");
+  if (!addr?.zipCode) missing.push("customer PIN / ZIP code");
+  if (!order.customerPhone) missing.push("customer phone");
+  if (missing.length > 0 || !addr) return { ok: false, missing };
+
+  return {
+    ok: true,
+    pickup: {
+      name: org.name,
+      phone: org.phone || org.mobile || "",
+      addressLine1: org.addressLine1!,
+      addressLine2: org.addressLine2,
+      city: org.city || "",
+      state: org.state,
+      pincode: org.zipCode!,
+      country: org.country,
+      lat: org.latitude!,
+      lng: org.longitude!,
+    },
+    drop: {
+      name: order.customerName || "Customer",
+      phone: order.customerPhone!,
+      addressLine1: addr.addressLine1,
+      addressLine2: addr.addressLine2,
+      city: addr.city || org.city || "",
+      pincode: addr.zipCode!,
+      country: org.country,
+      lat: addr.latitude!,
+      lng: addr.longitude!,
+    },
+    instructions: order.deliveryInstructions,
+  };
+}
+
+/** Fills missing coordinates on the order's address from the saved customer address. */
+async function withSavedAddressLocation(
+  ctx: QueryCtx | MutationCtx,
+  order: Doc<"orders">
+): Promise<Doc<"orders">> {
+  const addr = order.deliveryAddress;
+  if (!order.userAddressId || (addr?.latitude !== undefined && addr?.longitude !== undefined)) {
+    return order;
+  }
+  const saved = await ctx.db.get(order.userAddressId);
+  if (!saved || saved.deletedAt !== undefined) return order;
+  return {
+    ...order,
+    deliveryAddress: {
+      addressLine1: addr?.addressLine1 || saved.addressLine1,
+      addressLine2: addr?.addressLine2 ?? saved.addressLine2,
+      landmark: addr?.landmark ?? saved.landmark,
+      city: addr?.city || saved.city,
+      zipCode: addr?.zipCode || saved.zipCode,
+      addressType: addr?.addressType ?? saved.addressType,
+      latitude: saved.latitude,
+      longitude: saved.longitude,
+    },
+  };
+}
+
+async function loadDispatchableOrder(
+  ctx: QueryCtx | MutationCtx,
+  orderId: Id<"orders">
+) {
+  const { org } = await requireAdminOrCashier(ctx);
+  const order = await ctx.db.get(orderId);
+  if (!order || String(order.organizationId) !== String(org._id)) {
+    throw new Error("Order not found or forbidden.");
+  }
+  if (order.orderType !== "Delivery" && order.orderType !== "ScheduledDelivery") {
+    throw new Error("Only delivery orders can be sent with a rider.");
+  }
+  if (order.aggregator) {
+    throw new Error(`${order.aggregator.platformName} assigns its own rider for this order.`);
+  }
+  if (order.isRejected) {
+    throw new Error("This order was rejected and cannot be dispatched.");
+  }
+  return { org, order: await withSavedAddressLocation(ctx, order) };
+}
+
+async function assertNoActiveAttempt(ctx: MutationCtx, orderId: Id<"orders">) {
+  const attempts = await ctx.db
+    .query("orderDelivers")
+    .withIndex("by_order", (q) => q.eq("orderId", orderId))
+    .collect();
+  if (attempts.some((d) => d.deletedAt === undefined && !isTerminalStatus(d.status as DeliveryStatus))) {
+    throw new Error("A rider is already assigned to this order. Cancel that delivery first.");
+  }
+}
+
+/** Internal: auth check used by actions that call Porter with the store key. */
+export const assertCanDispatch = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdminOrCashier(ctx);
+    return null;
+  },
+});
+
+/**
+ * Staff query: everything the order screen needs for its delivery panel.
+ * Returns null instead of throwing for non-staff, so the order screen still renders.
+ */
+export const getOrderDeliveryPanel = query({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, args) => {
+    let org: Doc<"organizations">;
+    let canDispatch = false;
+    try {
+      const staff = await requireStaffMember(ctx);
+      org = staff.org;
+      canDispatch = ["admin", "cashier"].some((r) => staff.callerMember!.userType.includes(r));
+    } catch {
+      return null;
+    }
+    const order = await ctx.db.get(args.orderId);
+    if (!order || String(order.organizationId) !== String(org._id)) return null;
+    if (order.orderType !== "Delivery" && order.orderType !== "ScheduledDelivery") return null;
+
+    const attempts = await ctx.db
+      .query("orderDelivers")
+      .withIndex("by_order", (q) => q.eq("orderId", args.orderId))
+      .collect();
+    const visible = attempts
+      .filter((d) => d.deletedAt === undefined)
+      .sort((a, b) => b.createdAt - a.createdAt || b._creationTime - a._creationTime)
+      .map((d) => ({
+        _id: d._id,
+        provider: d.provider,
+        status: d.status,
+        trackingUrl: d.trackingUrl,
+        fare: d.fare,
+        partnerInfo: d.partnerInfo,
+        failureReason: d.failureReason,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      }));
+    const details = buildDispatchDetails(org, await withSavedAddressLocation(ctx, order));
+    return {
+      canDispatch,
+      isAggregator: Boolean(order.aggregator),
+      aggregator: order.aggregator ?? null,
+      deliveryInstructions: order.deliveryInstructions ?? null,
+      porterReady: details.ok,
+      porterMissing: details.ok ? [] : details.missing,
+      porterConfigured: Boolean(process.env.PORTER_API_KEY),
+      active: visible.find((d) => !isTerminalStatus(d.status as DeliveryStatus)) ?? null,
+      history: visible,
+    };
+  },
+});
+
+/** Staff query: what the cashier needs to show the dispatch panel for one order. */
+export const getDispatchReadiness = query({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, args) => {
+    const { org } = await requireStaffMember(ctx);
+    const order = await ctx.db.get(args.orderId);
+    if (!order || String(order.organizationId) !== String(org._id)) return null;
+    const details = buildDispatchDetails(org, await withSavedAddressLocation(ctx, order));
+    return {
+      porterReady: details.ok,
+      missing: details.ok ? [] : details.missing,
+      porterConfigured: Boolean(process.env.PORTER_API_KEY),
+    };
+  },
+});
+
+export const prepareOrderDispatch = internalMutation({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, args) => {
+    const { org, order } = await loadDispatchableOrder(ctx, args.orderId);
+    const details = buildDispatchDetails(org, order);
+    if (!details.ok) {
+      throw new Error(`Porter needs: ${details.missing.join(", ")}.`);
+    }
+    await assertNoActiveAttempt(ctx, order._id);
+    const now = Date.now();
+    const deliveryId = await ctx.db.insert("orderDelivers", {
+      orderId: order._id,
+      provider: "porter",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await ctx.db.insert("orderDeliverStatuses", {
+      deliveryId,
+      status: "pending",
+      providerStatus: "pending",
+      notes: "Dispatch requested from POS",
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { deliveryId, pickup: details.pickup, drop: details.drop, instructions: details.instructions };
+  },
+});
+
+export const getOrderQuoteDetails = internalQuery({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, args) => {
+    const { org, order } = await loadDispatchableOrder(ctx, args.orderId);
+    const details = buildDispatchDetails(org, order);
+    if (!details.ok) {
+      throw new Error(`Porter needs: ${details.missing.join(", ")}.`);
+    }
+    return details;
+  },
+});
+
+/** Staff action: Porter price and ETA for a delivery order, from stored addresses. */
+export const quoteOrderViaPorter = action({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, args) => {
+    const details = await ctx.runQuery(internal.orderDelivers.getOrderQuoteDetails, args);
+    const digits = details.drop.phone.replace(/\D/g, "");
+    const quote = await requestPorterQuote({
+      pickup: { lat: details.pickup.lat, lng: details.pickup.lng },
+      drop: { lat: details.drop.lat, lng: details.drop.lng },
+      customer: {
+        name: details.drop.name,
+        mobile: { country_code: "91", number: digits.slice(-10) },
+      },
+    });
+    return quote;
+  },
+});
+
+/** Staff action: books a Porter rider for a delivery order. */
+export const dispatchOrderViaPorter = action({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, args): Promise<{ success: boolean; error?: string }> => {
+    const prepared = await ctx.runMutation(internal.orderDelivers.prepareOrderDispatch, args);
+    const result: { success: boolean; error?: string } = await ctx.runAction(
+      internal.orderDelivers.createPorterDispatch,
+      {
+        deliveryId: prepared.deliveryId,
+        pickupDetails: prepared.pickup,
+        dropDetails: prepared.drop,
+        instructions: prepared.instructions,
+      }
+    );
+    return { success: result.success, error: result.error };
+  },
+});
+
+/** Staff mutation: hands a delivery order to the store's own rider. */
+export const assignInhouseRider = mutation({
+  args: {
+    orderId: v.id("orders"),
+    riderName: v.string(),
+    riderPhone: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { order } = await loadDispatchableOrder(ctx, args.orderId);
+    const riderName = args.riderName.trim().slice(0, 80);
+    if (!riderName) throw new Error("Enter the rider's name.");
+    await assertNoActiveAttempt(ctx, order._id);
+    const now = Date.now();
+    const deliveryId = await ctx.db.insert("orderDelivers", {
+      orderId: order._id,
+      provider: "internal",
+      status: "accepted",
+      partnerInfo: { name: riderName, phone: args.riderPhone?.trim().slice(0, 30) || undefined },
+      orderTimings: { orderAcceptedTime: now },
+      createdAt: now,
+      updatedAt: now,
+    });
+    await ctx.db.insert("orderDeliverStatuses", {
+      deliveryId,
+      status: "accepted",
+      providerStatus: "assigned_inhouse",
+      notes: `Assigned to ${riderName}`,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { deliveryId };
+  },
+});
+
+/** Staff mutation: moves an in-house delivery along (picked up, delivered). */
+export const updateInhouseDeliveryStatus = mutation({
+  args: {
+    deliveryId: v.id("orderDelivers"),
+    status: v.union(v.literal("live"), v.literal("ended")),
+  },
+  handler: async (ctx, args) => {
+    const { org } = await requireAdminOrCashier(ctx);
+    const delivery = await ctx.db.get(args.deliveryId);
+    if (!delivery || delivery.deletedAt !== undefined) throw new Error("Delivery not found.");
+    const order = await ctx.db.get(delivery.orderId);
+    if (!order || String(order.organizationId) !== String(org._id)) throw new Error("Delivery not found.");
+    if (delivery.provider !== "internal") {
+      throw new Error("Status for partner deliveries comes from the delivery partner.");
+    }
+    if (!isValidTransition(delivery.status as DeliveryStatus, args.status)) {
+      throw new Error(`Cannot move a delivery from '${delivery.status}' to '${args.status}'.`);
+    }
+    const now = Date.now();
+    const timings = { ...(delivery.orderTimings || {}) };
+    if (args.status === "live") timings.pickupTime = now;
+    if (args.status === "ended") timings.orderEndedTime = now;
+    await ctx.db.patch(delivery._id, { status: args.status, orderTimings: timings, updatedAt: now });
+    await ctx.db.insert("orderDeliverStatuses", {
+      deliveryId: delivery._id,
+      status: args.status,
+      providerStatus: args.status === "live" ? "picked_up" : "delivered",
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { success: true };
+  },
+});
+
+async function markDeliveryCancelled(
+  ctx: MutationCtx,
+  delivery: Doc<"orderDelivers">,
+  reason: string
+) {
+  const now = Date.now();
+  await ctx.db.patch(delivery._id, { status: "cancelled", failureReason: reason, updatedAt: now });
+  await ctx.db.insert("orderDeliverStatuses", {
+    deliveryId: delivery._id,
+    status: "cancelled",
+    providerStatus: "cancelled",
+    notes: reason,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+async function loadCancellableDelivery(ctx: QueryCtx | MutationCtx, deliveryId: Id<"orderDelivers">) {
+  const { org } = await requireAdminOrCashier(ctx);
+  const delivery = await ctx.db.get(deliveryId);
+  if (!delivery || delivery.deletedAt !== undefined) throw new Error("Delivery not found.");
+  const order = await ctx.db.get(delivery.orderId);
+  if (!order || String(order.organizationId) !== String(org._id)) throw new Error("Delivery not found.");
+  if (isTerminalStatus(delivery.status as DeliveryStatus)) {
+    throw new Error(`This delivery is already ${delivery.status}.`);
+  }
+  return delivery;
+}
+
+/**
+ * Staff mutation: takes the order off an in-house rider. Unlike cancelOrderDelivery,
+ * this leaves the customer's delivery fee alone, so the order can go to another rider.
+ */
+export const unassignInhouseRider = mutation({
+  args: { deliveryId: v.id("orderDelivers") },
+  handler: async (ctx, args) => {
+    const delivery = await loadCancellableDelivery(ctx, args.deliveryId);
+    if (delivery.provider !== "internal") {
+      throw new Error("Use Cancel Porter booking for partner deliveries.");
+    }
+    await markDeliveryCancelled(ctx, delivery, "Rider unassigned by store staff");
+    return { success: true };
+  },
+});
+
+export const getCancellablePorterDelivery = internalQuery({
+  args: { deliveryId: v.id("orderDelivers") },
+  handler: async (ctx, args) => {
+    const delivery = await loadCancellableDelivery(ctx, args.deliveryId);
+    if (delivery.provider !== "porter") throw new Error("This is not a Porter delivery.");
+    return { providerOrderId: delivery.providerOrderId ?? null };
+  },
+});
+
+export const finalizePorterCancellation = internalMutation({
+  args: { deliveryId: v.id("orderDelivers"), reason: v.string() },
+  handler: async (ctx, args) => {
+    const delivery = await ctx.db.get(args.deliveryId);
+    if (!delivery || isTerminalStatus(delivery.status as DeliveryStatus)) return { success: false };
+    await markDeliveryCancelled(ctx, delivery, args.reason);
+    return { success: true };
+  },
+});
+
+/** Staff action: cancels the booking with Porter first, then marks it cancelled here. */
+export const cancelPorterDispatch = action({
+  args: { deliveryId: v.id("orderDelivers") },
+  handler: async (ctx, args): Promise<{ success: boolean; error?: string }> => {
+    const { providerOrderId } = await ctx.runQuery(internal.orderDelivers.getCancellablePorterDelivery, args);
+    if (providerOrderId) {
+      try {
+        await cancelPorterOrder(providerOrderId);
+      } catch (err: any) {
+        await captureActionException(err, {
+          operation: "cancelPorterDispatch",
+          functionName: "orderDelivers:cancelPorterDispatch",
+          attributes: { deliveryId: args.deliveryId },
+        });
+        return { success: false, error: `Porter did not accept the cancellation: ${err?.message || "unknown error"}` };
+      }
+    }
+    await ctx.runMutation(internal.orderDelivers.finalizePorterCancellation, {
+      deliveryId: args.deliveryId,
+      reason: "Cancelled with Porter by store staff",
+    });
+    return { success: true };
   },
 });

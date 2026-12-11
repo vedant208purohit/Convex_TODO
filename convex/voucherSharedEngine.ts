@@ -1,6 +1,6 @@
 import { v } from "convex/values";
-import { query, mutation, MutationCtx } from "./_generated/server";
-import { Id } from "./_generated/dataModel";
+import { query, mutation, internalMutation, MutationCtx } from "./_generated/server";
+import { Doc, Id } from "./_generated/dataModel";
 import { resolveStoreOrganization } from "./organizationUsers";
 import { logVoucherAudit } from "./voucherAudit";
 import {
@@ -267,6 +267,18 @@ export const validateVoucherForQrOrder = query({
         error: "Vouchers & Gift Cards module is not active for this store.",
       };
     }
+    if (offer?.validityConfig?.offerStartDate && now < offer.validityConfig.offerStartDate) {
+      const startStr = new Date(offer.validityConfig.offerStartDate).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: (org as any).timeZone || (org as any).timezone || "Asia/Kolkata",
+      });
+      return {
+        isValid: false,
+        error: `This gift card is scheduled and not yet active until ${startStr}.`,
+      };
+    }
     const channelPolicyError = checkOrgChannelAndTouchpointPolicy(policy, channel);
     if (channelPolicyError) {
       return {
@@ -294,10 +306,12 @@ export const validateVoucherForQrOrder = query({
       };
     }
 
-    const maxCapPaise =
+    const policyCap = policy?.maxPerOrderUsagePaise || 0;
+    const offerCap =
       allowOverrides && offer?.redemptionConfig.maximumRedemptionAmountPerOrder
         ? offer.redemptionConfig.maximumRedemptionAmountPerOrder
-        : policy?.maxPerOrderUsagePaise || 0;
+        : 0;
+    const maxCapPaise = allowOverrides && offerCap > 0 ? offerCap : policyCap;
 
     let maxApplicable = Math.min(availableBalance, args.orderTotalMinorUnits);
     if (maxCapPaise > 0) {
@@ -420,6 +434,15 @@ export const createQrVoucherReservation = mutation({
     if (orgSettings && orgSettings.status !== "active") {
       throw new Error("Vouchers & Gift Cards module is not active for this store.");
     }
+    if (offer?.validityConfig?.offerStartDate && now < offer.validityConfig.offerStartDate) {
+      const startStr = new Date(offer.validityConfig.offerStartDate).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: (org as any).timeZone || (org as any).timezone || "Asia/Kolkata",
+      });
+      throw new Error(`This gift card is scheduled and not yet active until ${startStr}.`);
+    }
     const policy = orgSettings?.policyConfig;
     const channelPolicyError = checkOrgChannelAndTouchpointPolicy(policy, channel);
     if (channelPolicyError) {
@@ -441,10 +464,12 @@ export const createQrVoucherReservation = mutation({
       );
     }
 
-    const maxCapPaise =
+    const policyCap = policy?.maxPerOrderUsagePaise || 0;
+    const offerCap =
       allowOverrides && offer?.redemptionConfig.maximumRedemptionAmountPerOrder
         ? offer.redemptionConfig.maximumRedemptionAmountPerOrder
-        : policy?.maxPerOrderUsagePaise || 0;
+        : 0;
+    const maxCapPaise = allowOverrides && offerCap > 0 ? offerCap : policyCap;
 
     let maxRedeem = Math.min(availableBalance, args.orderTotalMinorUnits);
     if (maxCapPaise > 0) {
@@ -521,6 +546,16 @@ export const releaseQrVoucherReservation = mutation({
       throw new Error("Cannot release a committed voucher redemption.");
     }
 
+    if (reservation.status === "released" || reservation.status === "expired") {
+      return {
+        success: true,
+        released: false,
+        alreadyReleased: true,
+        reservationId: reservation.reservationId,
+        voucherCode: reservation.voucherCode,
+      };
+    }
+
     await ctx.db.patch(reservation._id, {
       status: "released",
       updatedAt: now,
@@ -539,6 +574,241 @@ export const releaseQrVoucherReservation = mutation({
 // =========================================================================
 // 3. ATOMIC COMMIT WITH FINANCIAL LEDGER RECORDING
 // =========================================================================
+
+export async function commitReservationInternal(
+  ctx: MutationCtx,
+  args: {
+    organizationId: Id<"organizations">;
+    reservation: Doc<"voucherRedemptionReservations">;
+    orderId: string;
+    orderNumber?: string;
+    cashierUserId?: string;
+    actorRole?: "cashier" | "customer";
+    now?: number;
+  }
+) {
+  const now = args.now ?? Date.now();
+  const { reservation } = args;
+  const effectiveOrderId = args.orderNumber || args.orderId;
+
+  if (reservation.status === "committed") {
+    const existingRdm = await ctx.db
+      .query("voucherRedemptions")
+      .withIndex("by_org_and_order_id", (q) =>
+        q.eq("organizationId", args.organizationId).eq("orderId", effectiveOrderId)
+      )
+      .first();
+
+    return {
+      success: true,
+      isAlreadyCommitted: true,
+      redemptionId: existingRdm?.redemptionId,
+      redeemedAmount: reservation.reservedAmount,
+      voucherCode: reservation.voucherCode,
+      remainingBalance: existingRdm?.remainingBalance,
+    };
+  }
+
+  // Idempotency guard: ensure no completed redemption already exists for this order + voucher
+  const candidateOrderIds = Array.from(
+    new Set([effectiveOrderId, args.orderId, reservation.orderId].filter(Boolean) as string[])
+  );
+  for (const candOrderId of candidateOrderIds) {
+    const existingRedemptions = await ctx.db
+      .query("voucherRedemptions")
+      .withIndex("by_org_and_order_id", (q) =>
+        q.eq("organizationId", args.organizationId).eq("orderId", candOrderId)
+      )
+      .collect();
+    const alreadyCompleted = existingRedemptions.find(
+      (r) => r.voucherDocId === reservation.voucherDocId && r.status === "completed"
+    );
+    if (alreadyCompleted) {
+      await ctx.db.patch(reservation._id, {
+        status: "committed",
+        orderId: effectiveOrderId,
+        updatedAt: now,
+      });
+      return {
+        success: true,
+        isAlreadyCommitted: true,
+        redemptionId: alreadyCompleted.redemptionId,
+        redeemedAmount: alreadyCompleted.redeemedAmount,
+        voucherCode: reservation.voucherCode,
+        remainingBalance: alreadyCompleted.remainingBalance,
+      };
+    }
+  }
+
+  if (reservation.status !== "active") {
+    throw new Error("Redemption reservation has expired or was cancelled.");
+  }
+
+  const voucher = await ctx.db.get(reservation.voucherDocId);
+  if (!voucher) {
+    throw new Error("Voucher not found.");
+  }
+
+  if (voucher.status === "expired" || (voucher.expiresAt && voucher.expiresAt < now)) {
+    throw new Error("Voucher has expired.");
+  }
+
+  const offer = await ctx.db.get(voucher.offerDocId);
+  if (offer?.validityConfig?.offerStartDate && now < offer.validityConfig.offerStartDate) {
+    throw new Error("This gift card is scheduled and not yet active.");
+  }
+
+  if (voucher.remainingBalance < reservation.reservedAmount) {
+    throw new Error("Insufficient voucher balance.");
+  }
+
+  const newRemainingBalance = voucher.remainingBalance - reservation.reservedAmount;
+  const newRedeemedValue = voucher.redeemedValue + reservation.reservedAmount;
+  const newStatus = newRemainingBalance === 0 ? "fully_redeemed" : "partially_redeemed";
+  const redemptionId = `RDM-QR-${now}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const channel = reservation.channel || "QROrdering";
+  const actorRole = args.actorRole ?? (args.cashierUserId ? "cashier" : "customer");
+
+  // Resolve actual branch/table/outlet attribution from the linked order (never hardcode "main")
+  let resolvedBranch = "Store Outlet";
+  const [orgDoc, orgOrdersForBranch] = await Promise.all([
+    ctx.db.get(args.organizationId),
+    ctx.db
+      .query("orders")
+      .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId))
+      .collect(),
+  ]);
+  const linkedOrderForBranch = orgOrdersForBranch.find(
+    (o) => o.orderNumber === effectiveOrderId || o._id.toString() === args.orderId
+  );
+  if (linkedOrderForBranch?.tableId) {
+    const tbl = await ctx.db.get(linkedOrderForBranch.tableId);
+    if (tbl) {
+      const layout = tbl.layoutId ? await ctx.db.get(tbl.layoutId) : null;
+      resolvedBranch = layout?.name
+        ? `${layout.name} • Table ${tbl.tableNumber}`
+        : `Table ${tbl.tableNumber}`;
+    } else {
+      resolvedBranch = orgDoc?.name || "Store Outlet";
+    }
+  } else if (
+    linkedOrderForBranch?.orderType === "TakeAway" ||
+    linkedOrderForBranch?.orderType === "Delivery" ||
+    linkedOrderForBranch?.orderType === "DineIn"
+  ) {
+    resolvedBranch = `${orgDoc?.name || "Store"} • ${linkedOrderForBranch.orderType}`;
+  } else if (orgDoc?.name) {
+    resolvedBranch = `${orgDoc.name} • ${channel}`;
+  }
+
+  await ctx.db.insert("voucherRedemptions", {
+    organizationId: args.organizationId,
+    redemptionId,
+    voucherCode: voucher.voucherCode,
+    voucherDocId: voucher._id,
+    offerId: voucher.offerId,
+    offerDocId: voucher.offerDocId,
+    offerVersion: voucher.offerVersion,
+    offerName: voucher.offerName,
+
+    orderId: effectiveOrderId,
+    branch: resolvedBranch,
+    channel,
+
+    redeemedAmount: reservation.reservedAmount,
+    previousBalance: voucher.remainingBalance,
+    remainingBalance: newRemainingBalance,
+    currency: voucher.currency,
+
+    originalBuyerName: voucher.buyerName,
+    originalBuyerPhone: voucher.buyerPhone,
+    currentOwnerName: voucher.currentOwnerName,
+    currentOwnerPhone: voucher.currentOwnerPhone,
+    redeemedByCustomerId: voucher.currentOwnerCustomerId,
+    redeemedByName: args.cashierUserId || voucher.currentOwnerName,
+    redeemedByPhone: reservation.customerPhone || voucher.currentOwnerPhone,
+
+    status: "completed",
+    redeemedAt: now,
+    createdAt: now,
+  });
+
+  await recordLedgerEntry(ctx, {
+    organizationId: args.organizationId,
+    voucherCode: voucher.voucherCode,
+    voucherDocId: voucher._id,
+    offerId: voucher.offerId,
+    offerDocId: voucher.offerDocId,
+    transactionType: newRemainingBalance === 0 ? "redemption" : "partial_redemption",
+    amount: -reservation.reservedAmount,
+    previousBalance: voucher.remainingBalance,
+    balanceAfter: newRemainingBalance,
+    currency: voucher.currency,
+    channel,
+    orderId: effectiveOrderId,
+    redemptionId,
+    actorCustomerId: voucher.currentOwnerCustomerId,
+    actorPhone: reservation.customerPhone || voucher.currentOwnerPhone,
+    actorName: voucher.currentOwnerName,
+    actorUserId: args.cashierUserId,
+    actorRole,
+  });
+
+  await ctx.db.patch(voucher._id, {
+    remainingBalance: newRemainingBalance,
+    redeemedValue: newRedeemedValue,
+    status: newStatus,
+    redemptionCount: (voucher.redemptionCount || 0) + 1,
+    lastRedeemedAt: now,
+    lastRedeemerName: args.cashierUserId || voucher.currentOwnerName,
+    updatedAt: now,
+  });
+
+  await ctx.db.patch(reservation._id, {
+    status: "committed",
+    orderId: effectiveOrderId,
+    ...(args.cashierUserId ? { cashierUserId: args.cashierUserId } : {}),
+    updatedAt: now,
+  });
+
+  if (offer) {
+    await ctx.db.patch(offer._id, {
+      stats: {
+        ...offer.stats,
+        totalRedeemed: offer.stats.totalRedeemed + 1,
+        totalValueRedeemed: offer.stats.totalValueRedeemed + reservation.reservedAmount,
+      },
+      updatedAt: now,
+    });
+  }
+
+  await logVoucherAudit(ctx, {
+    organizationId: args.organizationId,
+    entityType: "redemption",
+    entityId: redemptionId,
+    action: "qr_voucher_redeemed",
+    actorRole,
+    actorPhone: reservation.customerPhone,
+    details: {
+      orderId: effectiveOrderId,
+      voucherCode: voucher.voucherCode,
+      redeemedAmount: reservation.reservedAmount,
+      remainingBalance: newRemainingBalance,
+      channel,
+    },
+  });
+
+  return {
+    success: true,
+    isAlreadyCommitted: false,
+    redemptionId,
+    voucherCode: voucher.voucherCode,
+    redeemedAmount: reservation.reservedAmount,
+    remainingBalance: newRemainingBalance,
+    voucherStatus: newStatus,
+    currency: voucher.currency,
+  };
+}
 
 export const commitQrVoucherRedemption = mutation({
   args: {
@@ -561,152 +831,50 @@ export const commitQrVoucherRedemption = mutation({
       throw new Error("Redemption reservation not found.");
     }
 
-    // Idempotency: If already committed for this order
     if (reservation.status === "committed") {
-      const existingRdm = await ctx.db
-        .query("voucherRedemptions")
-        .withIndex("by_org_and_order_id", (q) =>
-          q.eq("organizationId", org._id).eq("orderId", args.orderId)
-        )
-        .first();
-
-      return {
-        success: true,
-        isAlreadyCommitted: true,
-        redemptionId: existingRdm?.redemptionId,
-        redeemedAmount: reservation.reservedAmount,
-        voucherCode: reservation.voucherCode,
-      };
-    }
-
-    if (reservation.status !== "active" || now > reservation.expiresAt) {
-      throw new Error("Redemption reservation has expired or was cancelled.");
-    }
-
-    const voucher = await ctx.db.get(reservation.voucherDocId);
-    if (!voucher) {
-      throw new Error("Voucher not found.");
-    }
-
-    if (voucher.remainingBalance < reservation.reservedAmount) {
-      throw new Error("Insufficient voucher balance.");
-    }
-
-    const newRemainingBalance = voucher.remainingBalance - reservation.reservedAmount;
-    const newRedeemedValue = voucher.redeemedValue + reservation.reservedAmount;
-    const newStatus = newRemainingBalance === 0 ? "fully_redeemed" : "partially_redeemed";
-    const redemptionId = `RDM-QR-${now}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    // 1. Insert voucherRedemptions record
-    await ctx.db.insert("voucherRedemptions", {
-      organizationId: org._id,
-      redemptionId,
-      voucherCode: voucher.voucherCode,
-      voucherDocId: voucher._id,
-      offerId: voucher.offerId,
-      offerDocId: voucher.offerDocId,
-      offerVersion: voucher.offerVersion,
-      offerName: voucher.offerName,
-
-      orderId: args.orderId,
-      branch: "main",
-      channel: reservation.channel || "QROrdering",
-
-      redeemedAmount: reservation.reservedAmount,
-      previousBalance: voucher.remainingBalance,
-      remainingBalance: newRemainingBalance,
-      currency: voucher.currency,
-
-      originalBuyerName: voucher.buyerName,
-      originalBuyerPhone: voucher.buyerPhone,
-      currentOwnerName: voucher.currentOwnerName,
-      currentOwnerPhone: voucher.currentOwnerPhone,
-      redeemedByCustomerId: voucher.currentOwnerCustomerId,
-      redeemedByName: voucher.currentOwnerName,
-      redeemedByPhone: reservation.customerPhone,
-
-      status: "completed",
-      redeemedAt: now,
-      createdAt: now,
-    });
-
-    // 2. Insert authoritative voucher ledger entry
-    await recordLedgerEntry(ctx, {
-      organizationId: org._id,
-      voucherCode: voucher.voucherCode,
-      voucherDocId: voucher._id,
-      offerId: voucher.offerId,
-      offerDocId: voucher.offerDocId,
-      transactionType: newRemainingBalance === 0 ? "redemption" : "partial_redemption",
-      amount: -reservation.reservedAmount,
-      previousBalance: voucher.remainingBalance,
-      balanceAfter: newRemainingBalance,
-      currency: voucher.currency,
-      channel: reservation.channel || "QROrdering",
-      orderId: args.orderId,
-      redemptionId,
-      actorPhone: reservation.customerPhone,
-      actorName: voucher.currentOwnerName,
-      actorRole: "customer",
-    });
-
-    // 3. Atomically update voucher balance
-    await ctx.db.patch(voucher._id, {
-      remainingBalance: newRemainingBalance,
-      redeemedValue: newRedeemedValue,
-      status: newStatus,
-      redemptionCount: (voucher.redemptionCount || 0) + 1,
-      lastRedeemedAt: now,
-      lastRedeemerName: voucher.currentOwnerName,
-      updatedAt: now,
-    });
-
-    // 4. Update reservation
-    await ctx.db.patch(reservation._id, {
-      status: "committed",
-      orderId: args.orderId,
-      updatedAt: now,
-    });
-
-    // 5. Update offer stats
-    const offer = await ctx.db.get(voucher.offerDocId);
-    if (offer) {
-      await ctx.db.patch(offer._id, {
-        stats: {
-          ...offer.stats,
-          totalRedeemed: offer.stats.totalRedeemed + 1,
-          totalValueRedeemed: offer.stats.totalValueRedeemed + reservation.reservedAmount,
-        },
-        updatedAt: now,
+      return await commitReservationInternal(ctx, {
+        organizationId: org._id,
+        reservation,
+        orderId: args.orderId,
+        now,
       });
     }
 
-    // 6. Audit log
-    await logVoucherAudit(ctx, {
-      organizationId: org._id,
-      entityType: "redemption",
-      entityId: redemptionId,
-      action: "qr_voucher_redeemed",
-      actorRole: "customer",
-      actorPhone: reservation.customerPhone,
-      details: {
-        orderId: args.orderId,
-        voucherCode: voucher.voucherCode,
-        redeemedAmount: reservation.reservedAmount,
-        remainingBalance: newRemainingBalance,
-        channel: reservation.channel,
-      },
-    });
+    const isLinkedToOrder = Boolean(
+      reservation.orderId &&
+        (reservation.orderId === args.orderId || args.orderId === reservation.orderId)
+    );
+    if (reservation.status !== "active" || (!isLinkedToOrder && now > reservation.expiresAt)) {
+      throw new Error("Redemption reservation has expired or was cancelled.");
+    }
 
-    return {
-      success: true,
-      redemptionId,
-      voucherCode: voucher.voucherCode,
-      redeemedAmount: reservation.reservedAmount,
-      remainingBalance: newRemainingBalance,
-      voucherStatus: newStatus,
-      currency: voucher.currency,
-    };
+    // Security & Integrity Check: If order exists, refuse commit unless order paymentStatus === "Paid"
+    let linkedOrder: Doc<"orders"> | null = null;
+    const normOrderId = ctx.db.normalizeId("orders", args.orderId);
+    if (normOrderId) {
+      linkedOrder = await ctx.db.get(normOrderId);
+    }
+    if (!linkedOrder) {
+      const orgOrders = await ctx.db
+        .query("orders")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect();
+      linkedOrder =
+        orgOrders.find((o) => o.orderNumber === args.orderId || o._id.toString() === args.orderId) ??
+        null;
+    }
+
+    if (linkedOrder && linkedOrder.paymentStatus !== "Paid") {
+      throw new Error("Cannot commit voucher redemption before order payment is verified as Paid.");
+    }
+
+    return await commitReservationInternal(ctx, {
+      organizationId: org._id,
+      reservation,
+      orderId: linkedOrder ? linkedOrder._id.toString() : args.orderId,
+      orderNumber: linkedOrder?.orderNumber,
+      now,
+    });
   },
 });
 
@@ -814,6 +982,154 @@ export const reverseVoucherRedemption = mutation({
       voucherCode: voucher.voucherCode,
       restoredAmount: restoreAmount,
       newRemainingBalance,
+    };
+  },
+});
+
+/**
+ * Safely reconciles any "completed" voucherRedemptions whose linked order has NOT
+ * been paid (e.g. paymentStatus !== "Paid" and no captured/Credit payment exists).
+ * Idempotent: marks the redemption "reversed" and records an auditable reversal entry
+ * so re-running never credits the voucher twice.
+ */
+export const internalReconcileUnpaidOrderVoucherRedemptions = internalMutation({
+  args: {
+    organizationId: v.optional(v.id("organizations")),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const redemptions = args.organizationId
+      ? await ctx.db
+          .query("voucherRedemptions")
+          .withIndex("by_org", (q) => q.eq("organizationId", args.organizationId!))
+          .collect()
+      : await ctx.db.query("voucherRedemptions").collect();
+
+    const reconciled: Array<{
+      redemptionId: string;
+      orderId: string;
+      voucherCode: string;
+      restoredAmount: number;
+    }> = [];
+
+    for (const rdm of redemptions) {
+      if (rdm.status !== "completed" || !rdm.orderId) continue;
+
+      const orgOrders = await ctx.db
+        .query("orders")
+        .withIndex("by_org", (q) => q.eq("organizationId", rdm.organizationId))
+        .collect();
+      const order = orgOrders.find(
+        (o) => o.orderNumber === rdm.orderId || o._id.toString() === rdm.orderId
+      );
+      if (!order || order.paymentStatus === "Paid") continue;
+
+      const orderPayments = await ctx.db
+        .query("orderPayments")
+        .withIndex("by_order", (q) => q.eq("orderId", order._id))
+        .collect();
+      if (orderPayments.some((p) => p.paymentType === "Credit" && p.amount > 0)) {
+        continue;
+      }
+
+      const voucher = await ctx.db.get(rdm.voucherDocId);
+      if (!voucher) continue;
+
+      const restoreAmount = rdm.redeemedAmount;
+      const newRemainingBalance = Math.min(
+        voucher.originalValue,
+        voucher.remainingBalance + restoreAmount
+      );
+      const newRedeemedValue = Math.max(0, voucher.redeemedValue - restoreAmount);
+      const newStatus =
+        newRemainingBalance >= voucher.originalValue
+          ? "active"
+          : newRemainingBalance > 0
+            ? "partially_redeemed"
+            : voucher.status;
+
+      await ctx.db.patch(rdm._id, {
+        status: "reversed",
+      });
+
+      await ctx.db.patch(voucher._id, {
+        remainingBalance: newRemainingBalance,
+        redeemedValue: newRedeemedValue,
+        status: newStatus,
+        updatedAt: now,
+      });
+
+      const offer = await ctx.db.get(voucher.offerDocId);
+      if (offer) {
+        await ctx.db.patch(offer._id, {
+          stats: {
+            ...offer.stats,
+            totalRedeemed: Math.max(0, offer.stats.totalRedeemed - 1),
+            totalValueRedeemed: Math.max(0, offer.stats.totalValueRedeemed - restoreAmount),
+          },
+          updatedAt: now,
+        });
+      }
+
+      await recordLedgerEntry(ctx, {
+        organizationId: rdm.organizationId,
+        voucherCode: voucher.voucherCode,
+        voucherDocId: voucher._id,
+        offerId: voucher.offerId,
+        offerDocId: voucher.offerDocId,
+        transactionType: "reversal",
+        amount: restoreAmount,
+        previousBalance: voucher.remainingBalance,
+        balanceAfter: newRemainingBalance,
+        currency: voucher.currency,
+        channel: rdm.channel || "QROrdering",
+        orderId: rdm.orderId,
+        redemptionId: rdm.redemptionId,
+        actorRole: "system",
+      });
+
+      const linkedReservations = await ctx.db
+        .query("voucherRedemptionReservations")
+        .withIndex("by_org_and_order_id", (q) =>
+          q.eq("organizationId", rdm.organizationId).eq("orderId", rdm.orderId!)
+        )
+        .collect();
+      for (const res of linkedReservations) {
+        if (res.voucherDocId === voucher._id && res.status === "committed") {
+          await ctx.db.patch(res._id, {
+            status: "released",
+            updatedAt: now,
+          });
+        }
+      }
+
+      await logVoucherAudit(ctx, {
+        organizationId: rdm.organizationId,
+        entityType: "redemption",
+        entityId: rdm.redemptionId,
+        action: "unpaid_order_voucher_reconciled",
+        actorRole: "system",
+        details: {
+          orderId: rdm.orderId,
+          orderPaymentStatus: order.paymentStatus,
+          voucherCode: voucher.voucherCode,
+          restoredAmount: restoreAmount,
+          newRemainingBalance,
+        },
+      });
+
+      reconciled.push({
+        redemptionId: rdm.redemptionId,
+        orderId: rdm.orderId,
+        voucherCode: voucher.voucherCode,
+        restoredAmount: restoreAmount,
+      });
+    }
+
+    return {
+      success: true,
+      reconciledCount: reconciled.length,
+      reconciled,
     };
   },
 });

@@ -8,6 +8,7 @@ import { PosShell } from "../components/PosShell";
 import { usePermissions } from "../lib/usePermissions";
 import { PermissionAction } from "../components/PermissionAction";
 import { api } from "../../convex/_generated/api";
+import { OrderDeliveryPanel } from "../components/OrderDeliveryPanel";
 import { Id } from "../../convex/_generated/dataModel";
 import EditOrderDrawer from "../components/orders/EditOrderDrawer";
 import { openReceiptPdfInNewTab } from "../utils/generateReceiptPdf";
@@ -1764,6 +1765,14 @@ export default function OrdersPage() {
                       </div>
                     </div>
                   </section>
+
+                  {/* Card 1b: Delivery rider / platform details (delivery orders only) */}
+                  {order?._id && (
+                    <OrderDeliveryPanel
+                      orderId={order._id}
+                      formatMoney={(minor) => `${currencySymbol}${(minor / 100).toFixed(2)}`}
+                    />
+                  )}
 
                   {/* Card 2: Ordered Items Details */}
                   <section

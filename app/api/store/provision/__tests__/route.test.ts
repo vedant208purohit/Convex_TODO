@@ -1,13 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Mock clerk
+const mockGetUser = vi.fn();
 vi.mock("@clerk/nextjs/server", () => ({
   auth: vi.fn(),
   currentUser: vi.fn(),
+  verifyToken: vi.fn(),
+  createClerkClient: vi.fn(() => ({ users: { getUser: mockGetUser } })),
 }));
 
 import { POST } from "../route";
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { auth, currentUser, verifyToken } from "@clerk/nextjs/server";
 
 describe("Store Provisioning API Route (Way B)", () => {
   beforeEach(() => {
@@ -91,5 +94,52 @@ describe("Store Provisioning API Route (Way B)", () => {
       global.fetch = originalFetch;
     }
   });
-});
 
+  it("returns 401 for an invalid Bearer token from the mobile app", async () => {
+    process.env.CLERK_SECRET_KEY = "sk_test_provision";
+    vi.mocked(auth).mockResolvedValue({ userId: null } as never);
+    vi.mocked(verifyToken).mockResolvedValue({ errors: [new Error("expired")] } as never);
+
+    const req = new Request("http://localhost:3000/api/store/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer bad.token" },
+      body: JSON.stringify({ restaurantName: "Phone Bistro" }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(401);
+    expect(mockGetUser).not.toHaveBeenCalled();
+  });
+
+  it("accepts a valid Bearer token and loads the owner profile from Clerk", async () => {
+    process.env.CLERK_SECRET_KEY = "sk_test_provision";
+    vi.mocked(auth).mockResolvedValue({ userId: null } as never);
+    vi.mocked(verifyToken).mockResolvedValue({ data: { sub: "user_mobile_owner" } } as never);
+    mockGetUser.mockResolvedValue({
+      firstName: "Mobile",
+      lastName: "Owner",
+      primaryEmailAddress: { emailAddress: "owner@mobile.test" },
+    });
+
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ success: true }),
+    }) as unknown as typeof fetch;
+
+    const req = new Request("http://localhost:3000/api/store/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer good.token" },
+      body: JSON.stringify({ restaurantName: "Phone Bistro" }),
+    });
+
+    try {
+      const res = await POST(req);
+      expect(res.status).not.toBe(401);
+      expect(mockGetUser).toHaveBeenCalledWith("user_mobile_owner");
+      expect(currentUser).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});

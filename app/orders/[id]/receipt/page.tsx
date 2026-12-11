@@ -73,6 +73,9 @@ export default function OrderReceiptPreviewPage() {
         return "http://localhost:3002";
       }
     }
+    if (process.env.NEXT_PUBLIC_BASE_DOMAIN) {
+      return `https://${process.env.NEXT_PUBLIC_BASE_DOMAIN.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
+    }
     return "https://dev-pos-user.get-prest.com";
   }, []);
 

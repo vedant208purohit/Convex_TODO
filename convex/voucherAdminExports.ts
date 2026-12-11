@@ -50,7 +50,202 @@ export const listVoucherActivityLogs = query({
     }
 
     const limit = args.limit && args.limit > 0 ? Math.min(args.limit, 200) : 100;
-    return filtered.slice(0, limit);
+    const sliced = filtered.slice(0, limit);
+
+    if (sliced.length === 0) {
+      return [];
+    }
+
+    // Batch-resolve organization staff, customers, offers, vouchers, purchases, and redemptions
+    const [orgUsers, orgCustomers, orgOffers, orgVouchers, orgPurchases, orgRedemptions] =
+      await Promise.all([
+        ctx.db
+          .query("organizationUsers")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db.query("customers").collect(),
+        ctx.db
+          .query("voucherOffers")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("issuedVouchers")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("voucherPurchases")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("voucherRedemptions")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+      ]);
+
+    const userByClerkId = new Map<string, string>();
+    for (const u of orgUsers) {
+      const displayName =
+        [u.firstName, u.lastName].filter(Boolean).join(" ").trim() ||
+        u.email?.split("@")[0];
+      const clerkKey = (u as any).clerkUserId || (u as any).clerkId || (u as any).userId;
+      if (clerkKey && displayName) {
+        userByClerkId.set(clerkKey, displayName);
+      }
+    }
+
+    const customerByPhone = new Map<string, string>();
+    for (const c of orgCustomers) {
+      const cName = [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+      if (c.phone && cName) {
+        const digits = c.phone.replace(/\D/g, "");
+        customerByPhone.set(c.phone, cName);
+        if (digits.length >= 10) customerByPhone.set(digits.slice(-10), cName);
+      }
+    }
+
+    const offerByKey = new Map<string, string>();
+    for (const o of orgOffers) {
+      const title = o.customerDisplayName || o.internalName;
+      offerByKey.set(o.offerId, title);
+      offerByKey.set(String(o._id), title);
+    }
+
+    const voucherByCode = new Map<string, any>();
+    for (const v of orgVouchers) {
+      voucherByCode.set(v.voucherCode, v);
+      voucherByCode.set(String(v._id), v);
+    }
+
+    const purchaseById = new Map<string, any>();
+    for (const p of orgPurchases) {
+      purchaseById.set(p.purchaseId, p);
+    }
+
+    const redemptionById = new Map<string, any>();
+    for (const r of orgRedemptions) {
+      redemptionById.set(r.redemptionId, r);
+    }
+
+    const isInternalId = (val?: string | null) =>
+      !val || val.startsWith("user_") || val.startsWith("clerk_");
+
+    const formatTxType = (action: string) => {
+      const a = action.toLowerCase();
+      if (a.includes("reconcil") || a.includes("revers") || a.includes("refund")) {
+        return "Voucher Reversed / Refunded";
+      }
+      if (a.includes("redeem")) return "Voucher Redeemed";
+      if (a.includes("claim")) return "Voucher Claimed";
+      if (a.includes("issu")) return "Gift Card Issued";
+      if (a.includes("purchas")) return "Voucher Purchased";
+      if (a.includes("expir")) return "Voucher Expired";
+      if (a.includes("setting") || a.includes("policy")) return "Voucher Settings Updated";
+      if (a.includes("publish")) return "Gift Card Published";
+      if (a.includes("create")) return "Gift Card Created";
+      if (a.includes("update")) return "Gift Card Updated";
+      return action.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    };
+
+    return sliced.map((log) => {
+      const meta: Record<string, any> = (log.metadata as any) || {};
+      const linkedRedemption = redemptionById.get(log.entityId);
+      const linkedPurchase = purchaseById.get(log.entityId);
+      const linkedVoucher =
+        voucherByCode.get(meta.voucherCode || log.entityId) ||
+        (linkedRedemption ? voucherByCode.get(linkedRedemption.voucherCode) : undefined) ||
+        (linkedPurchase?.issuedVoucherCode
+          ? voucherByCode.get(linkedPurchase.issuedVoucherCode)
+          : undefined);
+
+      // Resolve human-readable actor name (never expose user_3JRT... Clerk IDs)
+      const phoneLookup =
+        meta.actorPhone ||
+        meta.customerPhone ||
+        meta.buyerPhone ||
+        linkedRedemption?.redeemedByPhone ||
+        linkedPurchase?.buyerPhone;
+      const phoneDigits = typeof phoneLookup === "string" ? phoneLookup.replace(/\D/g, "").slice(-10) : "";
+
+      let resolvedActorName =
+        (!isInternalId(log.actorName) ? log.actorName : null) ||
+        meta.customerName ||
+        meta.buyerName ||
+        meta.recipientName ||
+        linkedRedemption?.redeemedByName ||
+        linkedRedemption?.currentOwnerName ||
+        linkedPurchase?.buyerName ||
+        linkedVoucher?.currentOwnerName ||
+        (phoneLookup ? customerByPhone.get(phoneLookup) || customerByPhone.get(phoneDigits) : null) ||
+        (log.actorUserId ? userByClerkId.get(log.actorUserId) : null) ||
+        (log.actorUserId?.startsWith("system") ? "System" : null) ||
+        (log.actorRole === "customer" ? "Customer" : "Store Staff");
+
+      if (isInternalId(resolvedActorName)) {
+        resolvedActorName = "Store Staff";
+      }
+
+      const resolvedOfferName =
+        meta.offerName ||
+        linkedRedemption?.offerName ||
+        linkedPurchase?.offerName ||
+        linkedVoucher?.offerName ||
+        offerByKey.get(meta.offerId || log.entityId) ||
+        (log.entityType === "settings" || log.entityType === "module"
+          ? "Voucher Settings"
+          : log.entityId);
+
+      const resolvedAmount =
+        typeof meta.purchaseAmount === "number"
+          ? meta.purchaseAmount
+          : typeof meta.redeemedAmount === "number"
+            ? meta.redeemedAmount
+            : typeof meta.restoredAmount === "number"
+              ? meta.restoredAmount
+              : typeof meta.amount === "number"
+                ? meta.amount
+                : linkedRedemption?.redeemedAmount ?? linkedPurchase?.purchaseAmount ?? null;
+
+      const actionLower = log.action.toLowerCase();
+      const resolvedStatus =
+        actionLower.includes("revers") || actionLower.includes("reconcil")
+          ? "Reversed"
+          : actionLower.includes("fail")
+            ? "Failed"
+            : actionLower.includes("pending") || actionLower.includes("init")
+              ? "Pending"
+              : linkedPurchase?.paymentStatus === "pending"
+                ? "Pending"
+                : linkedPurchase?.paymentStatus === "failed"
+                  ? "Failed"
+                  : linkedRedemption?.status === "reversed"
+                    ? "Reversed"
+                    : "Completed";
+
+      const resolvedReferenceId =
+        meta.voucherCode ||
+        meta.orderId ||
+        linkedRedemption?.orderId ||
+        linkedPurchase?.issuedVoucherCode ||
+        log.entityId;
+
+      const resolvedChannelOrBranch =
+        meta.channel ||
+        linkedRedemption?.channel ||
+        linkedPurchase?.salesChannel ||
+        linkedRedemption?.branch ||
+        null;
+
+      return {
+        ...log,
+        resolvedActorName,
+        resolvedOfferName,
+        resolvedTransactionType: formatTxType(log.action),
+        resolvedAmount,
+        resolvedStatus,
+        resolvedReferenceId,
+        resolvedChannelOrBranch,
+      };
+    });
   },
 });
 

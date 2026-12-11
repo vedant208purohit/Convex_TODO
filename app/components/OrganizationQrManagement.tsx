@@ -6,6 +6,7 @@ import { api } from "../../convex/_generated/api";
 import { DynamicQrCode } from "./DynamicQrCode";
 import { TableQrAnalyticsDetail } from "./TableQrAnalyticsDetail";
 import { QrPerformanceDashboard } from "./QrPerformanceDashboard";
+import { getCanonicalStorefrontUrl } from "../../lib/storefrontUrl";
 
 // ==========================================
 // PIXEL-PERFECT SVG ICONS (PREST THEME)
@@ -640,7 +641,7 @@ export function OrganizationQrManagement() {
   const storeSlug = activeOrg?.slug || "balwant-new";
   const customerBaseUrl =
     process.env.NEXT_PUBLIC_DIGITAL_STORE_BASE_URL ||
-    "https://dev-pos-user.get-prest.com/store";
+    getCanonicalStorefrontUrl({ slug: storeSlug, path: "/store" });
 
   // Organization Feature Flags
   const orgIsDineIn = activeOrg?.isDineIn !== false;

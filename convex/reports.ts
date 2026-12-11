@@ -12,6 +12,7 @@ import {
   getPhoneCodeForCountry,
   formatPhoneNumberWithCountryCode,
 } from "../lib/constants/countries";
+import { ORDER_CHANNEL_LABELS, OrderChannel, resolveOrderChannel } from "./orderChannels";
 
 // Helper: Resolve organization ID or fallback to first available organization
 async function resolveOrganizationId(
@@ -1200,3 +1201,65 @@ export const getOperationalReport = query({
 });
 
 
+
+// =========================================================================
+// SALES BY CHANNEL (api.reports.getSalesByChannelReport)
+// =========================================================================
+export const getSalesByChannelReport = query({
+  args: {
+    organizationId: v.optional(v.id("organizations")),
+    fromTimestamp: v.number(),
+    toTimestamp: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const orgId = await resolveOrganizationId(ctx, args.organizationId);
+    await requirePermission(ctx, "report", "read", orgId ?? args.organizationId);
+    if (!orgId) return { channels: [], platforms: [] };
+
+    const orders = await ctx.db
+      .query("orders")
+      .withIndex("by_created_at", (q) =>
+        q
+          .eq("organizationId", orgId)
+          .gte("createdAt", args.fromTimestamp)
+          .lte("createdAt", args.toTimestamp)
+      )
+      .collect();
+
+    const channelMap = new Map<OrderChannel, { channel: OrderChannel; label: string; orders: number; grossAmount: number }>();
+    const platformMap = new Map<
+      string,
+      { platformKey: string; platformName: string; orders: number; grossAmount: number; commissionAmount: number; payoutAmount: number }
+    >();
+
+    for (const o of orders) {
+      if (isRejectedUnpaidOrder(o)) continue;
+      const channel = o.channel ?? resolveOrderChannel(o.orderSource, Boolean(o.aggregator));
+      const c = channelMap.get(channel) ?? { channel, label: ORDER_CHANNEL_LABELS[channel], orders: 0, grossAmount: 0 };
+      c.orders += 1;
+      c.grossAmount += o.totalAmount || 0;
+      channelMap.set(channel, c);
+
+      if (o.aggregator) {
+        const p = platformMap.get(o.aggregator.platformKey) ?? {
+          platformKey: o.aggregator.platformKey,
+          platformName: o.aggregator.platformName,
+          orders: 0,
+          grossAmount: 0,
+          commissionAmount: 0,
+          payoutAmount: 0,
+        };
+        p.orders += 1;
+        p.grossAmount += o.totalAmount || 0;
+        p.commissionAmount += o.aggregator.commissionAmount;
+        p.payoutAmount += o.aggregator.payoutAmount;
+        platformMap.set(o.aggregator.platformKey, p);
+      }
+    }
+
+    return {
+      channels: Array.from(channelMap.values()).sort((a, b) => b.grossAmount - a.grossAmount),
+      platforms: Array.from(platformMap.values()).sort((a, b) => b.grossAmount - a.grossAmount),
+    };
+  },
+});

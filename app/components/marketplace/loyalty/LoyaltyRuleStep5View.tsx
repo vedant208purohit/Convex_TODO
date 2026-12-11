@@ -1013,7 +1013,7 @@ export function LoyaltyRuleStep5View() {
                 disabled={isSaving}
                 className="flex-1 sm:flex-none px-4 py-2.5 rounded-lg bg-white border border-[#e7e5e4] text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-[#faf2ee] text-xs sm:text-sm font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : "Save for Later"}
+                {isSaving ? "Saving..." : "Save as Draft"}
               </button>
               <button
                 type="button"

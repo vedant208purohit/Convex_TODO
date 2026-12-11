@@ -25,4 +25,13 @@ crons.interval(
   (internal.voucherOffers as any).processScheduledOfferLifecycle
 );
 
+/**
+ * Hourly purge of expired customer "My QR" tokens.
+ */
+crons.interval(
+  "customer-qr-token-purge-1h",
+  { hours: 1 },
+  (internal.customerQr as any).purgeExpiredCustomerQrTokens
+);
+
 export default crons;

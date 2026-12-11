@@ -36,6 +36,16 @@ export function getCanonicalStorefrontUrl(options: StorefrontUrlOptions): string
     ""
   ).trim().replace(/\/$/, "");
 
+  const configuredBaseDomain = (
+    baseDomain ||
+    (typeof process !== "undefined" ? process.env.NEXT_PUBLIC_BASE_DOMAIN : "") ||
+    ""
+  )
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/^\./, "");
+
   let base = "";
 
   if (configuredOrigin) {
@@ -44,8 +54,10 @@ export function getCanonicalStorefrontUrl(options: StorefrontUrlOptions): string
     } else {
       base = configuredOrigin;
     }
-  } else if (baseDomain) {
-    base = cleanSlug ? `https://${cleanSlug}.${baseDomain.replace(/^\./, "")}` : `https://${baseDomain}`;
+  } else if (configuredBaseDomain) {
+    base = cleanSlug
+      ? `https://${cleanSlug}.${configuredBaseDomain}`
+      : `https://${configuredBaseDomain}`;
   } else if (env === "development") {
     base = "http://localhost:3002";
   } else if (typeof window !== "undefined" && window?.location?.hostname) {
@@ -58,10 +70,17 @@ export function getCanonicalStorefrontUrl(options: StorefrontUrlOptions): string
         ? `${window.location.protocol}//${host}:3002`
         : `http://localhost:3002`;
     } else if (host.endsWith("get-prest.com")) {
-      const parts = host.split(".");
-      if (parts[0].startsWith("dev-")) {
+      if (host === "dev.get-prest.com" || host.endsWith(".dev.get-prest.com")) {
+        base = cleanSlug
+          ? `https://${cleanSlug}.dev.get-prest.com`
+          : `https://dev.get-prest.com`;
+      } else if (host.endsWith(".dev-pos-user.get-prest.com")) {
+        base = cleanSlug
+          ? `https://${cleanSlug}.dev-pos-user.get-prest.com`
+          : `https://dev-pos-user.get-prest.com`;
+      } else if (host === "dev-pos-user.get-prest.com" || host.startsWith("dev-")) {
         base = `https://dev-pos-user.get-prest.com`;
-      } else if (parts[0].startsWith("staging-")) {
+      } else if (host.startsWith("staging-") || host.endsWith(".staging.get-prest.com")) {
         base = `https://staging-pos-user.get-prest.com`;
       } else if (cleanSlug) {
         base = `https://${cleanSlug}.ui.get-prest.com`;

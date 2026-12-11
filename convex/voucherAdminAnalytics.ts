@@ -724,10 +724,28 @@ export const getVoucherBranchAnalytics = query({
     const { org } = await requireMember(ctx, args.explicitOrgId);
     const { from, to } = resolveTimeWindow(args.timePreset, args.dateRange);
 
-    const redemptions = await ctx.db
-      .query("voucherRedemptions")
-      .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-      .collect();
+    const [redemptions, orgOrders, orgTables, orgLayouts] = await Promise.all([
+      ctx.db
+        .query("voucherRedemptions")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db
+        .query("orders")
+        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+        .collect(),
+      ctx.db.query("organizationTables").collect(),
+      ctx.db.query("organizationLayouts").collect(),
+    ]);
+
+    const orderByKey = new Map<string, any>();
+    for (const o of orgOrders) {
+      if (o.orderNumber) orderByKey.set(o.orderNumber, o);
+      orderByKey.set(String(o._id), o);
+    }
+    const tableById = new Map<string, any>();
+    for (const t of orgTables) tableById.set(String(t._id), t);
+    const layoutById = new Map<string, string>();
+    for (const l of orgLayouts) layoutById.set(String(l._id), l.name);
 
     const branchMap = new Map<
       string,
@@ -746,7 +764,40 @@ export const getVoucherBranchAnalytics = query({
         r.redeemedAt <= to &&
         (!args.offerId || r.offerId === args.offerId)
       ) {
-        const b = r.branch || org.name || "Store Outlet";
+        let b = r.branch;
+        const isStandaloneUnattributed =
+          !b ||
+          b.toLowerCase() === "main" ||
+          (org.name && b === org.name) ||
+          /^Table\s+\S+$/i.test(b.trim());
+
+        if (isStandaloneUnattributed) {
+          const linkedOrder = r.orderId ? orderByKey.get(r.orderId) : null;
+          if (linkedOrder?.tableId) {
+            const tbl = tableById.get(String(linkedOrder.tableId));
+            if (tbl) {
+              const lName = tbl.layoutId ? layoutById.get(String(tbl.layoutId)) : null;
+              b = lName ? `${lName} • Table ${tbl.tableNumber}` : `Table ${tbl.tableNumber}`;
+            }
+          } else if (
+            linkedOrder?.orderType === "TakeAway" ||
+            linkedOrder?.orderType === "Delivery" ||
+            linkedOrder?.orderType === "DineIn"
+          ) {
+            b = `${org.name || "Store"} • ${linkedOrder.orderType}`;
+          }
+        }
+
+        // Exclude standalone unattributed store-name or standalone "Table X" rows
+        // while preserving valid service-mode/layout combinations (e.g. "Indoor-DineIn • Table T1", "Vedant-Test • Delivery")
+        if (
+          !b ||
+          b.toLowerCase() === "main" ||
+          (org.name && b === org.name) ||
+          /^Table\s+\S+$/i.test(b.trim())
+        ) {
+          continue;
+        }
         if (!branchMap.has(b)) {
           branchMap.set(b, {
             branch: b,

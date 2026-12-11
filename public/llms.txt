@@ -1,0 +1,8 @@
+# PREST POS
+
+> PREST POS is a cloud restaurant point-of-sale, kitchen display, order management, and store operations platform.
+
+## Public Entry Points
+
+- [Sign In](/sign-in): Sign in to access your restaurant workspace and POS tools.
+- [Sign Up](/sign-up): Register an account to access your restaurant workspace and POS tools.

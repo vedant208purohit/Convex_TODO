@@ -1,5 +1,11 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import {
+  orderChannelValidator,
+  orderAggregatorValidator,
+  deliveryChargeSettingsValidator,
+  aggregatorSettingsValidator,
+} from "./orderChannels";
 
 // Strongly Typed Weekly Operating Schedule Validator for Queue Configurations
 const hourIntervalValidator = v.object({
@@ -178,6 +184,10 @@ export default defineSchema({
     language: v.optional(v.string()),
     onboardingDismissedBanner: v.optional(v.boolean()),
     onboardingChecklist: v.optional(v.array(v.number())),
+
+    // Delivery Charge Rules & Aggregator Platforms (see convex/orderChannels.ts)
+    deliveryChargeSettings: v.optional(deliveryChargeSettingsValidator),
+    aggregatorSettings: v.optional(aggregatorSettingsValidator),
   })
     .index("by_legacy_id", ["legacyId"])
     .index("by_slug", ["slug"]),
@@ -288,6 +298,21 @@ export default defineSchema({
     .index("by_email", ["email"])
     .index("by_legacy_id", ["legacyId"])
     .index("by_clerk_user_id", ["clerkUserId"]),
+
+  // Short-lived "My QR" tokens a signed-in customer shows to staff so the
+  // mobile/web POS can identify them with one scan. Only a SHA-256 hash of the
+  // random token is stored; the raw token lives in the customer's QR for ~90s.
+  customerQrTokens: defineTable({
+    customerId: v.id("customers"),
+    tokenHash: v.string(),
+    expiresAt: v.number(),
+    createdAt: v.number(),
+    lastScannedAt: v.optional(v.number()),
+    scanCount: v.optional(v.number()),
+  })
+    .index("by_token_hash", ["tokenHash"])
+    .index("by_customer", ["customerId"])
+    .index("by_expires_at", ["expiresAt"]),
 
   // Customer Addresses Domain Table (Migrated from legacy Rails user_addresses)
   userAddresses: defineTable({
@@ -1123,6 +1148,10 @@ postpaidOrderRequests: defineTable({
       v.literal("ScheduledDelivery")
     ),
     orderSource: v.string(),
+    // Normalized sales channel; older orders derive it from orderSource
+    channel: v.optional(orderChannelValidator),
+    // Delivery platform details when channel is "aggregator"
+    aggregator: v.optional(orderAggregatorValidator),
 
     // Status Tracking
     orderStatusId: v.optional(v.id("organizationOrderProcesses")),
@@ -1151,6 +1180,9 @@ postpaidOrderRequests: defineTable({
     subTotal: v.number(),
     taxTotal: v.number(),
     discountAmount: v.optional(v.number()),
+    voucherDiscountAmount: v.optional(v.number()),
+    voucherCode: v.optional(v.string()),
+    originalTotalAmount: v.optional(v.number()),
     deliveryCharge: v.optional(v.number()),
     totalAmount: v.number(),
 
@@ -1176,6 +1208,7 @@ postpaidOrderRequests: defineTable({
     // Scheduled Delivery Timing (First-class schema fields for scheduled orders)
     scheduledDeliveryDate: v.optional(v.string()),
     scheduledDeliveryTime: v.optional(v.string()),
+    deliveryInstructions: v.optional(v.string()),
 
     paymentMode: v.string(),
     paymentStatus: v.union(
@@ -2449,6 +2482,8 @@ postpaidOrderRequests: defineTable({
     voucherImageUrl: v.optional(v.string()),
     voucherImageAssetId: v.optional(v.id("organization_assets")),
     voucherImageStorageId: v.optional(v.id("_storage")),
+    visualTheme: v.optional(v.string()),
+    artworkPresetId: v.optional(v.string()),
     category: v.string(), // "promotional" | "seasonal" | "gift" | "loyalty" | "event" | "general"
     status: v.union(
       v.literal("draft"),
@@ -2607,6 +2642,8 @@ postpaidOrderRequests: defineTable({
       voucherImageUrl: v.optional(v.string()),
       voucherImageAssetId: v.optional(v.id("organization_assets")),
       voucherImageStorageId: v.optional(v.id("_storage")),
+      visualTheme: v.optional(v.string()),
+      artworkPresetId: v.optional(v.string()),
       internalDescription: v.optional(v.string()),
       customerDescription: v.optional(v.string()),
     }),
@@ -2865,6 +2902,7 @@ postpaidOrderRequests: defineTable({
   })
     .index("by_org", ["organizationId"])
     .index("by_org_and_reservation_id", ["organizationId", "reservationId"])
+    .index("by_org_and_order_id", ["organizationId", "orderId"])
     .index("by_org_and_voucher", ["organizationId", "voucherCode"])
     .index("by_org_and_phone", ["organizationId", "customerPhone"])
     .index("by_voucher_doc_and_status", ["voucherDocId", "status"])
@@ -2914,6 +2952,14 @@ postpaidOrderRequests: defineTable({
     .index("by_org_and_order", ["organizationId", "orderId"])
     .index("by_org_and_timestamp", ["organizationId", "timestamp"])
     .index("by_voucher_doc", ["voucherDocId"]),
+
+  // Post-deploy data migrations already run on this store (see convex/migrations.ts).
+  appliedMigrations: defineTable({
+    name: v.string(),
+    appliedAt: v.number(),
+    batches: v.number(),
+    durationMs: v.number(),
+  }).index("by_name", ["name"]),
 
 }, { schemaValidation: false });
 

@@ -6,6 +6,7 @@ import { useAuth } from "@clerk/nextjs";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import { DynamicQrCode } from "./DynamicQrCode";
+import { getCanonicalStorefrontUrl } from "../../lib/storefrontUrl";
 
 // ==========================================
 // SVG ICONS FOR TABLES & LAYOUTS UI
@@ -2725,7 +2726,7 @@ export function OrganizationTablesSettings() {
                   const storeSlug = organization?.slug || "balwant-new";
                   const customerBaseUrl =
                     process.env.NEXT_PUBLIC_DIGITAL_STORE_BASE_URL ||
-                    "https://dev-pos-user.get-prest.com/store";
+                    getCanonicalStorefrontUrl({ slug: storeSlug, path: "/store" });
                   const base = customerBaseUrl.split("?")[0];
 
                   let qrUrlStr = "";

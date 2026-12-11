@@ -134,14 +134,20 @@ export const getMyVouchers = query({
       }
     }
 
+    const orgDoc = await ctx.db.get(args.organizationId);
+    const orgTimeZone = (orgDoc as any)?.timeZone || (orgDoc as any)?.timezone || "Asia/Kolkata";
     const result = owned.map((v) => {
+      const offer = offerMap.get(String(v.offerDocId));
+      const validFrom = offer?.validityConfig?.offerStartDate ?? null;
+      const isScheduled = Boolean(validFrom && now < validFrom);
       const isExpired = v.expiresAt ? v.expiresAt < now : false;
-      let displayStatus = v.status;
+      let displayStatus: string = v.status;
       if (isExpired && v.status !== "fully_redeemed") {
         displayStatus = "expired";
+      } else if (isScheduled && v.status === "active") {
+        displayStatus = "scheduled";
       }
       const isSentGift = Boolean(v.isGift && phoneCandidates.includes(v.buyerPhone) && !phoneCandidates.includes(v.currentOwnerPhone || ""));
-      const offer = offerMap.get(String(v.offerDocId));
 
       return {
         _id: v._id,
@@ -149,6 +155,13 @@ export const getMyVouchers = query({
         offerName: v.offerName,
         offerId: v.offerId,
         voucherImageUrl: offer?.voucherImageUrl,
+        voucherImageAssetId: offer?.voucherImageAssetId,
+        visualTheme: offer?.visualTheme,
+        artworkPresetId: offer?.artworkPresetId,
+        offerDescription: offer?.customerDescription || offer?.internalDescription,
+        validFrom,
+        isScheduled,
+        timezone: orgTimeZone,
         applicableSalesChannels:
           v.applicableSalesChannels ?? offer?.redemptionConfig?.applicableSalesChannels,
         applicableBranches:

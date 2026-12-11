@@ -22,6 +22,18 @@ import {
 import { findCallerMembership, requireAnyModulePermission } from "./rbac";
 import type { CrudAction } from "../lib/rbac";
 import { resolveOrganizationCurrency } from "../lib/constants/countries";
+import { commitReservationInternal } from "./voucherSharedEngine";
+import {
+  AggregatorPlatform,
+  computeAggregatorFinancials,
+  computeDeliveryCharge,
+  distanceBetween,
+  getEnabledAggregatorPlatforms,
+  resolveOrderChannel,
+} from "./orderChannels";
+
+// Platform order IDs repeat across days on some platforms; only block duplicates inside this window.
+const AGGREGATOR_DUPLICATE_WINDOW_MS = 72 * 60 * 60 * 1000;
 
 async function enforceOrdersPermission(
   ctx: any,
@@ -429,7 +441,16 @@ export const createOrder = mutation({
 
     paymentMode: v.optional(v.string()),
     specialNotes: v.optional(v.string()),
+    deliveryInstructions: v.optional(v.string()),
+    // Order punched in for a delivery platform (Swiggy, Zomato, Uber Eats...). Staff only.
+    aggregator: v.optional(
+      v.object({
+        platformKey: v.string(),
+        externalOrderId: v.string(),
+      })
+    ),
     voucherReservationId: v.optional(v.string()), // Optional voucher redemption reservation to commit upon order creation
+    applyVoucherDiscountFromReservation: v.optional(v.boolean()),
     items: v.array(
       v.object({
         itemId: v.id("items"),
@@ -483,6 +504,46 @@ export const createOrder = mutation({
       args.orderSource === "PREST-QR" ||
       args.orderSource === "PREST-DIGITAL-STORE" ||
       args.orderSource === "PREST-ONLINE";
+
+    // Aggregator orders are punched in by staff only; resolve and validate the platform early.
+    let aggregatorPlatform: AggregatorPlatform | null = null;
+    let aggregatorExternalOrderId = "";
+    if (args.aggregator) {
+      if (!identity) {
+        throw new Error("Sign in as store staff to record a delivery platform order.");
+      }
+      await enforceOrdersPermission(ctx, "create", args.organizationId);
+      if (args.orderType !== "Delivery" && args.orderType !== "TakeAway") {
+        throw new Error("Delivery platform orders must be Delivery or Takeaway orders.");
+      }
+      aggregatorPlatform =
+        getEnabledAggregatorPlatforms(org.aggregatorSettings).find(
+          (p) => p.key === args.aggregator!.platformKey
+        ) ?? null;
+      if (!aggregatorPlatform) {
+        throw new Error("This delivery platform is not enabled for the store.");
+      }
+      aggregatorExternalOrderId = args.aggregator.externalOrderId.trim();
+      if (!aggregatorExternalOrderId || aggregatorExternalOrderId.length > 64) {
+        throw new Error("Enter the platform order ID (up to 64 characters).");
+      }
+      const recentOrders = await ctx.db
+        .query("orders")
+        .withIndex("by_created_at", (q) =>
+          q.eq("organizationId", args.organizationId).gte("createdAt", now - AGGREGATOR_DUPLICATE_WINDOW_MS)
+        )
+        .collect();
+      const duplicate = recentOrders.find(
+        (o) =>
+          o.aggregator?.platformKey === aggregatorPlatform!.key &&
+          o.aggregator.externalOrderId.toLowerCase() === aggregatorExternalOrderId.toLowerCase()
+      );
+      if (duplicate) {
+        throw new Error(
+          `${aggregatorPlatform.name} order ${aggregatorExternalOrderId} is already recorded as order #${duplicate.orderNumber}.`
+        );
+      }
+    }
 
     if (identity && !isCustomerDigitalSource) {
       const callerMember = await findCallerMembership(
@@ -869,17 +930,49 @@ export const createOrder = mutation({
     const subTotal = Math.round(rawSubTotal);
     const taxTotal = Math.round(rawTaxInclusive + rawTaxExclusive);
     const discount = args.discountAmount ?? 0;
-    const delivery = args.deliveryCharge ?? 0;
+    const isDeliveryOrderType =
+      args.orderType === "Delivery" || args.orderType === "ScheduledDelivery";
+    // Platform orders: the platform charges the customer for delivery, not the store.
+    const resolvedDeliveryCharge: number | undefined = aggregatorPlatform
+      ? undefined
+      : args.deliveryCharge !== undefined
+        ? args.deliveryCharge
+        : isDeliveryOrderType && org.deliveryChargeSettings
+          ? computeDeliveryCharge(org.deliveryChargeSettings, {
+              subTotal: Math.round(rawSubTotal),
+              distanceKm: distanceBetween(org, args.deliveryAddress),
+            }).amount || undefined
+          : undefined;
+    const delivery = resolvedDeliveryCharge ?? 0;
 
     // Inclusive tax is already inside subTotal, exclusive tax is added on top
-    const totalAmount = Math.max(0, subTotal + rawTaxExclusive - discount + delivery);
+    const grossTotalBeforeVoucher = Math.max(0, subTotal + rawTaxExclusive - discount + delivery);
+    let voucherDiscountAmount: number | undefined = undefined;
+    let voucherCodeApplied: string | undefined = undefined;
+    let originalTotalAmount: number | undefined = undefined;
+
+    if (args.voucherReservationId && args.applyVoucherDiscountFromReservation) {
+      const preRes = await ctx.db
+        .query("voucherRedemptionReservations")
+        .withIndex("by_org_and_reservation_id", (q) =>
+          q.eq("organizationId", args.organizationId).eq("reservationId", args.voucherReservationId!)
+        )
+        .first();
+      if (preRes && preRes.status === "active" && preRes.otpVerified && now <= preRes.expiresAt) {
+        voucherDiscountAmount = Math.min(preRes.reservedAmount, grossTotalBeforeVoucher);
+        voucherCodeApplied = preRes.voucherCode;
+        originalTotalAmount = grossTotalBeforeVoucher;
+      }
+    }
+
+    const totalAmount = Math.max(0, grossTotalBeforeVoucher - (voucherDiscountAmount ?? 0));
 
     // Build Tax Snapshot
     const taxInfoSnapshot = {
       tax_mode: rawTaxExclusive > 0 ? "exclusive" : "inclusive",
       tax_amount: (taxTotal / 100).toFixed(2),
       sub_total: (subTotal / 100).toFixed(2),
-      discount_amount: (discount / 100).toFixed(2),
+      discount_amount: (((discount + (voucherDiscountAmount ?? 0))) / 100).toFixed(2),
       delivery_charge: (delivery / 100).toFixed(2),
       total_amount: (totalAmount / 100).toFixed(2),
       components: Array.from(taxCompAccumulator.values()).map((c) => ({
@@ -901,8 +994,9 @@ export const createOrder = mutation({
 
     const initialStatus = sequenceProcesses.length > 0 ? sequenceProcesses[0] : null;
 
-    const resolvedPaymentStatus =
-      args.paymentStatus ??
+    const resolvedPaymentStatus = aggregatorPlatform
+      ? ("Paid" as const)
+      : args.paymentStatus ??
       (args.orderSource === "Prest-Cashier" || (args.paymentMode && args.orderSource !== "Prest-Online")
         ? "Paid"
         : "Pending");
@@ -933,7 +1027,8 @@ export const createOrder = mutation({
     const resolvedCustomerEmail = args.customerEmail?.trim() || linkedCustDoc?.email || identity?.email?.trim();
 
     // 5.5 Validate Payment Mode Availability for Store Checkout
-    if (args.paymentMode && args.paymentMode !== "Pending") {
+    // Platform orders are paid to the platform, so no store tender applies.
+    if (!aggregatorPlatform && args.paymentMode && args.paymentMode !== "Pending") {
       await validateActivePaymentMode(ctx, args.organizationId, {
         paymentModeName: args.paymentMode,
       });
@@ -1044,7 +1139,17 @@ export const createOrder = mutation({
       orderNumber,
       tokenNumber,
       orderType: args.orderType,
-      orderSource: args.orderSource ?? "Prest-Cashier",
+      orderSource: aggregatorPlatform ? "Prest-Aggregator" : (args.orderSource ?? "Prest-Cashier"),
+      channel: resolveOrderChannel(args.orderSource ?? "Prest-Cashier", aggregatorPlatform !== null),
+      aggregator: aggregatorPlatform
+        ? {
+            platformKey: aggregatorPlatform.key,
+            platformName: aggregatorPlatform.name,
+            externalOrderId: aggregatorExternalOrderId,
+            commissionBps: aggregatorPlatform.commissionBps,
+            ...computeAggregatorFinancials(totalAmount, aggregatorPlatform.commissionBps),
+          }
+        : undefined,
       orderStatusId: initialStatus?._id,
       orderStatusName: initialStatus?.name ?? "Accepted",
       isCompleted: false,
@@ -1062,7 +1167,11 @@ export const createOrder = mutation({
       subTotal,
       taxTotal,
       discountAmount: args.discountAmount,
-      deliveryCharge: args.deliveryCharge,
+      ...(voucherDiscountAmount !== undefined ? { voucherDiscountAmount } : {}),
+      ...(voucherCodeApplied ? { voucherCode: voucherCodeApplied } : {}),
+      ...(originalTotalAmount !== undefined ? { originalTotalAmount } : {}),
+      deliveryCharge: resolvedDeliveryCharge,
+      deliveryInstructions: args.deliveryInstructions?.trim().slice(0, 500) || undefined,
       userAddressId: args.userAddressId,
       deliveryAddress: args.deliveryAddress,
       scheduledDeliveryDate:
@@ -1078,7 +1187,7 @@ export const createOrder = mutation({
           ? new Date(now).toLocaleTimeString("en-US", { timeZone: orgTimeZone, hour: "numeric", minute: "2-digit", hour12: true })
           : undefined),
       totalAmount,
-      paymentMode: args.paymentMode ?? "Cash",
+      paymentMode: aggregatorPlatform ? aggregatorPlatform.name : (args.paymentMode ?? "Cash"),
       paymentStatus: resolvedPaymentStatus,
       specialNotes: args.specialNotes,
       taxInfoSnapshot,
@@ -1134,7 +1243,7 @@ export const createOrder = mutation({
       await ctx.db.insert("orderPayments", {
         organizationId: args.organizationId,
         orderId,
-        paymentModeName: args.paymentMode ?? "Cash",
+        paymentModeName: aggregatorPlatform ? aggregatorPlatform.name : (args.paymentMode ?? "Cash"),
         paymentType: "Credit",
         amount: totalAmount,
         payAmount: totalAmount,
@@ -1143,7 +1252,8 @@ export const createOrder = mutation({
       });
     }
 
-    // 8.55 Commit Voucher Redemption Reservation if attached
+    // 8.55 Voucher Redemption Reservation: commit ONLY when paymentStatus === "Paid";
+    // otherwise link reservation to this pending order without deducting voucher balance.
     let committedVoucherRedemption: any = undefined;
     if (args.voucherReservationId) {
       const reservation = await ctx.db
@@ -1154,108 +1264,32 @@ export const createOrder = mutation({
         .first();
 
       if (reservation && reservation.status === "active" && reservation.otpVerified && now <= reservation.expiresAt) {
-        const voucher = await ctx.db.get(reservation.voucherDocId);
-        if (voucher && voucher.remainingBalance >= reservation.reservedAmount) {
-          const newRemainingBalance = voucher.remainingBalance - reservation.reservedAmount;
-          const newRedeemedValue = voucher.redeemedValue + reservation.reservedAmount;
-          const newStatus = newRemainingBalance === 0 ? "fully_redeemed" : "partially_redeemed";
-          const redemptionId = `RDM-${now}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-          // Insert redemption record
-          await ctx.db.insert("voucherRedemptions", {
+        if (resolvedPaymentStatus === "Paid") {
+          const voucherBefore = await ctx.db.get(reservation.voucherDocId);
+          const commitRes = await commitReservationInternal(ctx, {
             organizationId: args.organizationId,
-            redemptionId,
-            voucherCode: voucher.voucherCode,
-            voucherDocId: voucher._id,
-            offerId: voucher.offerId,
-            offerDocId: voucher.offerDocId,
-            offerVersion: voucher.offerVersion,
-            offerName: voucher.offerName,
-            orderId: orderNumber || orderId,
-            branch: "main",
-            channel: reservation.channel || "POS",
-            redeemedAmount: reservation.reservedAmount,
-            previousBalance: voucher.remainingBalance,
-            remainingBalance: newRemainingBalance,
-            currency: voucher.currency,
-            originalBuyerName: voucher.buyerName,
-            originalBuyerPhone: voucher.buyerPhone,
-            currentOwnerName: voucher.currentOwnerName,
-            currentOwnerPhone: voucher.currentOwnerPhone,
-            redeemedByCustomerId: voucher.currentOwnerCustomerId,
-            redeemedByName: args.cashierUserId || voucher.currentOwnerName,
-            redeemedByPhone: voucher.currentOwnerPhone,
-            status: "completed",
-            redeemedAt: now,
-            createdAt: now,
-          });
-
-          // Insert authoritative ledger entry
-          await ctx.db.insert("voucherLedgerEntries", {
-            organizationId: args.organizationId,
-            entryId: `VLE-${now}-${Math.floor(1000 + Math.random() * 9000)}`,
-            voucherCode: voucher.voucherCode,
-            voucherDocId: voucher._id,
-            offerId: voucher.offerId,
-            offerDocId: voucher.offerDocId,
-            transactionType: newRemainingBalance === 0 ? "redemption" : "partial_redemption",
-            amount: -reservation.reservedAmount,
-            previousBalance: voucher.remainingBalance,
-            balanceAfter: newRemainingBalance,
-            currency: voucher.currency,
-            channel: reservation.channel || "POS",
-            orderId: orderNumber || orderId,
-            redemptionId,
-            actorCustomerId: voucher.currentOwnerCustomerId,
-            actorPhone: reservation.customerPhone || voucher.currentOwnerPhone,
-            actorName: voucher.currentOwnerName,
-            actorUserId: args.cashierUserId,
-            actorRole: args.cashierUserId ? "cashier" : "customer",
-            timestamp: now,
-            createdAt: now,
-          });
-
-          // Deduct voucher balance
-          await ctx.db.patch(voucher._id, {
-            remainingBalance: newRemainingBalance,
-            redeemedValue: newRedeemedValue,
-            status: newStatus,
-            redemptionCount: (voucher.redemptionCount || 0) + 1,
-            lastRedeemedAt: now,
-            lastRedeemerName: args.cashierUserId || voucher.currentOwnerName,
-            updatedAt: now,
-          });
-
-          // Mark reservation committed
-          await ctx.db.patch(reservation._id, {
-            status: "committed",
-            orderId: orderNumber || orderId,
+            reservation,
+            orderId: orderId.toString(),
+            orderNumber,
             cashierUserId: args.cashierUserId,
+            actorRole: args.cashierUserId ? "cashier" : "customer",
+            now,
+          });
+          committedVoucherRedemption = {
+            redemptionId: commitRes.redemptionId,
+            voucherCode: commitRes.voucherCode,
+            offerName: voucherBefore?.offerName,
+            redeemedAmount: commitRes.redeemedAmount,
+            previousBalance: voucherBefore?.remainingBalance,
+            remainingBalance: commitRes.remainingBalance,
+            currency: commitRes.currency,
+          };
+        } else {
+          await ctx.db.patch(reservation._id, {
+            orderId: orderNumber || orderId.toString(),
+            ...(args.cashierUserId ? { cashierUserId: args.cashierUserId } : {}),
             updatedAt: now,
           });
-
-          // Update offer statistics
-          const offer = await ctx.db.get(voucher.offerDocId);
-          if (offer) {
-            await ctx.db.patch(offer._id, {
-              stats: {
-                ...offer.stats,
-                totalRedeemed: offer.stats.totalRedeemed + 1,
-                totalValueRedeemed: offer.stats.totalValueRedeemed + reservation.reservedAmount,
-              },
-              updatedAt: now,
-            });
-          }
-
-          committedVoucherRedemption = {
-            redemptionId,
-            voucherCode: voucher.voucherCode,
-            offerName: voucher.offerName,
-            redeemedAmount: reservation.reservedAmount,
-            previousBalance: voucher.remainingBalance,
-            remainingBalance: newRemainingBalance,
-            currency: voucher.currency,
-          };
         }
       }
     }
@@ -1353,6 +1387,9 @@ export const createOrder = mutation({
       orderNumber,
       tokenNumber,
       totalAmount: (totalAmount / 100).toFixed(2),
+      totalAmountPaise: totalAmount,
+      originalTotalAmountPaise: originalTotalAmount ?? grossTotalBeforeVoucher,
+      voucherDiscountPaise: voucherDiscountAmount ?? 0,
       voucherRedemption: committedVoucherRedemption,
     };
   },
@@ -1436,6 +1473,8 @@ export const listLiveOrders = query({
         display_sub_total: (order.subTotal / 100).toFixed(2),
         display_tax_total: (order.taxTotal / 100).toFixed(2),
         display_discount_amount: order.discountAmount ? (order.discountAmount / 100).toFixed(2) : "0.00",
+        display_voucher_discount_amount: order.voucherDiscountAmount ? (order.voucherDiscountAmount / 100).toFixed(2) : "0.00",
+        display_original_total_amount: ((order.originalTotalAmount ?? order.totalAmount) / 100).toFixed(2),
         display_total_amount: (order.totalAmount / 100).toFixed(2),
         items: items.map((i) => ({
           ...i,
@@ -1792,6 +1831,8 @@ export const listCustomerOrders = query({
         display_sub_total: (order.subTotal / 100).toFixed(2),
         display_tax_total: (order.taxTotal / 100).toFixed(2),
         display_discount_amount: order.discountAmount ? (order.discountAmount / 100).toFixed(2) : "0.00",
+        display_voucher_discount_amount: order.voucherDiscountAmount ? (order.voucherDiscountAmount / 100).toFixed(2) : "0.00",
+        display_original_total_amount: ((order.originalTotalAmount ?? order.totalAmount) / 100).toFixed(2),
         display_total_amount: (order.totalAmount / 100).toFixed(2),
         items: items.map((i) => ({
           ...i,
@@ -2317,6 +2358,8 @@ export const listOrders = query({
         display_sub_total: (order.subTotal / 100).toFixed(2),
         display_tax_total: (order.taxTotal / 100).toFixed(2),
         display_discount_amount: order.discountAmount ? (order.discountAmount / 100).toFixed(2) : "0.00",
+        display_voucher_discount_amount: order.voucherDiscountAmount ? (order.voucherDiscountAmount / 100).toFixed(2) : "0.00",
+        display_original_total_amount: ((order.originalTotalAmount ?? order.totalAmount) / 100).toFixed(2),
         display_total_amount: (order.totalAmount / 100).toFixed(2),
         item_count: items.length,
         items: items.map((i) => ({
@@ -2540,6 +2583,31 @@ export const confirmOrderPayment = mutation({
         transactionReference: args.transactionReference || args.providerOrderId,
         createdAt: now,
       });
+    }
+
+    // 2.5 Atomically & idempotently commit any pending voucher reservation linked to this order
+    const orderKeys = Array.from(
+      new Set([order.orderNumber, order._id.toString()].filter(Boolean) as string[])
+    );
+    for (const key of orderKeys) {
+      const linkedReservations = await ctx.db
+        .query("voucherRedemptionReservations")
+        .withIndex("by_org_and_order_id", (q) =>
+          q.eq("organizationId", order.organizationId).eq("orderId", key)
+        )
+        .collect();
+      for (const res of linkedReservations) {
+        if (res.status === "active") {
+          await commitReservationInternal(ctx, {
+            organizationId: order.organizationId,
+            reservation: res,
+            orderId: order._id.toString(),
+            orderNumber: order.orderNumber,
+            actorRole: "customer",
+            now,
+          });
+        }
+      }
     }
 
     // 3. Persist or reconcile record in shared polymorphic payment_transactions table idempotently

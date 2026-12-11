@@ -210,6 +210,17 @@ export function VouchersAnalyticsView({
     activeOrg ? { explicitOrgId: activeOrg._id } : "skip"
   );
 
+  const recentActivityLogs = useQuery(
+    api.voucherAdminExports.listVoucherActivityLogs,
+    activeOrg
+      ? {
+          explicitOrgId: activeOrg._id,
+          dateRange: customDateRange,
+          limit: 10,
+        }
+      : "skip"
+  );
+
   // Derived filter options
   const branchOptions = useMemo(() => {
     const names = (branchAnalytics || []).map((b) => b.branch).filter(Boolean);
@@ -1414,6 +1425,69 @@ export function VouchersAnalyticsView({
               )}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      {/* SECTION 8: RECENT VOUCHER ACTIVITY */}
+      <section className="bg-white rounded-2xl p-4 sm:p-6 border border-[#e7e5e4] shadow-xs flex flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-garamond text-lg sm:text-xl font-bold text-[#0c0a09]">
+              Recent Voucher Activity
+            </h2>
+            <p className="text-xs text-[#5e5e5e]">
+              Authoritative ledger of purchases, issuances, redemptions, and reversals
+            </p>
+          </div>
+          <span className="text-[11px] font-semibold text-[#5e5e5e] uppercase tracking-wider">
+            {(recentActivityLogs || []).length} Entries
+          </span>
+        </div>
+        <div className="space-y-2">
+          {!recentActivityLogs || recentActivityLogs.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#5e5e5e]">
+              No voucher activity recorded for the selected range.
+            </div>
+          ) : (
+            recentActivityLogs.map((log: any) => (
+              <div
+                key={log._id}
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#faf8f5] border border-[#e7e5e4]/80"
+              >
+                <div className="flex flex-col min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-[#0c0a09] truncate">
+                      {log.resolvedOfferName || log.metadata?.offerName || log.entityId}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-white border border-[#e7e5e4] text-[#5e5e5e] font-medium">
+                      {log.resolvedTransactionType || log.action}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                      {log.resolvedStatus || "Completed"}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-[#5e5e5e] truncate mt-0.5">
+                    {log.resolvedActorName || "Store Staff"} • Ref:{" "}
+                    <span className="font-mono">{log.resolvedReferenceId || log.entityId}</span>
+                    {log.resolvedChannelOrBranch ? ` • ${log.resolvedChannelOrBranch}` : ""} •{" "}
+                    {new Date(log.timestamp).toLocaleString("en-IN", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      timeZone: activeOrg?.timezone || "Asia/Kolkata",
+                    })}
+                  </span>
+                </div>
+                {typeof log.resolvedAmount === "number" && (
+                  <span className="font-mono text-xs font-bold text-[#0c0a09] shrink-0">
+                    {fmtCurrency(log.resolvedAmount)}
+                  </span>
+                )}
+              </div>
+            ))
+          )}
         </div>
       </section>
 

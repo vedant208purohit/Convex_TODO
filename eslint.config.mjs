@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Generated typed API package (npm run pos-api:build)
+    "packages/pos-api/**",
   ]),
 ]);
 

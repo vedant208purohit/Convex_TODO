@@ -1,0 +1,35 @@
+{
+  "name": "@joshidhruv/pos-api",
+  "version": "0.1.0",
+  "description": "Typed Convex API for the DEFX POS store backend (generated from pos-default). Types only plus a runtime anyApi.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./manifest.json": "./manifest.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "manifest.json",
+    "dist/**/*.d.ts",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "peerDependencies": {
+    "convex": "^1.44.0"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshidhruv/pos-default.git",
+    "directory": "packages/pos-api"
+  }
+}

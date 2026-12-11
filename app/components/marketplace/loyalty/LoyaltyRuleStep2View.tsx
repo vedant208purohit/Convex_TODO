@@ -453,7 +453,11 @@ export function LoyaltyRuleStep2View() {
           </div>
 
           {/* Step 3 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(3))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               3
             </div>
@@ -465,10 +469,14 @@ export function LoyaltyRuleStep2View() {
                 Which Orders Count
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 4 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(4))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               4
             </div>
@@ -480,10 +488,14 @@ export function LoyaltyRuleStep2View() {
                 Conditions
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 5 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(5))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               5
             </div>
@@ -495,10 +507,14 @@ export function LoyaltyRuleStep2View() {
                 Dates &amp; Limits
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 6 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(6))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               6
             </div>
@@ -510,7 +526,7 @@ export function LoyaltyRuleStep2View() {
                 Review &amp; Publish
               </span>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 

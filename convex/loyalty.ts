@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, MutationCtx, query, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { resolveStoreOrganization } from "./organizationUsers";
+import { resolveAssetOrStorageUrl } from "./assetResolver";
 
 export const getLoyaltyStatus = query({
   args: {
@@ -14,16 +15,16 @@ export const getLoyaltyStatus = query({
     const installation = await ctx.db
       .query("marketplaceInstallations")
       .withIndex("by_org_and_app", (q) =>
-        q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+        q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards"),
       )
       .first();
 
     const isInstalled = Boolean(
       installation &&
-        installation.status !== "uninstalled" &&
-        (installation.status === "installed" ||
-          installation.status === "active" ||
-          installation.status === "live")
+      installation.status !== "uninstalled" &&
+      (installation.status === "installed" ||
+        installation.status === "active" ||
+        installation.status === "live"),
     );
 
     // 2. Check loyalty program config
@@ -49,7 +50,11 @@ export const activateLoyaltyApp = mutation({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
     setupMode: v.optional(
-      v.union(v.literal("pending_setup"), v.literal("configured"), v.literal("deferred"))
+      v.union(
+        v.literal("pending_setup"),
+        v.literal("configured"),
+        v.literal("deferred"),
+      ),
     ),
   },
   handler: async (ctx, args) => {
@@ -67,7 +72,7 @@ export const activateLoyaltyApp = mutation({
     const existingInst = await ctx.db
       .query("marketplaceInstallations")
       .withIndex("by_org_and_app", (q) =>
-        q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+        q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards"),
       )
       .first();
 
@@ -75,7 +80,10 @@ export const activateLoyaltyApp = mutation({
     if (existingInst) {
       await ctx.db.patch(existingInst._id, {
         status: mode === "deferred" ? "installed" : "active",
-        statusText: mode === "deferred" ? "Installed — Setup Deferred" : "Active — Setup in Progress",
+        statusText:
+          mode === "deferred"
+            ? "Installed — Setup Deferred"
+            : "Active — Setup in Progress",
         actionType: "configure",
         isPaid: true,
         uninstalledAt: undefined,
@@ -88,7 +96,10 @@ export const activateLoyaltyApp = mutation({
         listingId: listing?._id as any,
         appSlug: "prest-loyalty-rewards",
         status: mode === "deferred" ? "installed" : "active",
-        statusText: mode === "deferred" ? "Installed — Setup Deferred" : "Active — Setup in Progress",
+        statusText:
+          mode === "deferred"
+            ? "Installed — Setup Deferred"
+            : "Active — Setup in Progress",
         actionType: "configure",
         isPaid: true,
         licenseType: "subscription",
@@ -118,7 +129,7 @@ export const activateLoyaltyApp = mutation({
         programName: `${org.name} Rewards`,
         currencyName: "Points",
         earnRateRupees: 100, // ₹100 spent
-        earnPoints: 10,      // 10 pts (1 pt per ₹10)
+        earnPoints: 10, // 10 pts (1 pt per ₹10)
         redeemRatePoints: 100, // 100 pts
         redeemValueRupees: 10, // ₹10 discount
         firstOrderBonus: 50,
@@ -242,7 +253,9 @@ export const activateLoyaltyRule = mutation({
       const existingInst = await ctx.db
         .query("marketplaceInstallations")
         .withIndex("by_org_and_app", (q) =>
-          q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards"),
+          q
+            .eq("organizationId", org._id)
+            .eq("appSlug", "prest-loyalty-rewards"),
         )
         .first();
 
@@ -290,12 +303,18 @@ export const activateLoyaltyRule = mutation({
       };
       if (args.ruleData) {
         if (args.ruleData.ruleName) patchData.ruleName = args.ruleData.ruleName;
-        if (args.ruleData.description) patchData.description = args.ruleData.description;
-        if (args.ruleData.customerSegment) patchData.customerSegment = args.ruleData.customerSegment;
-        if (args.ruleData.actionType) patchData.actionType = args.ruleData.actionType;
-        if (args.ruleData.actionConfig) patchData.actionConfig = args.ruleData.actionConfig;
-        if (args.ruleData.orderScope) patchData.orderScope = args.ruleData.orderScope;
-        if (args.ruleData.conditions) patchData.conditions = args.ruleData.conditions;
+        if (args.ruleData.description)
+          patchData.description = args.ruleData.description;
+        if (args.ruleData.customerSegment)
+          patchData.customerSegment = args.ruleData.customerSegment;
+        if (args.ruleData.actionType)
+          patchData.actionType = args.ruleData.actionType;
+        if (args.ruleData.actionConfig)
+          patchData.actionConfig = args.ruleData.actionConfig;
+        if (args.ruleData.orderScope)
+          patchData.orderScope = args.ruleData.orderScope;
+        if (args.ruleData.conditions)
+          patchData.conditions = args.ruleData.conditions;
         if (args.ruleData.limits) patchData.limits = args.ruleData.limits;
       }
       await ctx.db.patch(targetRuleId, patchData);
@@ -350,7 +369,10 @@ function getInitials(name: string): string {
 function formatShortDateTime(ts: number): string {
   try {
     const d = new Date(ts);
-    const datePart = d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+    const datePart = d.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+    });
     const timePart = d.toLocaleTimeString("en-US", {
       hour: "numeric",
       minute: "2-digit",
@@ -364,7 +386,10 @@ function formatShortDateTime(ts: number): string {
 
 function formatChartDate(ts: number): string {
   try {
-    return new Date(ts).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+    return new Date(ts).toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+    });
   } catch {
     return "Today";
   }
@@ -411,7 +436,9 @@ export const listLoyaltyRules = query({
       rules.map(async (rule) => {
         const effectiveStatus = resolveEffectiveRuleStatus(rule, now, orgTz);
         const ruleEarns = earnEntries.filter(
-          (e) => e.ruleId === rule._id || (!e.ruleId && e.ruleName === rule.ruleName),
+          (e) =>
+            e.ruleId === rule._id ||
+            (!e.ruleId && e.ruleName === rule.ruleName),
         );
         const earnedOrderIds = new Set(
           ruleEarns.map((e) => e.orderId).filter(Boolean),
@@ -422,44 +449,67 @@ export const listLoyaltyRules = query({
             (e.orderId !== undefined && earnedOrderIds.has(e.orderId)),
         );
 
-        const pointsGivenRaw = ruleEarns.reduce((sum, e) => sum + (e.points || 0), 0);
+        const pointsGivenRaw = ruleEarns.reduce(
+          (sum, e) => sum + (e.points || 0),
+          0,
+        );
         const ruleReversedAdj = ledgerEntries.filter(
           (e) =>
             e.type === "adjustment" &&
             e.orderId !== undefined &&
             (e.points || 0) < 0 &&
-            (e.ruleId === rule._id || (!e.ruleId && e.ruleName === rule.ruleName)),
+            (e.ruleId === rule._id ||
+              (!e.ruleId && e.ruleName === rule.ruleName)),
         );
         const reversedPoints = ruleReversedAdj.reduce(
           (sum, e) => sum + Math.abs(e.points || 0),
           0,
         );
         const pointsGiven = Math.max(0, pointsGivenRaw - reversedPoints);
-        const pointsUsed = ruleBurns.reduce((sum, e) => sum + (e.points || 0), 0);
+        const pointsUsed = ruleBurns.reduce(
+          (sum, e) => sum + (e.points || 0),
+          0,
+        );
         const ordersRewarded = ruleEarns.length;
-        const uniquePhones = new Set(ruleEarns.map((e) => normalizePhoneKey(e.phone)));
+        const uniquePhones = new Set(
+          ruleEarns.map((e) => normalizePhoneKey(e.phone)),
+        );
         const customersRewarded = uniquePhones.size;
 
         // Group daily orders for Performance Over Time chart
-        const dayCountMap = new Map<string, { date: string; count: number; ts: number }>();
+        const dayCountMap = new Map<
+          string,
+          { date: string; count: number; ts: number }
+        >();
         for (const e of ruleEarns) {
           const dateLabel = formatChartDate(e.createdAt);
           const existing = dayCountMap.get(dateLabel);
           if (existing) {
             existing.count += 1;
           } else {
-            dayCountMap.set(dateLabel, { date: dateLabel, count: 1, ts: e.createdAt });
+            dayCountMap.set(dateLabel, {
+              date: dateLabel,
+              count: 1,
+              ts: e.createdAt,
+            });
           }
         }
-        const sortedDays = Array.from(dayCountMap.values()).sort((a, b) => a.ts - b.ts);
-        const maxDayCount = sortedDays.reduce((m, d) => Math.max(m, d.count), 0);
+        const sortedDays = Array.from(dayCountMap.values()).sort(
+          (a, b) => a.ts - b.ts,
+        );
+        const maxDayCount = sortedDays.reduce(
+          (m, d) => Math.max(m, d.count),
+          0,
+        );
         const dailyOrders = sortedDays.slice(-7).map((d) => ({
           date: d.date,
           count: d.count,
           peak: maxDayCount > 0 && d.count === maxDayCount,
         }));
         const avgDailyOrders =
-          sortedDays.length > 0 ? Math.round(ordersRewarded / sortedDays.length) : 0;
+          sortedDays.length > 0
+            ? Math.round(ordersRewarded / sortedDays.length)
+            : 0;
 
         const recentEarns = ruleEarns.slice(0, 25);
         const activities = await Promise.all(
@@ -478,14 +528,17 @@ export const listLoyaltyRules = query({
             const member = memberByPhone.get(phoneKey);
             const customerName =
               member?.customerName || orderDoc?.customerName || "Valued Diner";
-            const billAmountPaise = entry.currencyValue ?? orderDoc?.totalAmount ?? 0;
+            const billAmountPaise =
+              entry.currencyValue ?? orderDoc?.totalAmount ?? 0;
 
             return {
               id: entry._id,
               customerName,
               initials: getInitials(customerName),
               phone: orderDoc?.customerPhone || entry.phone,
-              orderNumber: orderDoc?.orderNumber ? `#${orderDoc.orderNumber}` : "#POS",
+              orderNumber: orderDoc?.orderNumber
+                ? `#${orderDoc.orderNumber}`
+                : "#POS",
               billAmount: Math.round((billAmountPaise / 100) * 100) / 100,
               rewardPoints: entry.points,
               dateTime: formatShortDateTime(entry.createdAt),
@@ -531,7 +584,8 @@ export const ensureSingleActiveLoyaltyRule = mutation({
     }
 
     const sorted = [...activeRules].sort(
-      (a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0),
+      (a, b) =>
+        (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0),
     );
     const winner = sorted[0];
     const now = Date.now();
@@ -661,7 +715,9 @@ export const getLoyaltyDashboardMetrics = query({
       }
     }
 
-    const periodEntries = ledgerEntries.filter((e) => e.createdAt >= windowStartMs);
+    const periodEntries = ledgerEntries.filter(
+      (e) => e.createdAt >= windowStartMs,
+    );
     const prevPeriodEntries = ledgerEntries.filter(
       (e) => e.createdAt >= prevWindowStartMs && e.createdAt < windowStartMs,
     );
@@ -670,7 +726,12 @@ export const getLoyaltyDashboardMetrics = query({
       (e) => e.type === "earn" || e.type === "bonus",
     );
     const periodReversed = periodEntries
-      .filter((e) => e.type === "adjustment" && e.orderId !== undefined && (e.points || 0) < 0)
+      .filter(
+        (e) =>
+          e.type === "adjustment" &&
+          e.orderId !== undefined &&
+          (e.points || 0) < 0,
+      )
       .reduce((sum, e) => sum + Math.abs(e.points || 0), 0);
     const periodBurns = periodEntries.filter((e) => e.type === "burn");
 
@@ -686,13 +747,17 @@ export const getLoyaltyDashboardMetrics = query({
 
     let pointsGrowthPercent = "0%";
     if (prevPointsGiven > 0) {
-      const pct = Math.round(((totalPointsGiven - prevPointsGiven) / prevPointsGiven) * 100);
+      const pct = Math.round(
+        ((totalPointsGiven - prevPointsGiven) / prevPointsGiven) * 100,
+      );
       pointsGrowthPercent = pct >= 0 ? `+${pct}%` : `${pct}%`;
     } else if (totalPointsGiven > 0) {
       pointsGrowthPercent = "+100%";
     }
 
-    const uniqueCustomerPhones = new Set(periodEarns.map((e) => normalizePhoneKey(e.phone)));
+    const uniqueCustomerPhones = new Set(
+      periodEarns.map((e) => normalizePhoneKey(e.phone)),
+    );
     const customersRewarded = uniqueCustomerPhones.size;
     let returningCount = 0;
     for (const phoneKey of uniqueCustomerPhones) {
@@ -712,16 +777,20 @@ export const getLoyaltyDashboardMetrics = query({
         q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards"),
       )
       .first();
-    const redemptionRatio = installation?.configuration?.loyaltyRedemptionSettings?.ratio;
+    const redemptionRatio =
+      installation?.configuration?.loyaltyRedemptionSettings?.ratio;
 
     const program = await ctx.db
       .query("loyalty_programs")
       .withIndex("by_org", (q) => q.eq("organizationId", org._id))
       .first();
 
-    const redeemRatePoints = redemptionRatio?.pointsAmount || program?.redeemRatePoints || 100;
-    const redeemValueRupees = redemptionRatio?.currencyValue || program?.redeemValueRupees || 10;
-    const pointRatio = redeemRatePoints > 0 ? redeemValueRupees / redeemRatePoints : 0.1;
+    const redeemRatePoints =
+      redemptionRatio?.pointsAmount || program?.redeemRatePoints || 100;
+    const redeemValueRupees =
+      redemptionRatio?.currencyValue || program?.redeemValueRupees || 10;
+    const pointRatio =
+      redeemRatePoints > 0 ? redeemValueRupees / redeemRatePoints : 0.1;
     const pointsUsedValue = Math.round(pointsUsed * pointRatio);
 
     return {
@@ -869,7 +938,7 @@ export interface LoyaltyCheckoutEvalContext {
 
 export function evaluateLoyaltyRulePoints(
   rule: any,
-  params: LoyaltyCheckoutEvalContext
+  params: LoyaltyCheckoutEvalContext,
 ): number {
   const cfg = rule?.actionConfig || {};
   const scope = rule?.orderScope || {};
@@ -893,7 +962,7 @@ export function evaluateLoyaltyRulePoints(
     const allowedSet = new Set(
       selectedList
         .map((p: string) => normalizePhoneKey(String(p || "")))
-        .filter(Boolean)
+        .filter(Boolean),
     );
     const custPhone = params.customerPhone
       ? normalizePhoneKey(params.customerPhone)
@@ -933,7 +1002,10 @@ export function evaluateLoyaltyRulePoints(
 
   // Step 5: Schedule Date & Time Bounds + Global & Per-Customer Limits
   const nowMs = params.nowMs ?? Date.now();
-  const tz = resolveIanaTimeZone(limits.timezone || cfg.timezone, params.orgTimeZone);
+  const tz = resolveIanaTimeZone(
+    limits.timezone || cfg.timezone,
+    params.orgTimeZone,
+  );
   const clock = getLocalClockParts(nowMs, tz);
   const schedType = limits.scheduleType || "range";
 
@@ -960,7 +1032,10 @@ export function evaluateLoyaltyRulePoints(
     limits.maxTotalOrders !== ""
   ) {
     const capOrders = Number(limits.maxTotalOrders);
-    if (Number.isFinite(capOrders) && (params.ruleEarnOrderCount ?? 0) >= capOrders) {
+    if (
+      Number.isFinite(capOrders) &&
+      (params.ruleEarnOrderCount ?? 0) >= capOrders
+    ) {
       return 0;
     }
   }
@@ -1008,7 +1083,9 @@ export function evaluateLoyaltyRulePoints(
 
   // Step 3: Menu Scope & Bill Calculation Basis (with Step 3 Section 05 Fee Exclusions)
   const discountOffsetRupees =
-    params.hasDiscountApplied && params.discountRupees && params.discountRupees > 0
+    params.hasDiscountApplied &&
+    params.discountRupees &&
+    params.discountRupees > 0
       ? params.discountRupees
       : 0;
   const exclusions = scope.exclusions || {};
@@ -1026,14 +1103,18 @@ export function evaluateLoyaltyRulePoints(
           serviceChargeRupees +
           packagingFeeRupees;
     if (exclusions.excludeTaxes === true) baseBill -= taxRupees;
-    if (exclusions.excludeServiceCharges === true) baseBill -= serviceChargeRupees;
-    if (exclusions.excludePackagingFees === true) baseBill -= packagingFeeRupees;
+    if (exclusions.excludeServiceCharges === true)
+      baseBill -= serviceChargeRupees;
+    if (exclusions.excludePackagingFees === true)
+      baseBill -= packagingFeeRupees;
     effectiveSubtotal = Math.max(0, baseBill);
   } else {
     let baseFood = Math.max(0, subtotalRupees - discountOffsetRupees);
     if (exclusions.excludeTaxes === false) baseFood += taxRupees;
-    if (exclusions.excludeServiceCharges === false) baseFood += serviceChargeRupees;
-    if (exclusions.excludePackagingFees === false) baseFood += packagingFeeRupees;
+    if (exclusions.excludeServiceCharges === false)
+      baseFood += serviceChargeRupees;
+    if (exclusions.excludePackagingFees === false)
+      baseFood += packagingFeeRupees;
     effectiveSubtotal = Math.max(0, baseFood);
   }
 
@@ -1048,7 +1129,9 @@ export function evaluateLoyaltyRulePoints(
 
     if (mode === "categories") {
       const allowedCats = new Set(
-        (scope.selectedCategories || []).map((c: string) => c.trim().toLowerCase())
+        (scope.selectedCategories || []).map((c: string) =>
+          c.trim().toLowerCase(),
+        ),
       );
       for (const it of params.cartItems) {
         const cat = (it.categoryName || "").trim().toLowerCase();
@@ -1078,7 +1161,7 @@ export function evaluateLoyaltyRulePoints(
       subtotalRupees > 0 ? Math.min(1, eligibleSubtotal / subtotalRupees) : 0;
     let adjustedEligible = Math.max(
       0,
-      eligibleSubtotal - discountOffsetRupees * shareRatio
+      eligibleSubtotal - discountOffsetRupees * shareRatio,
     );
     if (scope.billCalcMode === "final_bill") {
       const includedFees =
@@ -1100,13 +1183,13 @@ export function evaluateLoyaltyRulePoints(
   // Step 2: Action Type & Points Calculation
   if (rule.actionType === "first-order") {
     const minSpend = Number(
-      cfg.firstOrderBonus?.minSpend ?? cfg.firstOrderMinSpend ?? 500
+      cfg.firstOrderBonus?.minSpend ?? cfg.firstOrderMinSpend ?? 500,
     );
     const pts = Number(
       cfg.firstOrderBonus?.points ??
         cfg.firstOrderBonusPoints ??
         cfg.bonusPoints ??
-        100
+        100,
     );
     if (!hasPrior && effectiveSubtotal >= minSpend) {
       return Math.max(0, Math.floor(pts));
@@ -1122,7 +1205,7 @@ export function evaluateLoyaltyRulePoints(
         return 0;
       }
       const normalized = cfg.selectedDays.map((d: string) =>
-        String(d).toLowerCase().slice(0, 3)
+        String(d).toLowerCase().slice(0, 3),
       );
       if (!normalized.includes(clock.weekday)) return 0;
     } else if (freq === "dates") {
@@ -1159,7 +1242,9 @@ export function evaluateLoyaltyRulePoints(
           : [];
     const matchingTiers = tiers
       .filter((t: any) => effectiveSubtotal >= Number(t.minAmount || 0))
-      .sort((a: any, b: any) => Number(b.minAmount || 0) - Number(a.minAmount || 0));
+      .sort(
+        (a: any, b: any) => Number(b.minAmount || 0) - Number(a.minAmount || 0),
+      );
     if (matchingTiers.length === 0) return 0;
 
     const basePts = Number(matchingTiers[0].points || 0);
@@ -1189,7 +1274,9 @@ export function evaluateLoyaltyRulePoints(
     }
     const matchingTiers = cfg.amountTiers
       .filter((t: any) => effectiveSubtotal >= Number(t.minAmount || 0))
-      .sort((a: any, b: any) => Number(b.minAmount || 0) - Number(a.minAmount || 0));
+      .sort(
+        (a: any, b: any) => Number(b.minAmount || 0) - Number(a.minAmount || 0),
+      );
     if (matchingTiers.length > 0) {
       return Math.max(0, Math.floor(Number(matchingTiers[0].points || 0)));
     }
@@ -1197,17 +1284,24 @@ export function evaluateLoyaltyRulePoints(
   }
 
   const minOrderSpend = Number(
-    scope.minOrderSpend || cond.minOrderSpend || 1000
+    scope.minOrderSpend || cond.minOrderSpend || 1000,
   );
   if (effectiveSubtotal >= minOrderSpend) {
-    return Math.max(0, Math.floor(Number(cfg.bonusPoints || cfg.bonusFixedPoints || 100)));
+    return Math.max(
+      0,
+      Math.floor(Number(cfg.bonusPoints || cfg.bonusFixedPoints || 100)),
+    );
   }
   return 0;
 }
 
 async function resolveCartItemsCategories(
   ctx: any,
-  cartItems?: Array<{ itemId: string; categoryName?: string; lineTotalPaise: number }>
+  cartItems?: Array<{
+    itemId: string;
+    categoryName?: string;
+    lineTotalPaise: number;
+  }>,
 ) {
   if (!cartItems || cartItems.length === 0) return undefined;
   const resolved = [];
@@ -1239,20 +1333,23 @@ async function collectRuleAndCustomerLedgerUsage(
   activeRules: any[],
   cleanPhone: string,
   nowMs: number,
-  orgTimeZone?: string
+  orgTimeZone?: string,
 ) {
   const needsGlobalBudget = activeRules.some(
     (r) =>
       r?.limits &&
-      ((r.limits.unlimitedOrders === false && r.limits.maxTotalOrders !== undefined) ||
-        (r.limits.unlimitedPoints === false && r.limits.maxTotalPoints !== undefined))
+      ((r.limits.unlimitedOrders === false &&
+        r.limits.maxTotalOrders !== undefined) ||
+        (r.limits.unlimitedPoints === false &&
+          r.limits.maxTotalPoints !== undefined)),
   );
   const needsCustomerFreq = activeRules.some(
     (r) =>
       r?.limits?.customerLimitType === "once" ||
-      (r?.limits?.ordersPerDayLimit !== undefined && r?.limits?.ordersPerDayLimit !== "unlimited") ||
+      (r?.limits?.ordersPerDayLimit !== undefined &&
+        r?.limits?.ordersPerDayLimit !== "unlimited") ||
       (r?.limits?.totalOrdersPerCustomer !== undefined &&
-        r?.limits?.totalOrdersPerCustomer !== "unlimited")
+        r?.limits?.totalOrdersPerCustomer !== "unlimited"),
   );
 
   const ruleOrderCounts = new Map<string, number>();
@@ -1263,11 +1360,14 @@ async function collectRuleAndCustomerLedgerUsage(
 
   const summarizeEntriesWithReversals = (
     entries: any[],
-    countPhoneSpecific: boolean
+    countPhoneSpecific: boolean,
   ) => {
     const orderRuleEarned = new Map<string, number>();
     const orderRuleReversed = new Map<string, number>();
-    const orderRuleMeta = new Map<string, { ruleId: string; phone: string; createdAt: number }>();
+    const orderRuleMeta = new Map<
+      string,
+      { ruleId: string; phone: string; createdAt: number }
+    >();
 
     for (const entry of entries) {
       if (entry.type === "earn") {
@@ -1278,7 +1378,10 @@ async function collectRuleAndCustomerLedgerUsage(
         const rKey = String(entry.ruleId);
         if (entry.orderId) {
           const ok = `${rKey}::${String(entry.orderId)}`;
-          orderRuleEarned.set(ok, (orderRuleEarned.get(ok) || 0) + (entry.points || 0));
+          orderRuleEarned.set(
+            ok,
+            (orderRuleEarned.get(ok) || 0) + (entry.points || 0),
+          );
           if (!orderRuleMeta.has(ok)) {
             orderRuleMeta.set(ok, {
               ruleId: rKey,
@@ -1289,17 +1392,32 @@ async function collectRuleAndCustomerLedgerUsage(
         } else {
           if (!countPhoneSpecific) {
             ruleOrderCounts.set(rKey, (ruleOrderCounts.get(rKey) || 0) + 1);
-            rulePointsSums.set(rKey, (rulePointsSums.get(rKey) || 0) + (entry.points || 0));
+            rulePointsSums.set(
+              rKey,
+              (rulePointsSums.get(rKey) || 0) + (entry.points || 0),
+            );
           }
           if (countPhoneSpecific || entry.phone === cleanPhone) {
-            custRuleTotalCounts.set(rKey, (custRuleTotalCounts.get(rKey) || 0) + 1);
-            const matchingRule = activeRules.find((r) => String(r._id) === rKey);
-            const tz = resolveIanaTimeZone(
-              matchingRule?.limits?.timezone || matchingRule?.actionConfig?.timezone,
-              orgTimeZone
+            custRuleTotalCounts.set(
+              rKey,
+              (custRuleTotalCounts.get(rKey) || 0) + 1,
             );
-            if (getLocalClockParts(entry.createdAt, tz).isoDate === getLocalClockParts(nowMs, tz).isoDate) {
-              custRuleTodayCounts.set(rKey, (custRuleTodayCounts.get(rKey) || 0) + 1);
+            const matchingRule = activeRules.find(
+              (r) => String(r._id) === rKey,
+            );
+            const tz = resolveIanaTimeZone(
+              matchingRule?.limits?.timezone ||
+                matchingRule?.actionConfig?.timezone,
+              orgTimeZone,
+            );
+            if (
+              getLocalClockParts(entry.createdAt, tz).isoDate ===
+              getLocalClockParts(nowMs, tz).isoDate
+            ) {
+              custRuleTodayCounts.set(
+                rKey,
+                (custRuleTodayCounts.get(rKey) || 0) + 1,
+              );
             }
           }
         }
@@ -1310,7 +1428,10 @@ async function collectRuleAndCustomerLedgerUsage(
         entry.ruleId
       ) {
         const ok = `${String(entry.ruleId)}::${String(entry.orderId)}`;
-        orderRuleReversed.set(ok, (orderRuleReversed.get(ok) || 0) + Math.abs(entry.points || 0));
+        orderRuleReversed.set(
+          ok,
+          (orderRuleReversed.get(ok) || 0) + Math.abs(entry.points || 0),
+        );
       }
     }
 
@@ -1319,20 +1440,38 @@ async function collectRuleAndCustomerLedgerUsage(
       const reversed = orderRuleReversed.get(ok) || 0;
       const netPts = Math.max(0, earned - reversed);
       if (!countPhoneSpecific) {
-        rulePointsSums.set(meta.ruleId, (rulePointsSums.get(meta.ruleId) || 0) + netPts);
+        rulePointsSums.set(
+          meta.ruleId,
+          (rulePointsSums.get(meta.ruleId) || 0) + netPts,
+        );
         if (netPts > 0) {
-          ruleOrderCounts.set(meta.ruleId, (ruleOrderCounts.get(meta.ruleId) || 0) + 1);
+          ruleOrderCounts.set(
+            meta.ruleId,
+            (ruleOrderCounts.get(meta.ruleId) || 0) + 1,
+          );
         }
       }
       if (netPts > 0 && cleanPhone && meta.phone === cleanPhone) {
-        custRuleTotalCounts.set(meta.ruleId, (custRuleTotalCounts.get(meta.ruleId) || 0) + 1);
-        const matchingRule = activeRules.find((r) => String(r._id) === meta.ruleId);
-        const tz = resolveIanaTimeZone(
-          matchingRule?.limits?.timezone || matchingRule?.actionConfig?.timezone,
-          orgTimeZone
+        custRuleTotalCounts.set(
+          meta.ruleId,
+          (custRuleTotalCounts.get(meta.ruleId) || 0) + 1,
         );
-        if (getLocalClockParts(meta.createdAt, tz).isoDate === getLocalClockParts(nowMs, tz).isoDate) {
-          custRuleTodayCounts.set(meta.ruleId, (custRuleTodayCounts.get(meta.ruleId) || 0) + 1);
+        const matchingRule = activeRules.find(
+          (r) => String(r._id) === meta.ruleId,
+        );
+        const tz = resolveIanaTimeZone(
+          matchingRule?.limits?.timezone ||
+            matchingRule?.actionConfig?.timezone,
+          orgTimeZone,
+        );
+        if (
+          getLocalClockParts(meta.createdAt, tz).isoDate ===
+          getLocalClockParts(nowMs, tz).isoDate
+        ) {
+          custRuleTodayCounts.set(
+            meta.ruleId,
+            (custRuleTodayCounts.get(meta.ruleId) || 0) + 1,
+          );
         }
       }
     }
@@ -1348,7 +1487,7 @@ async function collectRuleAndCustomerLedgerUsage(
     const customerLedger = await ctx.db
       .query("loyalty_ledger")
       .withIndex("by_org_and_phone", (q: any) =>
-        q.eq("organizationId", orgId).eq("phone", cleanPhone)
+        q.eq("organizationId", orgId).eq("phone", cleanPhone),
       )
       .collect();
     summarizeEntriesWithReversals(customerLedger, true);
@@ -1387,7 +1526,7 @@ function isAlcoholBurnCategory(catName?: string): boolean {
 function isBurnRewardInScheduleAndShift(
   reward: Doc<"loyalty_burn_rewards">,
   nowMs: number,
-  orgTz?: string
+  orgTz?: string,
 ): boolean {
   const lim = (reward.limits as Record<string, any>) || {};
   const tz = resolveIanaTimeZone(lim.timezone, orgTz);
@@ -1395,7 +1534,7 @@ function isBurnRewardInScheduleAndShift(
 
   if (Array.isArray(lim.availableDays) && lim.availableDays.length > 0) {
     const allowedDays = lim.availableDays.map((d: string) =>
-      String(d).toLowerCase().slice(0, 3)
+      String(d).toLowerCase().slice(0, 3),
     );
     if (!allowedDays.includes(clock.weekday)) {
       return false;
@@ -1424,25 +1563,28 @@ function isBurnRewardInScheduleAndShift(
 function isBurnRewardChannelAndOrderEligible(
   reward: Doc<"loyalty_burn_rewards">,
   channel?: "cashier" | "qr" | "online",
-  orderType?: string
+  orderType?: string,
 ): boolean {
   const lim = (reward.limits as Record<string, any>) || {};
   if (channel && lim.claimChannels) {
     const isQrOrOnline = channel === "qr" || channel === "online";
     if (isQrOrOnline && lim.claimChannels.qr === false) return false;
-    if (channel === "cashier" && lim.claimChannels.cashier === false) return false;
+    if (channel === "cashier" && lim.claimChannels.cashier === false)
+      return false;
   }
 
   if (orderType && lim.orderTypes) {
     const normalized = orderType.toLowerCase();
-    if (normalized.includes("dine") && lim.orderTypes.dine_in === false) return false;
+    if (normalized.includes("dine") && lim.orderTypes.dine_in === false)
+      return false;
     if (
       (normalized.includes("take") || normalized.includes("pickup")) &&
       lim.orderTypes.takeaway === false
     ) {
       return false;
     }
-    if (normalized.includes("deliver") && lim.orderTypes.delivery === false) return false;
+    if (normalized.includes("deliver") && lim.orderTypes.delivery === false)
+      return false;
   }
 
   return true;
@@ -1455,7 +1597,7 @@ function isBurnRewardAudienceEligible(
     memberTier?: string | null;
     hasPriorEarnedOrders: boolean;
     allowGuestPreview?: boolean;
-  }
+  },
 ): boolean {
   const segment = reward.audienceSegment || "all";
   const lim = (reward.limits as Record<string, any>) || {};
@@ -1478,7 +1620,9 @@ function isBurnRewardAudienceEligible(
   }
   if (segment === "selected_custom") {
     const phones = Array.isArray(lim.selectedCustomerPhones)
-      ? lim.selectedCustomerPhones.map((p: string) => normalizePhoneKey(String(p)))
+      ? lim.selectedCustomerPhones.map((p: string) =>
+          normalizePhoneKey(String(p)),
+        )
       : [];
     return phones.includes(params.cleanPhone);
   }
@@ -1488,7 +1632,7 @@ function isBurnRewardAudienceEligible(
 function getCadencePeriodStartMs(
   cadence: string | undefined,
   nowMs: number,
-  tz: string
+  tz: string,
 ): number {
   if (!cadence || cadence === "never") return 0;
   const parts = getZonedDateParts(nowMs, tz);
@@ -1496,7 +1640,12 @@ function getCadencePeriodStartMs(
     return resolveZonedMidnightMs(parts.year, parts.month, parts.day, tz);
   }
   if (cadence === "weekly") {
-    const localMid = resolveZonedMidnightMs(parts.year, parts.month, parts.day, tz);
+    const localMid = resolveZonedMidnightMs(
+      parts.year,
+      parts.month,
+      parts.day,
+      tz,
+    );
     return localMid - 6 * 24 * 60 * 60 * 1000;
   }
   if (cadence === "monthly") {
@@ -1515,7 +1664,7 @@ async function computeBurnRewardCartBenefit(
       categoryName?: string;
       lineTotalPaise: number;
     }>;
-  }
+  },
 ): Promise<{
   estimatedDiscountRupees: number;
   estimatedDiscountPaise: number;
@@ -1544,14 +1693,21 @@ async function computeBurnRewardCartBenefit(
         ? reward.eligibleCategories.map((c) => c.trim().toLowerCase())
         : [];
       const matchingItems = items.filter((it) => {
-        if (excludeAlcohol && isAlcoholBurnCategory(it.categoryName)) return false;
-        if (reward.discountScope === "specific_categories" && catWhitelist.length > 0) {
-          return catWhitelist.includes((it.categoryName || "").trim().toLowerCase());
+        if (excludeAlcohol && isAlcoholBurnCategory(it.categoryName))
+          return false;
+        if (
+          reward.discountScope === "specific_categories" &&
+          catWhitelist.length > 0
+        ) {
+          return catWhitelist.includes(
+            (it.categoryName || "").trim().toLowerCase(),
+          );
         }
         return true;
       });
       eligibleRupees =
-        matchingItems.reduce((s, it) => s + Math.max(0, it.lineTotalPaise), 0) / 100;
+        matchingItems.reduce((s, it) => s + Math.max(0, it.lineTotalPaise), 0) /
+        100;
       if (eligibleRupees <= 0) {
         return {
           estimatedDiscountRupees: 0,
@@ -1564,7 +1720,10 @@ async function computeBurnRewardCartBenefit(
 
     let rawDiscount = 0;
     if (reward.discountMode === "flat") {
-      rawDiscount = Math.min(eligibleRupees, Math.max(0, Number(reward.discountValue) || 0));
+      rawDiscount = Math.min(
+        eligibleRupees,
+        Math.max(0, Number(reward.discountValue) || 0),
+      );
     } else {
       const pct = Math.max(0, Math.min(100, Number(reward.discountValue) || 0));
       rawDiscount = (eligibleRupees * pct) / 100;
@@ -1583,16 +1742,21 @@ async function computeBurnRewardCartBenefit(
   }
 
   // Item Redemption
-  const selectedIds = Array.isArray(reward.selectedItemIds) ? reward.selectedItemIds : [];
+  const selectedIds = Array.isArray(reward.selectedItemIds)
+    ? reward.selectedItemIds
+    : [];
   const selectedCats = Array.isArray(reward.selectedCategoryNames)
     ? reward.selectedCategoryNames.map((c) => c.trim().toLowerCase())
     : [];
 
   if (hasCartSnapshot) {
     const qualifying = items.filter((it) => {
-      if (excludeAlcohol && isAlcoholBurnCategory(it.categoryName)) return false;
+      if (excludeAlcohol && isAlcoholBurnCategory(it.categoryName))
+        return false;
       if (reward.itemSelectionMode === "from_category") {
-        return selectedCats.includes((it.categoryName || "").trim().toLowerCase());
+        return selectedCats.includes(
+          (it.categoryName || "").trim().toLowerCase(),
+        );
       }
       return selectedIds.includes(String(it.itemId));
     });
@@ -1639,8 +1803,8 @@ async function computeBurnRewardCartBenefit(
     try {
       const doc: any = await ctx.db.get(idStr as any);
       if (doc?.price !== undefined) {
-        const unitRupees = Number(doc.price) || 0;
-        catalogPaise = Math.max(catalogPaise, Math.round(unitRupees * 100));
+        const unitPaise = Math.round(Number(doc.price) || 0);
+        catalogPaise = Math.max(catalogPaise, unitPaise);
       }
     } catch {}
   }
@@ -1663,12 +1827,16 @@ function generateSecureVoucherCode(): string {
 function computeVoucherExpiryMs(
   claimValidityDays: number | string | undefined,
   nowMs: number,
-  orgTz: string
+  orgTz: string,
 ): number {
   const tz = resolveIanaTimeZone(undefined, orgTz);
   if (claimValidityDays === "same_day") {
     const p = getZonedDateParts(nowMs, tz);
-    return resolveZonedMidnightMs(p.year, p.month, p.day, tz) + 24 * 60 * 60 * 1000 - 1;
+    return (
+      resolveZonedMidnightMs(p.year, p.month, p.day, tz) +
+      24 * 60 * 60 * 1000 -
+      1
+    );
   }
   const days = Math.max(1, Number(claimValidityDays) || 7);
   return nowMs + days * 24 * 60 * 60 * 1000;
@@ -1678,7 +1846,7 @@ async function autoPauseBurnRewardIfDepleted(
   ctx: MutationCtx,
   orgId: Id<"organizations">,
   rewardId: Id<"loyalty_burn_rewards">,
-  nowMs: number
+  nowMs: number,
 ) {
   const reward = await ctx.db.get(rewardId);
   if (
@@ -1697,7 +1865,7 @@ async function autoPauseBurnRewardIfDepleted(
     .withIndex("by_reward", (q) => q.eq("rewardId", rewardId))
     .collect();
   const voucherClaimsCount = vouchers.filter(
-    (v) => v.status === "claimed" || v.status === "redeemed"
+    (v) => v.status === "claimed" || v.status === "redeemed",
   ).length;
 
   const ledgerEntries = await ctx.db
@@ -1706,7 +1874,7 @@ async function autoPauseBurnRewardIfDepleted(
     .collect();
   const netBurns = await computeNetBurnEntries(ctx, ledgerEntries);
   const unvoucheredBurnsCount = netBurns.filter(
-    (b) => b.entry.burnVoucherId === undefined
+    (b) => b.entry.burnVoucherId === undefined,
   ).length;
 
   if (voucherClaimsCount + unvoucheredBurnsCount >= reward.maxTotalClaims) {
@@ -1723,7 +1891,7 @@ async function countBurnRewardClaimsAndCustomerUsage(
   reward: Doc<"loyalty_burn_rewards">,
   cleanPhone: string,
   nowMs: number,
-  orgTz: string
+  orgTz: string,
 ): Promise<{
   totalRewardClaims: number;
   customerPeriodClaims: number;
@@ -1733,7 +1901,7 @@ async function countBurnRewardClaimsAndCustomerUsage(
     .withIndex("by_reward", (q) => q.eq("rewardId", reward._id))
     .collect();
   const activeVouchers = vouchers.filter(
-    (v) => v.status === "claimed" || v.status === "redeemed"
+    (v) => v.status === "claimed" || v.status === "redeemed",
   );
 
   const ledgerEntries = await ctx.db
@@ -1741,11 +1909,17 @@ async function countBurnRewardClaimsAndCustomerUsage(
     .withIndex("by_burn_reward", (q) => q.eq("burnRewardId", reward._id))
     .collect();
   const netBurns = await computeNetBurnEntries(ctx, ledgerEntries);
-  const unvoucheredBurns = netBurns.filter((b) => b.entry.burnVoucherId === undefined);
+  const unvoucheredBurns = netBurns.filter(
+    (b) => b.entry.burnVoucherId === undefined,
+  );
 
   const totalRewardClaims = activeVouchers.length + unvoucheredBurns.length;
 
-  const periodStartMs = getCadencePeriodStartMs(reward.resetCadence, nowMs, orgTz);
+  const periodStartMs = getCadencePeriodStartMs(
+    reward.resetCadence,
+    nowMs,
+    orgTz,
+  );
   let customerPeriodClaims = 0;
   for (const v of activeVouchers) {
     if (
@@ -1788,7 +1962,7 @@ async function evaluateOrgBurnRewardsForMember(
       lineTotalPaise: number;
     }>;
     nowMs: number;
-  }
+  },
 ) {
   const tz = resolveIanaTimeZone(undefined, params.orgTz);
   const [allBurnRewards, memberVouchersRaw] = await Promise.all([
@@ -1800,14 +1974,14 @@ async function evaluateOrgBurnRewardsForMember(
       ? ctx.db
           .query("loyalty_burn_vouchers")
           .withIndex("by_org_and_phone", (q) =>
-            q.eq("organizationId", params.orgId).eq("phone", params.cleanPhone)
+            q.eq("organizationId", params.orgId).eq("phone", params.cleanPhone),
           )
           .collect()
       : Promise.resolve([]),
   ]);
 
   const activeBurnRewards = allBurnRewards.filter(
-    (r) => resolveEffectiveBurnRewardStatus(r, params.nowMs) === "active"
+    (r) => resolveEffectiveBurnRewardStatus(r, params.nowMs) === "active",
   );
 
   const evaluatedRewards: Array<{
@@ -1835,7 +2009,11 @@ async function evaluateOrgBurnRewardsForMember(
 
   for (const reward of activeBurnRewards) {
     if (
-      !isBurnRewardChannelAndOrderEligible(reward, params.channel, params.orderType)
+      !isBurnRewardChannelAndOrderEligible(
+        reward,
+        params.channel,
+        params.orderType,
+      )
     ) {
       continue;
     }
@@ -1861,7 +2039,7 @@ async function evaluateOrgBurnRewardsForMember(
         reward,
         params.cleanPhone,
         params.nowMs,
-        tz
+        tz,
       );
 
     if (
@@ -1899,6 +2077,36 @@ async function evaluateOrgBurnRewardsForMember(
       lockReason = benefit.cartHint;
     }
 
+    let resolvedRewardImageUrl: string | undefined =
+      reward.visualAssetSource === "custom_banner"
+        ? reward.customAssetUrl || undefined
+        : undefined;
+    if (
+      !resolvedRewardImageUrl &&
+      reward.rewardCategory !== "discount_reward"
+    ) {
+      const firstItemId = (reward.selectedItemIds || [])[0];
+      if (firstItemId) {
+        try {
+          const itemDoc: any = await ctx.db.get(firstItemId as any);
+          if (itemDoc) {
+            resolvedRewardImageUrl =
+              (await resolveAssetOrStorageUrl(ctx, {
+                assetId: itemDoc.imageAssetId,
+                storageId: itemDoc.imageStorageId,
+                organizationId: reward.organizationId,
+              })) ||
+              itemDoc.imageUrl ||
+              itemDoc.image ||
+              undefined;
+          }
+        } catch {}
+      }
+    }
+    if (!resolvedRewardImageUrl && reward.customAssetUrl) {
+      resolvedRewardImageUrl = reward.customAssetUrl;
+    }
+
     evaluatedRewards.push({
       rewardId: reward._id,
       title: reward.title,
@@ -1919,7 +2127,7 @@ async function evaluateOrgBurnRewardsForMember(
       excludeAlcohol: lim.excludeAlcohol !== false,
       allowStackingWithEarn: lim.allowStackingWithEarn !== false,
       claimValidityDays: lim.claimValidityDays ?? 7,
-      customAssetUrl: reward.customAssetUrl,
+      customAssetUrl: resolvedRewardImageUrl,
     });
   }
 
@@ -1985,7 +2193,7 @@ type OrderChannelType =
 
 function isChannelEnabled(
   configSettings: any,
-  orderType?: OrderChannelType
+  orderType?: OrderChannelType,
 ): boolean {
   const channels = configSettings?.channels;
   if (!channels) return true;
@@ -2010,7 +2218,9 @@ export const getMemberLoyaltyCheckoutDetails = query({
     phone: v.optional(v.string()),
     subtotalPaise: v.number(),
     orderType: v.optional(v.string()),
-    channel: v.optional(v.union(v.literal("cashier"), v.literal("qr"), v.literal("online"))),
+    channel: v.optional(
+      v.union(v.literal("cashier"), v.literal("qr"), v.literal("online")),
+    ),
     billTotalPaise: v.optional(v.number()),
     discountAmountPaise: v.optional(v.number()),
     taxPaise: v.optional(v.number()),
@@ -2024,8 +2234,8 @@ export const getMemberLoyaltyCheckoutDetails = query({
           itemId: v.string(),
           categoryName: v.optional(v.string()),
           lineTotalPaise: v.number(),
-        })
-      )
+        }),
+      ),
     ),
   },
   handler: async (ctx, args) => {
@@ -2044,23 +2254,27 @@ export const getMemberLoyaltyCheckoutDetails = query({
           ? "online"
           : "cashier");
     if (!hasValidPhone && effectiveChannel === "cashier") {
-      return { isLoyaltyActive: false, hasValidPhone: false, reason: "Invalid phone number" };
+      return {
+        isLoyaltyActive: false,
+        hasValidPhone: false,
+        reason: "Invalid phone number",
+      };
     }
 
     // 1. Check if Loyalty App is installed and active
     const installation = await ctx.db
       .query("marketplaceInstallations")
       .withIndex("by_org_and_app", (q) =>
-        q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+        q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards"),
       )
       .first();
 
     const isInstalled = Boolean(
       installation &&
-        installation.status !== "uninstalled" &&
-        (installation.status === "installed" ||
-          installation.status === "active" ||
-          installation.status === "live")
+      installation.status !== "uninstalled" &&
+      (installation.status === "installed" ||
+        installation.status === "active" ||
+        installation.status === "live"),
     );
 
     if (!isInstalled) {
@@ -2068,9 +2282,13 @@ export const getMemberLoyaltyCheckoutDetails = query({
     }
 
     // 1.5 Strict POS Cashier & Per-Order-Channel Gating
-    const configSettings = installation?.configuration?.loyaltyRedemptionSettings;
+    const configSettings =
+      installation?.configuration?.loyaltyRedemptionSettings;
     if (configSettings?.allowRedemptionInCart === false) {
-      return { isLoyaltyActive: false, reason: "Points redemption in cart & POS is disabled" };
+      return {
+        isLoyaltyActive: false,
+        reason: "Points redemption in cart & POS is disabled",
+      };
     }
     const effectiveOrderChannel: OrderChannelType =
       (args.orderType as OrderChannelType) ||
@@ -2080,7 +2298,10 @@ export const getMemberLoyaltyCheckoutDetails = query({
           ? "TakeAway"
           : "POS");
     if (!isChannelEnabled(configSettings, effectiveOrderChannel)) {
-      return { isLoyaltyActive: false, reason: "Loyalty disabled for this ordering channel" };
+      return {
+        isLoyaltyActive: false,
+        reason: "Loyalty disabled for this ordering channel",
+      };
     }
 
     const nowMs = args.nowMs ?? Date.now();
@@ -2092,17 +2313,20 @@ export const getMemberLoyaltyCheckoutDetails = query({
       .collect();
 
     const activeRulesRaw = allOrgRules.filter(
-      (r) => resolveEffectiveRuleStatus(r, nowMs, orgTz) === "active"
+      (r) => resolveEffectiveRuleStatus(r, nowMs, orgTz) === "active",
     );
 
-    const resolvedCartItems = await resolveCartItemsCategories(ctx, args.cartItems);
+    const resolvedCartItems = await resolveCartItemsCategories(
+      ctx,
+      args.cartItems,
+    );
 
     // 2. Fetch member balance (new members / guests start at 0 points)
     const memberDoc = hasValidPhone
       ? await ctx.db
           .query("loyalty_members")
           .withIndex("by_org_and_phone", (q) =>
-            q.eq("organizationId", org._id).eq("phone", cleanPhone)
+            q.eq("organizationId", org._id).eq("phone", cleanPhone),
           )
           .first()
       : null;
@@ -2111,7 +2335,8 @@ export const getMemberLoyaltyCheckoutDetails = query({
 
     // Pre-check earning rules & active burn rewards
     const activeRules = [...activeRulesRaw].sort(
-      (a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0),
+      (a, b) =>
+        (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0),
     );
     const usage = hasValidPhone
       ? await collectRuleAndCustomerLedgerUsage(
@@ -2120,7 +2345,7 @@ export const getMemberLoyaltyCheckoutDetails = query({
           activeRules,
           cleanPhone,
           nowMs,
-          orgTz
+          orgTz,
         )
       : {
           hasPriorEarnedLedger: false,
@@ -2139,7 +2364,8 @@ export const getMemberLoyaltyCheckoutDetails = query({
       allowGuestPreview: !hasValidPhone,
       memberDoc,
       hasPriorEarnedOrders:
-        usage.hasPriorEarnedLedger || Boolean(memberDoc && memberDoc.totalEarned > 0),
+        usage.hasPriorEarnedLedger ||
+        Boolean(memberDoc && memberDoc.totalEarned > 0),
       currentBalance,
       subtotalRupees,
       channel: effectiveChannel,
@@ -2148,8 +2374,14 @@ export const getMemberLoyaltyCheckoutDetails = query({
       nowMs,
     });
 
-    if (activeRulesRaw.length === 0 && orgBurnEval.activeBurnRewardsCount === 0) {
-      return { isLoyaltyActive: false, reason: "No active loyalty earning offers" };
+    if (
+      activeRulesRaw.length === 0 &&
+      orgBurnEval.activeBurnRewardsCount === 0
+    ) {
+      return {
+        isLoyaltyActive: false,
+        reason: "No active loyalty earning offers",
+      };
     }
 
     // 3. Resolve Redemption Policy (Section 5 minSpend removed — order value rules live in Steps 1-6)
@@ -2159,7 +2391,9 @@ export const getMemberLoyaltyCheckoutDetails = query({
     const minPointsThreshold = configSettings?.minPointsThreshold || 100;
     const rupeeCeilingMode = configSettings?.rupeeCeiling?.mode || "capped";
     const rupeeCeiling =
-      rupeeCeilingMode === "none" ? 0 : (configSettings?.rupeeCeiling?.amount ?? 500);
+      rupeeCeilingMode === "none"
+        ? 0
+        : (configSettings?.rupeeCeiling?.amount ?? 500);
     const orderCapMode = configSettings?.orderCap?.mode || "tiered";
     const tiers = configSettings?.orderCap?.tiers || [
       { min: 500, max: 1999, percent: 15 },
@@ -2214,7 +2448,9 @@ export const getMemberLoyaltyCheckoutDetails = query({
     // 4. Calculate Points to Earn on this order (strictly evaluating Steps 1-5 rules)
 
     const needsOrderHistoryCheck = activeRules.some(
-      (r) => r?.customerSegment === "first_time" || r?.customerSegment === "returning"
+      (r) =>
+        r?.customerSegment === "first_time" ||
+        r?.customerSegment === "returning",
     );
     let hasStorePriorOrder = false;
     if (cleanPhone && needsOrderHistoryCheck && !usage.hasPriorEarnedLedger) {
@@ -2226,7 +2462,7 @@ export const getMemberLoyaltyCheckoutDetails = query({
         (o) =>
           o.isRejected !== true &&
           Boolean(o.customerPhone) &&
-          normalizePhoneKey(o.customerPhone || "") === cleanPhone
+          normalizePhoneKey(o.customerPhone || "") === cleanPhone,
       );
     }
 
@@ -2240,14 +2476,22 @@ export const getMemberLoyaltyCheckoutDetails = query({
     const evalBaseParams = {
       subtotalRupees,
       billTotalRupees:
-        args.billTotalPaise !== undefined ? args.billTotalPaise / 100 : undefined,
+        args.billTotalPaise !== undefined
+          ? args.billTotalPaise / 100
+          : undefined,
       discountRupees:
-        args.discountAmountPaise !== undefined ? args.discountAmountPaise / 100 : undefined,
+        args.discountAmountPaise !== undefined
+          ? args.discountAmountPaise / 100
+          : undefined,
       taxRupees: args.taxPaise !== undefined ? args.taxPaise / 100 : undefined,
       serviceChargeRupees:
-        args.serviceChargePaise !== undefined ? args.serviceChargePaise / 100 : undefined,
+        args.serviceChargePaise !== undefined
+          ? args.serviceChargePaise / 100
+          : undefined,
       packagingFeeRupees:
-        args.packagingFeePaise !== undefined ? args.packagingFeePaise / 100 : undefined,
+        args.packagingFeePaise !== undefined
+          ? args.packagingFeePaise / 100
+          : undefined,
       hasExistingMember: Boolean(memberDoc),
       hasPriorEarnedOrders:
         usage.hasPriorEarnedLedger ||
@@ -2324,12 +2568,14 @@ export const getMemberLoyaltyCheckoutDetails = query({
             ruleEarnOrderCount: usage.ruleOrderCounts.get(rKey) || 0,
             ruleEarnPointsSum: usage.rulePointsSums.get(rKey) || 0,
             customerRuleEarnCount: usage.custRuleTotalCounts.get(rKey) || 0,
-            customerRuleEarnTodayCount: usage.custRuleTodayCounts.get(rKey) || 0,
+            customerRuleEarnTodayCount:
+              usage.custRuleTodayCounts.get(rKey) || 0,
           });
           if (bumpedPts > currentRulePts) {
             nextTier = {
               tierLabel: `Tier ${i + 1}`,
-              amountNeededRupees: Math.round((tierMin - subtotalRupees) * 100) / 100,
+              amountNeededRupees:
+                Math.round((tierMin - subtotalRupees) * 100) / 100,
               pointsReward: bumpedPts,
             };
           }
@@ -2341,7 +2587,10 @@ export const getMemberLoyaltyCheckoutDetails = query({
 
     // Resolve customer display name cleanly from loyalty_members or customers table
     let resolvedCustomerName = memberDoc?.customerName || "";
-    if (hasValidPhone && (!resolvedCustomerName || resolvedCustomerName === "Valued Diner")) {
+    if (
+      hasValidPhone &&
+      (!resolvedCustomerName || resolvedCustomerName === "Valued Diner")
+    ) {
       const custMatches = await ctx.db
         .query("customers")
         .withIndex("by_phone", (q) => q.eq("phone", cleanPhone))
@@ -2357,7 +2606,8 @@ export const getMemberLoyaltyCheckoutDetails = query({
             ).find((c) => c.deletedAt === undefined)
           : undefined);
       if (matchedCust) {
-        resolvedCustomerName = `${matchedCust.firstName || ""} ${matchedCust.lastName || ""}`.trim();
+        resolvedCustomerName =
+          `${matchedCust.firstName || ""} ${matchedCust.lastName || ""}`.trim();
       }
     }
 
@@ -2371,8 +2621,11 @@ export const getMemberLoyaltyCheckoutDetails = query({
       loyaltyProgram?.programName ||
       "Royal Rewards";
     const currencyName =
-      (configSettings?.currencyName || loyaltyProgram?.currencyName || "Royal Points").trim() ||
-      "Royal Points";
+      (
+        configSettings?.currencyName ||
+        loyaltyProgram?.currencyName ||
+        "Royal Points"
+      ).trim() || "Royal Points";
 
     return {
       isLoyaltyActive: true,
@@ -2381,7 +2634,8 @@ export const getMemberLoyaltyCheckoutDetails = query({
       currencyName,
       member: {
         phone: cleanPhone,
-        customerName: resolvedCustomerName || (hasValidPhone ? "Valued Diner" : "Guest"),
+        customerName:
+          resolvedCustomerName || (hasValidPhone ? "Valued Diner" : "Guest"),
         currentBalance,
         tier: memberDoc?.tier || null,
       },
@@ -2396,15 +2650,121 @@ export const getMemberLoyaltyCheckoutDetails = query({
         minSpendAmount: 0,
         rupeeCeiling,
         maxDiscountPercent: maxPercent,
-        allowWithGiftCards: Boolean(configSettings?.allowWithGiftCards ?? false),
+        allowWithGiftCards: Boolean(
+          configSettings?.conditions?.allowWithGiftCards ??
+            configSettings?.allowWithGiftCards ??
+            true,
+        ),
         maxRedeemablePoints,
-        maxRedeemableDiscountRupees: Math.round(maxRedeemableDiscount * 100) / 100,
+        maxRedeemableDiscountRupees:
+          Math.round(maxRedeemableDiscount * 100) / 100,
         maxRedeemableDiscountPaise: Math.round(maxRedeemableDiscount * 100),
       },
       earning: {
         estimatedPointsEarned,
-        eligibleOrderRupees: Math.round(subtotalRupees * 100) / 100,
+        eligibleOrderRupees: (() => {
+          const isTaxExcluded = activeRules.some(
+            (r: any) =>
+              r?.orderScope?.exclusions?.excludeTaxes === true ||
+              r?.orderScope?.billCalcMode === "food_and_drink" ||
+              r?.exclusions?.excludeTaxes === true ||
+              r?.scope?.exclusions?.excludeTaxes === true ||
+              r?.menuScope?.exclusions?.excludeTaxes === true ||
+              r?.conditions?.exclusions?.excludeTaxes === true,
+          );
+          const taxR = args.taxPaise !== undefined ? args.taxPaise / 100 : 0;
+          let baseEligible =
+            args.billTotalPaise !== undefined
+              ? args.billTotalPaise / 100
+              : subtotalRupees;
+          if (
+            Array.isArray(resolvedCartItems) &&
+            resolvedCartItems.length > 0 &&
+            activeRules.some(
+              (r: any) =>
+                r?.orderScope?.menuScopeMode &&
+                r.orderScope.menuScopeMode !== "all",
+            )
+          ) {
+            let eligibleItemsPaise = 0;
+            for (const it of resolvedCartItems) {
+              const matches = activeRules.some((r: any) => {
+                const mode = r?.orderScope?.menuScopeMode;
+                if (!mode || mode === "all") return true;
+                if (mode === "categories") {
+                  const allowed = new Set(
+                    (r?.orderScope?.selectedCategories || []).map((c: string) =>
+                      c.trim().toLowerCase(),
+                    ),
+                  );
+                  return (
+                    it.categoryName &&
+                    allowed.has(it.categoryName.trim().toLowerCase())
+                  );
+                }
+                if (mode === "items") {
+                  const allowed = new Set(
+                    (r?.orderScope?.selectedItemIds || []).map((id: any) =>
+                      String(id),
+                    ),
+                  );
+                  return allowed.has(String(it.itemId));
+                }
+                return true;
+              });
+              if (matches) eligibleItemsPaise += it.lineTotalPaise || 0;
+            }
+            baseEligible =
+              eligibleItemsPaise / 100 + (isTaxExcluded ? 0 : taxR);
+          } else if (isTaxExcluded) {
+            baseEligible = Math.max(0, baseEligible - taxR);
+          }
+          return Math.round(Math.max(0, baseEligible) * 100) / 100;
+        })(),
+        taxesExcluded: activeRules.some(
+          (r: any) =>
+            r?.orderScope?.exclusions?.excludeTaxes === true ||
+            r?.orderScope?.billCalcMode === "food_and_drink" ||
+            r?.exclusions?.excludeTaxes === true ||
+            r?.scope?.exclusions?.excludeTaxes === true ||
+            r?.menuScope?.exclusions?.excludeTaxes === true ||
+            r?.conditions?.exclusions?.excludeTaxes === true ||
+            r?.scope?.billCalcMode === "food_and_drink" ||
+            r?.menuScope?.billCalcMode === "food_and_drink",
+        ),
         offerName,
+        hasActiveEarningRule: activeRules.length > 0,
+        hasEligibleItems:
+          activeRules.length === 0 ||
+          !Array.isArray(resolvedCartItems) ||
+          resolvedCartItems.length === 0 ||
+          activeRules.some((r: any) => {
+            const mode = r?.orderScope?.menuScopeMode;
+            if (!mode || mode === "all") return true;
+            if (mode === "categories") {
+              const allowed = new Set(
+                (r?.orderScope?.selectedCategories || []).map((c: string) =>
+                  c.trim().toLowerCase(),
+                ),
+              );
+              return resolvedCartItems.some(
+                (it) =>
+                  it.categoryName &&
+                  allowed.has(it.categoryName.trim().toLowerCase()),
+              );
+            }
+            if (mode === "items") {
+              const allowed = new Set(
+                (r?.orderScope?.selectedItemIds || []).map((id: any) =>
+                  String(id),
+                ),
+              );
+              return resolvedCartItems.some((it) =>
+                allowed.has(String(it.itemId)),
+              );
+            }
+            return true;
+          }),
         ruleId: matchedRuleId,
         earnedBreakdown,
         nextTier,
@@ -2439,8 +2799,8 @@ export const recordLoyaltyCheckoutTransaction = mutation({
           ruleId: v.id("loyalty_rules"),
           ruleName: v.optional(v.string()),
           points: v.number(),
-        })
-      )
+        }),
+      ),
     ),
   },
   handler: async (ctx, args) => {
@@ -2458,7 +2818,7 @@ export const recordLoyaltyCheckoutTransaction = mutation({
         const existingMember = await ctx.db
           .query("loyalty_members")
           .withIndex("by_org_and_phone", (q) =>
-            q.eq("organizationId", org._id).eq("phone", cleanPhone)
+            q.eq("organizationId", org._id).eq("phone", cleanPhone),
           )
           .first();
         return {
@@ -2473,7 +2833,9 @@ export const recordLoyaltyCheckoutTransaction = mutation({
     }
 
     const clampLoyaltyPoints = (val: number | undefined): number =>
-      typeof val === "number" && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : 0;
+      typeof val === "number" && Number.isFinite(val)
+        ? Math.max(0, Math.floor(val))
+        : 0;
 
     const safeSingleEarn = clampLoyaltyPoints(args.pointsEarned);
     const earnEntries: Array<{
@@ -2490,7 +2852,13 @@ export const recordLoyaltyCheckoutTransaction = mutation({
             }))
             .filter((b) => b.points > 0)
         : safeSingleEarn > 0
-          ? [{ ruleId: args.ruleId, ruleName: args.ruleName, points: safeSingleEarn }]
+          ? [
+              {
+                ruleId: args.ruleId,
+                ruleName: args.ruleName,
+                points: safeSingleEarn,
+              },
+            ]
           : [];
 
     const orderDoc: any = args.orderId ? await ctx.db.get(args.orderId) : null;
@@ -2498,7 +2866,7 @@ export const recordLoyaltyCheckoutTransaction = mutation({
       const existingMember = await ctx.db
         .query("loyalty_members")
         .withIndex("by_org_and_phone", (q) =>
-          q.eq("organizationId", org._id).eq("phone", cleanPhone)
+          q.eq("organizationId", org._id).eq("phone", cleanPhone),
         )
         .first();
       return {
@@ -2540,21 +2908,30 @@ export const recordLoyaltyCheckoutTransaction = mutation({
       }
     }
 
-    const totalEarn = immediateEarnEntries.reduce((sum, e) => sum + e.points, 0);
-    const totalDeferredEarn = deferredEarnEntries.reduce((sum, e) => sum + e.points, 0);
+    const totalEarn = immediateEarnEntries.reduce(
+      (sum, e) => sum + e.points,
+      0,
+    );
+    const totalDeferredEarn = deferredEarnEntries.reduce(
+      (sum, e) => sum + e.points,
+      0,
+    );
 
     // 1. Get or create member record (starting balance 0 for new members)
     const member = await ctx.db
       .query("loyalty_members")
       .withIndex("by_org_and_phone", (q) =>
-        q.eq("organizationId", org._id).eq("phone", cleanPhone)
+        q.eq("organizationId", org._id).eq("phone", cleanPhone),
       )
       .first();
 
     const startingBalance = member ? member.currentBalance : 0;
     const safePointsRedeemed = clampLoyaltyPoints(args.pointsRedeemed);
     const actualRedeemed = Math.min(safePointsRedeemed, startingBalance);
-    const newBalance = Math.max(0, startingBalance - actualRedeemed + totalEarn);
+    const newBalance = Math.max(
+      0,
+      startingBalance - actualRedeemed + totalEarn,
+    );
 
     if (member) {
       await ctx.db.patch(member._id, {
@@ -2577,7 +2954,8 @@ export const recordLoyaltyCheckoutTransaction = mutation({
       });
     }
 
-    let redeemedVoucherId: Id<"loyalty_burn_vouchers"> | undefined = args.burnVoucherId;
+    let redeemedVoucherId: Id<"loyalty_burn_vouchers"> | undefined =
+      args.burnVoucherId;
 
     if (args.burnVoucherId) {
       const preClaimedVoucher = await ctx.db.get(args.burnVoucherId);
@@ -2592,7 +2970,8 @@ export const recordLoyaltyCheckoutTransaction = mutation({
           redeemedAt: now,
           redeemedOrderId: args.orderId,
           redeemedChannel: args.burnCategory === "qr" ? "qr" : "cashier",
-          otpVerificationId: args.otpVerificationId ?? preClaimedVoucher.otpVerificationId,
+          otpVerificationId:
+            args.otpVerificationId ?? preClaimedVoucher.otpVerificationId,
           updatedAt: now,
         });
       }
@@ -2600,15 +2979,21 @@ export const recordLoyaltyCheckoutTransaction = mutation({
 
     // 2. Ledger entries
     if (actualRedeemed > 0) {
-      const burnRewardDoc = args.burnRewardId ? await ctx.db.get(args.burnRewardId) : null;
+      const burnRewardDoc = args.burnRewardId
+        ? await ctx.db.get(args.burnRewardId)
+        : null;
       const validBurnReward =
-        burnRewardDoc && String(burnRewardDoc.organizationId) === String(org._id)
+        burnRewardDoc &&
+        String(burnRewardDoc.organizationId) === String(org._id)
           ? burnRewardDoc
           : null;
-      const resolvedBurnTitle = args.burnRewardTitle?.trim() || validBurnReward?.title;
+      const resolvedBurnTitle =
+        args.burnRewardTitle?.trim() || validBurnReward?.title;
       const resolvedBurnCategory =
         args.burnCategory?.trim() ||
-        (validBurnReward ? deriveBurnCategoryFromReward(validBurnReward).key : undefined);
+        (validBurnReward
+          ? deriveBurnCategoryFromReward(validBurnReward).key
+          : undefined);
 
       if (validBurnReward && !args.burnVoucherId) {
         redeemedVoucherId = await ctx.db.insert("loyalty_burn_vouchers", {
@@ -2655,7 +3040,12 @@ export const recordLoyaltyCheckoutTransaction = mutation({
       });
 
       if (validBurnReward) {
-        await autoPauseBurnRewardIfDepleted(ctx, org._id, validBurnReward._id, now);
+        await autoPauseBurnRewardIfDepleted(
+          ctx,
+          org._id,
+          validBurnReward._id,
+          now,
+        );
       }
     }
 
@@ -2680,7 +3070,7 @@ export const recordLoyaltyCheckoutTransaction = mutation({
       }
 
       const touchedRuleIds = Array.from(
-        new Set(immediateEarnEntries.map((e) => e.ruleId).filter(Boolean))
+        new Set(immediateEarnEntries.map((e) => e.ruleId).filter(Boolean)),
       );
       await autoPauseCappedRulesInternal(ctx, org._id, touchedRuleIds, now);
     }
@@ -2729,14 +3119,18 @@ export const getLoyaltyRedemptionSettings = query({
 
     const config = installation?.configuration || {};
     const savedSettings = config.loyaltyRedemptionSettings || null;
-    const auditLog = Array.isArray(config.loyaltyAuditLog) ? config.loyaltyAuditLog : [];
+    const auditLog = Array.isArray(config.loyaltyAuditLog)
+      ? config.loyaltyAuditLog
+      : [];
 
     const members = await ctx.db
       .query("loyalty_members")
       .withIndex("by_org", (q) => q.eq("organizationId", org._id))
       .collect();
 
-    const membersWithPoints = members.filter((m) => (m.currentBalance || 0) > 0);
+    const membersWithPoints = members.filter(
+      (m) => (m.currentBalance || 0) > 0,
+    );
     const totalOutstandingPoints = membersWithPoints.reduce(
       (sum, m) => sum + (m.currentBalance || 0),
       0,
@@ -2771,8 +3165,12 @@ export const saveLoyaltyRedemptionSettings = mutation({
       .first();
 
     const existingConfig = existingInst?.configuration || {};
-    const wasAlreadyConfigured = Boolean(existingConfig.loyaltyRedemptionSettings);
-    const shouldResetPoints = Boolean(wasAlreadyConfigured && args.resetCustomerPoints);
+    const wasAlreadyConfigured = Boolean(
+      existingConfig.loyaltyRedemptionSettings,
+    );
+    const shouldResetPoints = Boolean(
+      wasAlreadyConfigured && args.resetCustomerPoints,
+    );
 
     let resetCount = 0;
     let resetPointsTotal = 0;
@@ -2956,7 +3354,7 @@ export const listStoreCustomers = query({
         email?: string;
         ordersDelta?: number;
         pointsBalance?: number;
-      }
+      },
     ) => {
       const key = rawPhone ? normalizePhoneKey(rawPhone) : "";
       if (!key || key.length < 7) return;
@@ -2972,7 +3370,11 @@ export const listStoreCustomers = query({
       if (existing) {
         if (validName && existing.name === "Valued Guest") {
           existing.name = validName;
-        } else if (validName && existing.name.length < validName.length && !existing.name.includes(" ")) {
+        } else if (
+          validName &&
+          existing.name.length < validName.length &&
+          !existing.name.includes(" ")
+        ) {
           existing.name = validName;
         }
         if (updates.email && !existing.email) {
@@ -2982,7 +3384,10 @@ export const listStoreCustomers = query({
           existing.ordersCount += updates.ordersDelta;
         }
         if (updates.pointsBalance !== undefined) {
-          existing.pointsBalance = Math.max(existing.pointsBalance, updates.pointsBalance);
+          existing.pointsBalance = Math.max(
+            existing.pointsBalance,
+            updates.pointsBalance,
+          );
         }
       } else {
         directoryMap.set(key, {
@@ -3022,7 +3427,9 @@ export const listStoreCustomers = query({
     return Array.from(directoryMap.values()).sort((a, b) => {
       if (a.name === "Valued Guest" && b.name !== "Valued Guest") return 1;
       if (b.name === "Valued Guest" && a.name !== "Valued Guest") return -1;
-      return a.name.localeCompare(b.name) || a.phoneKey.localeCompare(b.phoneKey);
+      return (
+        a.name.localeCompare(b.name) || a.phoneKey.localeCompare(b.phoneKey)
+      );
     });
   },
 });
@@ -3031,7 +3438,7 @@ async function autoPauseCappedRulesInternal(
   ctx: MutationCtx,
   organizationId: any,
   ruleIds: any[],
-  now: number
+  now: number,
 ) {
   if (!ruleIds.length) return;
   const orgLedger = await ctx.db
@@ -3064,7 +3471,11 @@ async function autoPauseCappedRulesInternal(
           if (entry.type === "earn") {
             earnOrders += 1;
             earnPtsSum += entry.points || 0;
-          } else if (entry.type === "adjustment" && entry.orderId && (entry.points || 0) < 0) {
+          } else if (
+            entry.type === "adjustment" &&
+            entry.orderId &&
+            (entry.points || 0) < 0
+          ) {
             earnPtsSum = Math.max(0, earnPtsSum + (entry.points || 0));
           }
         }
@@ -3085,7 +3496,7 @@ async function autoPauseCappedRulesInternal(
 /** Settles deferred loyalty points when a Pay Later / Pending order is marked Paid. */
 export async function settlePendingLoyaltyEarnForOrderInternal(
   ctx: MutationCtx,
-  orderId: any
+  orderId: any,
 ) {
   const orderDoc: any = await ctx.db.get(orderId);
   if (!orderDoc || orderDoc.isRejected || orderDoc.paymentStatus !== "Paid") {
@@ -3093,7 +3504,11 @@ export async function settlePendingLoyaltyEarnForOrderInternal(
   }
 
   const pending = orderDoc.pendingLoyaltyEarn;
-  if (!pending || !Array.isArray(pending.entries) || pending.entries.length === 0) {
+  if (
+    !pending ||
+    !Array.isArray(pending.entries) ||
+    pending.entries.length === 0
+  ) {
     return { settled: false, pointsEarned: 0 };
   }
 
@@ -3105,10 +3520,14 @@ export async function settlePendingLoyaltyEarnForOrderInternal(
   const alreadyEarnedRuleKeys = new Set(
     existingOrderLedger
       .filter((e) => e.type === "earn")
-      .map((e) => `${e.ruleId ? String(e.ruleId) : "none"}::${e.ruleName || ""}`)
+      .map(
+        (e) => `${e.ruleId ? String(e.ruleId) : "none"}::${e.ruleName || ""}`,
+      ),
   );
 
-  const cleanPhone = normalizePhoneKey(pending.phone || orderDoc.customerPhone || "");
+  const cleanPhone = normalizePhoneKey(
+    pending.phone || orderDoc.customerPhone || "",
+  );
   if (!cleanPhone) {
     await ctx.db.patch(orderId, { pendingLoyaltyEarn: undefined } as any);
     return { settled: false, pointsEarned: 0 };
@@ -3124,11 +3543,14 @@ export async function settlePendingLoyaltyEarnForOrderInternal(
       (e: any) =>
         e.points > 0 &&
         !alreadyEarnedRuleKeys.has(
-          `${e.ruleId ? String(e.ruleId) : "none"}::${e.ruleName || ""}`
-        )
+          `${e.ruleId ? String(e.ruleId) : "none"}::${e.ruleName || ""}`,
+        ),
     );
 
-  const totalEarn = validEntries.reduce((sum: number, e: any) => sum + e.points, 0);
+  const totalEarn = validEntries.reduce(
+    (sum: number, e: any) => sum + e.points,
+    0,
+  );
   if (totalEarn <= 0) {
     await ctx.db.patch(orderId, { pendingLoyaltyEarn: undefined } as any);
     return { settled: false, pointsEarned: 0 };
@@ -3138,7 +3560,7 @@ export async function settlePendingLoyaltyEarnForOrderInternal(
   const member = await ctx.db
     .query("loyalty_members")
     .withIndex("by_org_and_phone", (q) =>
-      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone)
+      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone),
     )
     .first();
 
@@ -3147,7 +3569,8 @@ export async function settlePendingLoyaltyEarnForOrderInternal(
 
   if (member) {
     await ctx.db.patch(member._id, {
-      customerName: pending.customerName || orderDoc.customerName || member.customerName,
+      customerName:
+        pending.customerName || orderDoc.customerName || member.customerName,
       currentBalance: newBalance,
       totalEarned: (member.totalEarned || 0) + totalEarn,
       updatedAt: now,
@@ -3187,9 +3610,14 @@ export async function settlePendingLoyaltyEarnForOrderInternal(
   await ctx.db.patch(orderId, { pendingLoyaltyEarn: undefined } as any);
 
   const touchedRuleIds = Array.from(
-    new Set(validEntries.map((e: any) => e.ruleId).filter(Boolean))
+    new Set(validEntries.map((e: any) => e.ruleId).filter(Boolean)),
   );
-  await autoPauseCappedRulesInternal(ctx, orderDoc.organizationId, touchedRuleIds, now);
+  await autoPauseCappedRulesInternal(
+    ctx,
+    orderDoc.organizationId,
+    touchedRuleIds,
+    now,
+  );
 
   return { settled: true, pointsEarned: totalEarn, newBalance };
 }
@@ -3260,9 +3688,16 @@ async function applyOrderReversalAdjustments(
     deductions: Array<{ ruleId?: any; ruleName?: string; points: number }>;
     restoreNote: string;
     deductNotePrefix: string;
-  }
+  },
 ) {
-  const { orderDoc, cleanPhone, burnToRestore, deductions, restoreNote, deductNotePrefix } = params;
+  const {
+    orderDoc,
+    cleanPhone,
+    burnToRestore,
+    deductions,
+    restoreNote,
+    deductNotePrefix,
+  } = params;
   const positiveDeductions = deductions.filter((d) => d.points > 0);
   if (burnToRestore <= 0 && positiveDeductions.length === 0) {
     return { restoredBurn: 0, deductedEarn: 0 };
@@ -3271,7 +3706,7 @@ async function applyOrderReversalAdjustments(
   const member = await ctx.db
     .query("loyalty_members")
     .withIndex("by_org_and_phone", (q) =>
-      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone)
+      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone),
     )
     .first();
 
@@ -3323,7 +3758,10 @@ async function applyOrderReversalAdjustments(
     await ctx.db.patch(member._id, {
       currentBalance: Math.max(0, runningBal),
       totalEarned: Math.max(0, (member.totalEarned || 0) - totalDeductedEarn),
-      totalRedeemed: Math.max(0, (member.totalRedeemed || 0) - actualRestoredBurn),
+      totalRedeemed: Math.max(
+        0,
+        (member.totalRedeemed || 0) - actualRestoredBurn,
+      ),
       updatedAt: now,
     });
   }
@@ -3341,7 +3779,7 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
     orderId: any;
     mode: "cancel" | "items_modified";
     reason?: string;
-  }
+  },
 ) {
   const orderDoc: any = await ctx.db.get(params.orderId);
   if (!orderDoc) return { reversed: 0, restored: 0 };
@@ -3355,7 +3793,9 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
       : [];
 
   const effectiveMode: "cancel" | "items_modified" =
-    params.mode === "items_modified" && orderItems.length === 0 ? "cancel" : params.mode;
+    params.mode === "items_modified" && orderItems.length === 0
+      ? "cancel"
+      : params.mode;
 
   const orderLedger = await ctx.db
     .query("loyalty_ledger")
@@ -3364,7 +3804,10 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
 
   const summary = summarizeOrderLoyaltyLedger(orderLedger);
   const cleanPhone = normalizePhoneKey(
-    orderDoc.customerPhone || orderDoc.pendingLoyaltyEarn?.phone || summary.phone || ""
+    orderDoc.customerPhone ||
+      orderDoc.pendingLoyaltyEarn?.phone ||
+      summary.phone ||
+      "",
   );
 
   // Full cancellation/rejection: clear deferred pending earn & reverse all eligible rules + restore burn
@@ -3390,11 +3833,20 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
 
     if (!cleanPhone) return { reversed: 0, restored: 0 };
 
-    const deductions: Array<{ ruleId?: any; ruleName?: string; points: number }> = [];
+    const deductions: Array<{
+      ruleId?: any;
+      ruleName?: string;
+      points: number;
+    }> = [];
     for (const bucket of summary.buckets) {
-      const remaining = Math.max(0, bucket.grossEarned - bucket.alreadyReversed);
+      const remaining = Math.max(
+        0,
+        bucket.grossEarned - bucket.alreadyReversed,
+      );
       if (remaining <= 0) continue;
-      const ruleDoc: any = bucket.ruleId ? await ctx.db.get(bucket.ruleId) : null;
+      const ruleDoc: any = bucket.ruleId
+        ? await ctx.db.get(bucket.ruleId)
+        : null;
       if (ruleDoc?.conditions?.excludeCancelledOrders !== false) {
         deductions.push({
           ruleId: bucket.ruleId,
@@ -3422,7 +3874,7 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
   const member = await ctx.db
     .query("loyalty_members")
     .withIndex("by_org_and_phone", (q) =>
-      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone)
+      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone),
     )
     .first();
 
@@ -3431,18 +3883,19 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
     orderItems.map((it: any) => ({
       itemId: String(it.itemId),
       lineTotalPaise: it.totalPrice || 0,
-    }))
+    })),
   );
 
   // Check if customer had earned orders BEFORE this order (excluding this orderId)
   const phoneLedger = await ctx.db
     .query("loyalty_ledger")
     .withIndex("by_org_and_phone", (q) =>
-      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone)
+      q.eq("organizationId", orderDoc.organizationId).eq("phone", cleanPhone),
     )
     .collect();
   const hasPriorEarnedExcludingThisOrder = phoneLedger.some(
-    (e) => e.type === "earn" && String(e.orderId || "") !== String(orderDoc._id)
+    (e) =>
+      e.type === "earn" && String(e.orderId || "") !== String(orderDoc._id),
   );
 
   const evalCtx: LoyaltyCheckoutEvalContext = {
@@ -3462,7 +3915,10 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
   };
 
   // Re-evaluate deferred pendingLoyaltyEarn entries if still pending payment
-  if (orderDoc.pendingLoyaltyEarn && Array.isArray(orderDoc.pendingLoyaltyEarn.entries)) {
+  if (
+    orderDoc.pendingLoyaltyEarn &&
+    Array.isArray(orderDoc.pendingLoyaltyEarn.entries)
+  ) {
     const updatedPending: any[] = [];
     for (const pe of orderDoc.pendingLoyaltyEarn.entries) {
       const ruleDoc: any = pe.ruleId ? await ctx.db.get(pe.ruleId) : null;
@@ -3489,12 +3945,14 @@ export async function reconcileOrderLoyaltyOnCancelOrItemChangeInternal(
   }
 
   // Re-evaluate already credited earn buckets
-  const deductions: Array<{ ruleId?: any; ruleName?: string; points: number }> = [];
+  const deductions: Array<{ ruleId?: any; ruleName?: string; points: number }> =
+    [];
   for (const bucket of summary.buckets) {
     const netSoFar = Math.max(0, bucket.grossEarned - bucket.alreadyReversed);
     if (netSoFar <= 0) continue;
     const ruleDoc: any = bucket.ruleId ? await ctx.db.get(bucket.ruleId) : null;
-    if (!ruleDoc || ruleDoc.conditions?.excludeCancelledOrders === false) continue;
+    if (!ruleDoc || ruleDoc.conditions?.excludeCancelledOrders === false)
+      continue;
 
     const recalculated = evaluateLoyaltyRulePoints(ruleDoc, evalCtx);
     const diff = Math.max(0, netSoFar - Math.max(0, recalculated));
@@ -3530,7 +3988,7 @@ export async function reconcileOrderLoyaltyOnRefundInternal(
     totalCredit: number;
     totalDebit: number;
     nextPaymentStatus: string;
-  }
+  },
 ) {
   if (
     params.nextPaymentStatus !== "Refunded" &&
@@ -3558,7 +4016,10 @@ export async function reconcileOrderLoyaltyOnRefundInternal(
 
   const summary = summarizeOrderLoyaltyLedger(orderLedger);
   const cleanPhone = normalizePhoneKey(
-    orderDoc.customerPhone || orderDoc.pendingLoyaltyEarn?.phone || summary.phone || ""
+    orderDoc.customerPhone ||
+      orderDoc.pendingLoyaltyEarn?.phone ||
+      summary.phone ||
+      "",
   );
   if (!cleanPhone) return { reversed: 0, restored: 0 };
 
@@ -3566,7 +4027,8 @@ export async function reconcileOrderLoyaltyOnRefundInternal(
     ? 1
     : Math.min(1, Math.max(0, params.totalDebit / params.totalCredit));
 
-  const deductions: Array<{ ruleId?: any; ruleName?: string; points: number }> = [];
+  const deductions: Array<{ ruleId?: any; ruleName?: string; points: number }> =
+    [];
   for (const bucket of summary.buckets) {
     if (bucket.grossEarned <= 0) continue;
     const ruleDoc: any = bucket.ruleId ? await ctx.db.get(bucket.ruleId) : null;
@@ -3576,7 +4038,10 @@ export async function reconcileOrderLoyaltyOnRefundInternal(
       refundRatio >= 1
         ? bucket.grossEarned
         : Math.floor(bucket.grossEarned * refundRatio);
-    const additionalDeduct = Math.max(0, targetTotalClawback - bucket.alreadyReversed);
+    const additionalDeduct = Math.max(
+      0,
+      targetTotalClawback - bucket.alreadyReversed,
+    );
     if (additionalDeduct > 0) {
       deductions.push({
         ruleId: bucket.ruleId,
@@ -3607,33 +4072,33 @@ const passThemeValidator = v.union(
   v.literal("noir"),
   v.literal("amber"),
   v.literal("emerald"),
-  v.literal("navy")
+  v.literal("navy"),
 );
 
 const burnRewardCategoryValidator = v.union(
   v.literal("item_redemption"),
-  v.literal("discount_reward")
+  v.literal("discount_reward"),
 );
 
 const itemSelectionModeValidator = v.union(
   v.literal("specific_item"),
   v.literal("from_category"),
-  v.literal("multi_choice_bundle")
+  v.literal("multi_choice_bundle"),
 );
 
 const visualAssetSourceValidator = v.union(
   v.literal("pos_item_photo"),
-  v.literal("custom_banner")
+  v.literal("custom_banner"),
 );
 
 const discountModeValidator = v.union(
   v.literal("percentage"),
-  v.literal("flat")
+  v.literal("flat"),
 );
 
 const discountScopeValidator = v.union(
   v.literal("entire_folio"),
-  v.literal("specific_categories")
+  v.literal("specific_categories"),
 );
 
 const burnStatusValidator = v.union(
@@ -3642,7 +4107,7 @@ const burnStatusValidator = v.union(
   v.literal("scheduled"),
   v.literal("paused"),
   v.literal("ended"),
-  v.literal("archived")
+  v.literal("archived"),
 );
 
 const burnStatusFilterValidator = v.union(
@@ -3651,7 +4116,7 @@ const burnStatusFilterValidator = v.union(
   v.literal("scheduled"),
   v.literal("paused"),
   v.literal("draft"),
-  v.literal("ended")
+  v.literal("ended"),
 );
 
 const burnRewardDocFields = {
@@ -3697,14 +4162,17 @@ type BurnRewardStatus = Doc<"loyalty_burn_rewards">["status"];
 
 function resolveEffectiveBurnRewardStatus(
   reward: Doc<"loyalty_burn_rewards">,
-  nowMs: number
+  nowMs: number,
 ): BurnRewardStatus {
   if (reward.status === "archived") return "archived";
   if (reward.status === "scheduled") {
     if (reward.scheduledEndAt !== undefined && reward.scheduledEndAt < nowMs) {
       return "ended";
     }
-    if (reward.scheduledStartAt === undefined || reward.scheduledStartAt <= nowMs) {
+    if (
+      reward.scheduledStartAt === undefined ||
+      reward.scheduledStartAt <= nowMs
+    ) {
       return "active";
     }
     return "scheduled";
@@ -3720,7 +4188,10 @@ function resolveEffectiveBurnRewardStatus(
 }
 
 function deriveBurnCategoryFromReward(
-  reward: Pick<Doc<"loyalty_burn_rewards">, "rewardCategory" | "itemSelectionMode">
+  reward: Pick<
+    Doc<"loyalty_burn_rewards">,
+    "rewardCategory" | "itemSelectionMode"
+  >,
 ): { key: string; label: string } {
   if (reward.rewardCategory === "item_redemption") {
     const mode = reward.itemSelectionMode as string | undefined;
@@ -3737,7 +4208,7 @@ function deriveBurnCategoryFromReward(
 
 function resolveBurnCategoryMeta(
   entry: Doc<"loyalty_ledger">,
-  reward?: Doc<"loyalty_burn_rewards">
+  reward?: Doc<"loyalty_burn_rewards">,
 ): { key: string; label: string } {
   const rawCat = (entry.burnCategory || "").trim();
   const normalized = rawCat.toLowerCase();
@@ -3764,7 +4235,9 @@ function resolveBurnCategoryMeta(
     if (normalized === "percentage") {
       return { key: "percentage_discount", label: "Percentage Discount" };
     }
-    const slugKey = normalized.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const slugKey = normalized
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "");
     return {
       key: slugKey || "custom_category",
       label: rawCat,
@@ -3780,8 +4253,15 @@ function resolveBurnCategoryMeta(
 
 function getZonedDateParts(
   tsMs: number,
-  timeZone: string
-): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+  timeZone: string,
+): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+} {
   const formatWithTz = (tz: string) => {
     const parts = new Intl.DateTimeFormat("en-US", {
       timeZone: tz,
@@ -3818,7 +4298,7 @@ function resolveZonedMidnightMs(
   year: number,
   month1Based: number,
   day: number,
-  timeZone: string
+  timeZone: string,
 ): number {
   const utcGuess = Date.UTC(year, month1Based - 1, day, 0, 0, 0);
   const targetDayKey = year * 10000 + month1Based * 100 + day;
@@ -3834,7 +4314,7 @@ function resolveZonedMidnightMs(
       parts.day,
       parts.hour,
       parts.minute,
-      parts.second
+      parts.second,
     );
     return zonedAsUtc - flooredProbe;
   };
@@ -3860,10 +4340,18 @@ function resolveZonedMidnightMs(
   const HOUR_MS = 60 * 60 * 1000;
   let lo = result - 2 * HOUR_MS;
   let hi = result + 3 * HOUR_MS;
-  for (let i = 0; i < 24 && toDayKey(getZonedDateParts(lo, timeZone)) >= targetDayKey; i++) {
+  for (
+    let i = 0;
+    i < 24 && toDayKey(getZonedDateParts(lo, timeZone)) >= targetDayKey;
+    i++
+  ) {
     lo -= HOUR_MS;
   }
-  for (let i = 0; i < 24 && toDayKey(getZonedDateParts(hi, timeZone)) < targetDayKey; i++) {
+  for (
+    let i = 0;
+    i < 24 && toDayKey(getZonedDateParts(hi, timeZone)) < targetDayKey;
+    i++
+  ) {
     hi += HOUR_MS;
   }
   while (lo + 1 < hi) {
@@ -3887,11 +4375,13 @@ type NetBurnLedgerEntry = {
 async function computeNetBurnEntries(
   ctx: QueryCtx | MutationCtx,
   ledgerEntries: Doc<"loyalty_ledger">[],
-  orderCache: Map<string, Doc<"orders"> | null> = new Map()
+  orderCache: Map<string, Doc<"orders"> | null> = new Map(),
 ): Promise<NetBurnLedgerEntry[]> {
   const rawBurns = ledgerEntries
     .filter((e) => e.type === "burn" && (e.points || 0) > 0)
-    .sort((a, b) => a.createdAt - b.createdAt || a._creationTime - b._creationTime);
+    .sort(
+      (a, b) => a.createdAt - b.createdAt || a._creationTime - b._creationTime,
+    );
 
   if (rawBurns.length === 0) return [];
 
@@ -3908,7 +4398,7 @@ async function computeNetBurnEntries(
       const orderKey = String(entry.orderId);
       restoredByOrderId.set(
         orderKey,
-        (restoredByOrderId.get(orderKey) || 0) + entry.points
+        (restoredByOrderId.get(orderKey) || 0) + entry.points,
       );
     }
   }
@@ -3927,7 +4417,7 @@ async function computeNetBurnEntries(
       Array.from(orderIdsToFetch.entries()).map(async ([key, orderId]) => {
         const orderDoc = await ctx.db.get(orderId);
         orderCache.set(key, orderDoc);
-      })
+      }),
     );
   }
 
@@ -3980,12 +4470,14 @@ async function computeNetBurnEntries(
 async function markLoyaltyLiveForBurnActivation(
   ctx: MutationCtx,
   organizationId: Id<"organizations">,
-  now: number
+  now: number,
 ) {
   const existingInst = await ctx.db
     .query("marketplaceInstallations")
     .withIndex("by_org_and_app", (q) =>
-      q.eq("organizationId", organizationId).eq("appSlug", "prest-loyalty-rewards")
+      q
+        .eq("organizationId", organizationId)
+        .eq("appSlug", "prest-loyalty-rewards"),
     )
     .first();
 
@@ -4028,7 +4520,7 @@ export const listLoyaltyBurnRewards = query({
       totalClaims: v.number(),
       recentClaims: v.number(),
       totalPointsBurned: v.number(),
-    })
+    }),
   ),
   handler: async (ctx: QueryCtx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
@@ -4110,7 +4602,11 @@ export const listLoyaltyBurnRewards = query({
       if (reward.status === "archived") continue;
 
       const effectiveStatus = resolveEffectiveBurnRewardStatus(reward, now);
-      if (args.status && args.status !== "all" && effectiveStatus !== args.status) {
+      if (
+        args.status &&
+        args.status !== "all" &&
+        effectiveStatus !== args.status
+      ) {
         continue;
       }
 
@@ -4143,7 +4639,7 @@ export const getBurnRewardById = query({
       ...burnRewardDocFields,
       totalClaimsUsed: v.optional(v.number()),
     }),
-    v.null()
+    v.null(),
   ),
   handler: async (ctx: QueryCtx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
@@ -4202,7 +4698,10 @@ export const saveDraftBurnReward = mutation({
     limits: v.optional(v.any()),
   },
   returns: v.id("loyalty_burn_rewards"),
-  handler: async (ctx: MutationCtx, args): Promise<Id<"loyalty_burn_rewards">> => {
+  handler: async (
+    ctx: MutationCtx,
+    args,
+  ): Promise<Id<"loyalty_burn_rewards">> => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
     const now = Date.now();
     const cleanTitle = args.title.trim() || "Untitled Burn Reward";
@@ -4253,9 +4752,12 @@ export const saveDraftBurnReward = mutation({
         patchPayload.visualAssetSource = undefined;
         patchPayload.customAssetUrl = undefined;
 
-        if (args.discountMode !== undefined) patchPayload.discountMode = args.discountMode;
-        if (args.discountValue !== undefined) patchPayload.discountValue = args.discountValue;
-        if (args.hasMaxCap !== undefined) patchPayload.hasMaxCap = args.hasMaxCap;
+        if (args.discountMode !== undefined)
+          patchPayload.discountMode = args.discountMode;
+        if (args.discountValue !== undefined)
+          patchPayload.discountValue = args.discountValue;
+        if (args.hasMaxCap !== undefined)
+          patchPayload.hasMaxCap = args.hasMaxCap;
         if (args.maxDiscountCap !== undefined) {
           patchPayload.maxDiscountCap = args.maxDiscountCap;
         }
@@ -4312,14 +4814,16 @@ export const saveDraftBurnReward = mutation({
         }
       }
 
-      if (args.pointsCost !== undefined) patchPayload.pointsCost = args.pointsCost;
+      if (args.pointsCost !== undefined)
+        patchPayload.pointsCost = args.pointsCost;
       if (args.unlimitedClaims !== undefined) {
         patchPayload.unlimitedClaims = args.unlimitedClaims;
       }
       if (args.maxTotalClaims !== undefined) {
         patchPayload.maxTotalClaims = args.maxTotalClaims;
       }
-      if (args.resetCadence !== undefined) patchPayload.resetCadence = args.resetCadence;
+      if (args.resetCadence !== undefined)
+        patchPayload.resetCadence = args.resetCadence;
       if (args.scheduledStartAt !== undefined) {
         patchPayload.scheduledStartAt = args.scheduledStartAt;
       }
@@ -4348,7 +4852,9 @@ export const saveDraftBurnReward = mutation({
         isDiscount || args.itemSelectionMode === "from_category"
           ? undefined
           : args.selectedItemIds,
-      selectedCategoryNames: isDiscount ? undefined : args.selectedCategoryNames,
+      selectedCategoryNames: isDiscount
+        ? undefined
+        : args.selectedCategoryNames,
       bundlePickCount:
         isDiscount ||
         args.itemSelectionMode === "specific_item" ||
@@ -4356,7 +4862,9 @@ export const saveDraftBurnReward = mutation({
           ? undefined
           : args.bundlePickCount,
       visualAssetSource: isDiscount ? undefined : args.visualAssetSource,
-      customAssetUrl: isDiscount ? undefined : cleanOptionalText(args.customAssetUrl),
+      customAssetUrl: isDiscount
+        ? undefined
+        : cleanOptionalText(args.customAssetUrl),
       discountMode: isDiscount ? args.discountMode : undefined,
       discountValue: isDiscount ? args.discountValue : undefined,
       hasMaxCap: isDiscount ? args.hasMaxCap : undefined,
@@ -4423,8 +4931,13 @@ export const activateBurnReward = mutation({
     ) {
       throw new Error("Points cost must be greater than 0");
     }
-    if (existing.scheduledEndAt !== undefined && existing.scheduledEndAt <= now) {
-      throw new Error("Cannot activate a reward whose scheduled end date is in the past");
+    if (
+      existing.scheduledEndAt !== undefined &&
+      existing.scheduledEndAt <= now
+    ) {
+      throw new Error(
+        "Cannot activate a reward whose scheduled end date is in the past",
+      );
     }
 
     const nextStatus: "active" | "scheduled" =
@@ -4453,12 +4966,20 @@ export const toggleBurnRewardStatus = mutation({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
     rewardId: v.id("loyalty_burn_rewards"),
-    status: v.union(v.literal("active"), v.literal("paused"), v.literal("ended")),
+    status: v.union(
+      v.literal("active"),
+      v.literal("paused"),
+      v.literal("ended"),
+    ),
   },
   returns: v.object({
     success: v.boolean(),
     rewardId: v.id("loyalty_burn_rewards"),
-    status: v.union(v.literal("active"), v.literal("paused"), v.literal("ended")),
+    status: v.union(
+      v.literal("active"),
+      v.literal("paused"),
+      v.literal("ended"),
+    ),
   }),
   handler: async (ctx: MutationCtx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
@@ -4470,7 +4991,9 @@ export const toggleBurnRewardStatus = mutation({
       throw new Error("Cannot change status of an archived reward");
     }
     if (existing.status === "draft") {
-      throw new Error("Cannot toggle status of a draft reward; activate it first");
+      throw new Error(
+        "Cannot toggle status of a draft reward; activate it first",
+      );
     }
     if (
       args.status === "active" &&
@@ -4589,9 +5112,10 @@ export const archiveBurnReward = mutation({
 
 function resolveOrgBurnPointRatio(
   installation: Doc<"marketplaceInstallations"> | null,
-  program: Doc<"loyalty_programs"> | null
+  program: Doc<"loyalty_programs"> | null,
 ): number {
-  const ratioCfg = installation?.configuration?.loyaltyRedemptionSettings?.ratio;
+  const ratioCfg =
+    installation?.configuration?.loyaltyRedemptionSettings?.ratio;
   const ratioPts =
     Number(ratioCfg?.pointsAmount) > 0
       ? Number(ratioCfg.pointsAmount)
@@ -4631,7 +5155,7 @@ async function enrichBurnRedemptions(
     memberByPhone: Map<string, Doc<"loyalty_members">>;
     pointRatio: number;
     orderCache: Map<string, Doc<"orders"> | null>;
-  }
+  },
 ): Promise<EnrichedBurnRedemption[]> {
   const tableCache = new Map<string, Doc<"organizationTables"> | null>();
   const customerNameCache = new Map<string, string>();
@@ -4640,7 +5164,11 @@ async function enrichBurnRedemptions(
     const trimmed = (raw || "").trim();
     if (!trimmed) return "";
     const lower = trimmed.toLowerCase();
-    if (lower === "guest" || lower === "valued diner" || lower === "valued guest") {
+    if (
+      lower === "guest" ||
+      lower === "valued diner" ||
+      lower === "valued guest"
+    ) {
       return "";
     }
     return trimmed;
@@ -4683,10 +5211,12 @@ async function enrichBurnRedemptions(
         Math.round(
           (typeof netCurrencyValuePaise === "number"
             ? netCurrencyValuePaise / 100
-            : netPoints * opts.pointRatio) * 100
+            : netPoints * opts.pointRatio) * 100,
         ) / 100;
 
-      const phoneKey = normalizePhoneKey(entry.phone || orderDoc?.customerPhone || "");
+      const phoneKey = normalizePhoneKey(
+        entry.phone || orderDoc?.customerPhone || "",
+      );
       const member = phoneKey ? opts.memberByPhone.get(phoneKey) : undefined;
       let resolvedName =
         isUsableCustomerName(member?.customerName) ||
@@ -4696,7 +5226,7 @@ async function enrichBurnRedemptions(
         const custDoc = await ctx.db.get(orderDoc.customerId);
         if (custDoc && custDoc.deletedAt === undefined) {
           resolvedName = isUsableCustomerName(
-            `${custDoc.firstName || ""} ${custDoc.lastName || ""}`
+            `${custDoc.firstName || ""} ${custDoc.lastName || ""}`,
           );
         }
       }
@@ -4706,7 +5236,12 @@ async function enrichBurnRedemptions(
           resolvedName = customerNameCache.get(phoneKey) || "";
         } else {
           const candidatePhones = Array.from(
-            new Set([phoneKey, `+91${phoneKey}`, `91${phoneKey}`, entry.phone.trim()])
+            new Set([
+              phoneKey,
+              `+91${phoneKey}`,
+              `91${phoneKey}`,
+              entry.phone.trim(),
+            ]),
           ).filter(Boolean);
           let foundName = "";
           for (const candidate of candidatePhones) {
@@ -4716,7 +5251,7 @@ async function enrichBurnRedemptions(
               .first();
             if (cust && cust.deletedAt === undefined) {
               foundName = isUsableCustomerName(
-                `${cust.firstName || ""} ${cust.lastName || ""}`
+                `${cust.firstName || ""} ${cust.lastName || ""}`,
               );
               if (foundName) break;
             }
@@ -4736,15 +5271,20 @@ async function enrichBurnRedemptions(
 
       const rawSource = String(orderDoc?.orderSource || "").toLowerCase();
       const channelKey: "qr" | "cashier" =
-        rawSource.includes("qr") || orderDoc?.qrId !== undefined ? "qr" : "cashier";
+        rawSource.includes("qr") || orderDoc?.qrId !== undefined
+          ? "qr"
+          : "cashier";
 
       let sourceLabel = "POS Checkout";
       if (orderDoc) {
-        const orderSuffix = orderDoc.orderNumber ? ` • #${orderDoc.orderNumber}` : "";
+        const orderSuffix = orderDoc.orderNumber
+          ? ` • #${orderDoc.orderNumber}`
+          : "";
         if (tableDoc?.tableNumber) {
           sourceLabel = `Table #${tableDoc.tableNumber}${orderSuffix}`;
         } else {
-          const channelLabel = orderDoc.orderSource || orderDoc.orderType || "POS";
+          const channelLabel =
+            orderDoc.orderSource || orderDoc.orderType || "POS";
           sourceLabel = `${channelLabel}${orderSuffix}`;
         }
       }
@@ -4767,7 +5307,7 @@ async function enrichBurnRedemptions(
             : 0,
         createdAt: entry.createdAt,
       };
-    })
+    }),
   );
 }
 
@@ -4779,8 +5319,8 @@ export const getBurnDashboardMetrics = query({
         v.literal("today"),
         v.literal("7d"),
         v.literal("30d"),
-        v.literal("month")
-      )
+        v.literal("month"),
+      ),
     ),
     nowMs: v.optional(v.number()),
   },
@@ -4804,7 +5344,7 @@ export const getBurnDashboardMetrics = query({
         pointsBurned: v.number(),
         claims: v.number(),
         percentage: v.number(),
-      })
+      }),
     ),
     recentRedemptions: v.array(
       v.object({
@@ -4817,14 +5357,14 @@ export const getBurnDashboardMetrics = query({
         customerLabel: v.string(),
         sourceLabel: v.string(),
         createdAt: v.number(),
-      })
+      }),
     ),
     dominantCategory: v.union(
       v.object({
         label: v.string(),
         sharePercent: v.number(),
       }),
-      v.null()
+      v.null(),
     ),
   }),
   handler: async (ctx: QueryCtx, args) => {
@@ -4844,7 +5384,7 @@ export const getBurnDashboardMetrics = query({
         zonedNow.year,
         zonedNow.month,
         zonedNow.day,
-        orgTz
+        orgTz,
       );
       windowDurationMs = DAY_MS;
       windowDays = 1;
@@ -4853,37 +5393,45 @@ export const getBurnDashboardMetrics = query({
       windowStartMs = nowMs - windowDurationMs;
       windowDays = 7;
     } else if (range === "month") {
-      windowStartMs = resolveZonedMidnightMs(zonedNow.year, zonedNow.month, 1, orgTz);
+      windowStartMs = resolveZonedMidnightMs(
+        zonedNow.year,
+        zonedNow.month,
+        1,
+        orgTz,
+      );
       windowDurationMs = Math.max(DAY_MS, nowMs - windowStartMs);
       windowDays = Math.max(1, Math.ceil((nowMs - windowStartMs) / DAY_MS));
     }
 
     const prevWindowStartMs = windowStartMs - windowDurationMs;
 
-    const [rewards, ledgerEntries, members, installation, program] = await Promise.all([
-      ctx.db
-        .query("loyalty_burn_rewards")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .collect(),
-      ctx.db
-        .query("loyalty_ledger")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .collect(),
-      ctx.db
-        .query("loyalty_members")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .collect(),
-      ctx.db
-        .query("marketplaceInstallations")
-        .withIndex("by_org_and_app", (q) =>
-          q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
-        )
-        .first(),
-      ctx.db
-        .query("loyalty_programs")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .first(),
-    ]);
+    const [rewards, ledgerEntries, members, installation, program] =
+      await Promise.all([
+        ctx.db
+          .query("loyalty_burn_rewards")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("loyalty_ledger")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("loyalty_members")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("marketplaceInstallations")
+          .withIndex("by_org_and_app", (q) =>
+            q
+              .eq("organizationId", org._id)
+              .eq("appSlug", "prest-loyalty-rewards"),
+          )
+          .first(),
+        ctx.db
+          .query("loyalty_programs")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .first(),
+      ]);
 
     let activeCount = 0;
     let scheduledCount = 0;
@@ -4908,12 +5456,18 @@ export const getBurnDashboardMetrics = query({
     const pointRatio = resolveOrgBurnPointRatio(installation, program);
 
     const orderCache = new Map<string, Doc<"orders"> | null>();
-    const allNetBurns = await computeNetBurnEntries(ctx, ledgerEntries, orderCache);
+    const allNetBurns = await computeNetBurnEntries(
+      ctx,
+      ledgerEntries,
+      orderCache,
+    );
     const currentBurns = allNetBurns.filter(
-      (b) => b.entry.createdAt >= windowStartMs && b.entry.createdAt <= nowMs
+      (b) => b.entry.createdAt >= windowStartMs && b.entry.createdAt <= nowMs,
     );
     const prevBurns = allNetBurns.filter(
-      (b) => b.entry.createdAt >= prevWindowStartMs && b.entry.createdAt < windowStartMs
+      (b) =>
+        b.entry.createdAt >= prevWindowStartMs &&
+        b.entry.createdAt < windowStartMs,
     );
 
     const totalClaimed = currentBurns.length;
@@ -4921,7 +5475,8 @@ export const getBurnDashboardMetrics = query({
     const claimGrowthPercent =
       previousPeriodClaimed > 0
         ? Math.round(
-            ((totalClaimed - previousPeriodClaimed) / previousPeriodClaimed) * 1000
+            ((totalClaimed - previousPeriodClaimed) / previousPeriodClaimed) *
+              1000,
           ) / 10
         : totalClaimed > 0
           ? 100
@@ -4964,14 +5519,15 @@ export const getBurnDashboardMetrics = query({
       }
     }
 
-    const totalReliefCurrencyValue = Math.round(totalReliefMajorRaw * 100) / 100;
+    const totalReliefCurrencyValue =
+      Math.round(totalReliefMajorRaw * 100) / 100;
 
     const categoryBreakdown = Array.from(categoryBuckets.values())
       .sort(
         (a, b) =>
           b.pointsBurned - a.pointsBurned ||
           b.claims - a.claims ||
-          a.label.localeCompare(b.label)
+          a.label.localeCompare(b.label),
       )
       .map((bucket) => ({
         ...bucket,
@@ -4998,7 +5554,7 @@ export const getBurnDashboardMetrics = query({
       .sort(
         (a, b) =>
           b.entry.createdAt - a.entry.createdAt ||
-          b.entry._creationTime - a.entry._creationTime
+          b.entry._creationTime - a.entry._creationTime,
       )
       .slice(0, 20);
 
@@ -5061,8 +5617,8 @@ export const getBurnRewardPerformance = query({
         v.literal("today"),
         v.literal("7d"),
         v.literal("30d"),
-        v.literal("total")
-      )
+        v.literal("total"),
+      ),
     ),
     nowMs: v.optional(v.number()),
   },
@@ -5087,14 +5643,14 @@ export const getBurnRewardPerformance = query({
           claims: v.number(),
           pointsBurned: v.number(),
           percentage: v.number(),
-        })
+        }),
       ),
       dailySeries: v.array(
         v.object({
           date: v.string(),
           claims: v.number(),
           pointsBurned: v.number(),
-        })
+        }),
       ),
       redemptions: v.array(
         v.object({
@@ -5110,10 +5666,10 @@ export const getBurnRewardPerformance = query({
           orderNumber: v.string(),
           orderTotal: v.number(),
           createdAt: v.number(),
-        })
+        }),
       ),
     }),
-    v.null()
+    v.null(),
   ),
   handler: async (ctx: QueryCtx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
@@ -5131,7 +5687,12 @@ export const getBurnRewardPerformance = query({
     let windowStartMs = 0;
     let windowDays = 30;
     if (range === "today") {
-      windowStartMs = resolveZonedMidnightMs(zonedNow.year, zonedNow.month, zonedNow.day, orgTz);
+      windowStartMs = resolveZonedMidnightMs(
+        zonedNow.year,
+        zonedNow.month,
+        zonedNow.day,
+        orgTz,
+      );
       windowDays = 1;
     } else if (range === "7d") {
       windowStartMs = nowMs - 7 * DAY_MS;
@@ -5141,37 +5702,47 @@ export const getBurnRewardPerformance = query({
       windowDays = 30;
     } else {
       windowStartMs = 0;
-      windowDays = Math.max(1, Math.ceil((nowMs - rewardDoc.createdAt) / DAY_MS));
+      windowDays = Math.max(
+        1,
+        Math.ceil((nowMs - rewardDoc.createdAt) / DAY_MS),
+      );
     }
 
-    const [allRewards, ledgerEntries, members, installation, program] = await Promise.all([
-      ctx.db
-        .query("loyalty_burn_rewards")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .collect(),
-      ctx.db
-        .query("loyalty_ledger")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .collect(),
-      ctx.db
-        .query("loyalty_members")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .collect(),
-      ctx.db
-        .query("marketplaceInstallations")
-        .withIndex("by_org_and_app", (q) =>
-          q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
-        )
-        .first(),
-      ctx.db
-        .query("loyalty_programs")
-        .withIndex("by_org", (q) => q.eq("organizationId", org._id))
-        .first(),
-    ]);
+    const [allRewards, ledgerEntries, members, installation, program] =
+      await Promise.all([
+        ctx.db
+          .query("loyalty_burn_rewards")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("loyalty_ledger")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("loyalty_members")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .collect(),
+        ctx.db
+          .query("marketplaceInstallations")
+          .withIndex("by_org_and_app", (q) =>
+            q
+              .eq("organizationId", org._id)
+              .eq("appSlug", "prest-loyalty-rewards"),
+          )
+          .first(),
+        ctx.db
+          .query("loyalty_programs")
+          .withIndex("by_org", (q) => q.eq("organizationId", org._id))
+          .first(),
+      ]);
 
     const pointRatio = resolveOrgBurnPointRatio(installation, program);
     const orderCache = new Map<string, Doc<"orders"> | null>();
-    const allNetBurns = await computeNetBurnEntries(ctx, ledgerEntries, orderCache);
+    const allNetBurns = await computeNetBurnEntries(
+      ctx,
+      ledgerEntries,
+      orderCache,
+    );
 
     const targetIdStr = String(rewardDoc._id);
     const normTitle = rewardDoc.title.trim().toLowerCase();
@@ -5182,7 +5753,7 @@ export const getBurnRewardPerformance = query({
         other.title.trim().toLowerCase() === normTitle &&
         (other.createdAt > rewardDoc.createdAt ||
           (other.createdAt === rewardDoc.createdAt &&
-            other._creationTime > rewardDoc._creationTime))
+            other._creationTime > rewardDoc._creationTime)),
     );
 
     const rewardBurnsAllTime = allNetBurns.filter(({ entry }) => {
@@ -5197,11 +5768,14 @@ export const getBurnRewardPerformance = query({
     });
 
     const filteredBurns = rewardBurnsAllTime
-      .filter(({ entry }) => entry.createdAt >= windowStartMs && entry.createdAt <= nowMs)
+      .filter(
+        ({ entry }) =>
+          entry.createdAt >= windowStartMs && entry.createdAt <= nowMs,
+      )
       .sort(
         (a, b) =>
           b.entry.createdAt - a.entry.createdAt ||
-          b.entry._creationTime - a.entry._creationTime
+          b.entry._creationTime - a.entry._creationTime,
       );
 
     const rewardById = new Map<string, Doc<"loyalty_burn_rewards">>();
@@ -5227,7 +5801,10 @@ export const getBurnRewardPerformance = query({
     let qrPoints = 0;
     let cashierClaims = 0;
     let cashierPoints = 0;
-    const dailyBuckets = new Map<string, { claims: number; pointsBurned: number }>();
+    const dailyBuckets = new Map<
+      string,
+      { claims: number; pointsBurned: number }
+    >();
 
     for (const row of enriched) {
       totalPointsBurned += row.pointsBurned;
@@ -5261,14 +5838,20 @@ export const getBurnRewardPerformance = query({
         label: "Table QR Self-Order",
         claims: qrClaims,
         pointsBurned: qrPoints,
-        percentage: totalClaims > 0 ? Math.round((qrClaims / totalClaims) * 1000) / 10 : 0,
+        percentage:
+          totalClaims > 0
+            ? Math.round((qrClaims / totalClaims) * 1000) / 10
+            : 0,
       },
       {
         key: "cashier",
         label: "Cashier POS",
         claims: cashierClaims,
         pointsBurned: cashierPoints,
-        percentage: totalClaims > 0 ? Math.round((cashierClaims / totalClaims) * 1000) / 10 : 0,
+        percentage:
+          totalClaims > 0
+            ? Math.round((cashierClaims / totalClaims) * 1000) / 10
+            : 0,
       },
     ];
 
@@ -5295,10 +5878,13 @@ export const getBurnRewardPerformance = query({
         totalLinkedOrderSales: Math.round(totalOrderSalesRaw * 100) / 100,
         avgOrderTotal:
           ordersWithTotalCount > 0
-            ? Math.round((totalOrderSalesRaw / ordersWithTotalCount) * 100) / 100
+            ? Math.round((totalOrderSalesRaw / ordersWithTotalCount) * 100) /
+              100
             : 0,
         avgDailyClaims:
-          totalClaims > 0 ? Math.round((totalClaims / windowDays) * 10) / 10 : 0,
+          totalClaims > 0
+            ? Math.round((totalClaims / windowDays) * 10) / 10
+            : 0,
       },
       channelBreakdown,
       dailySeries,
@@ -5334,11 +5920,16 @@ export const claimBurnRewardVoucher = mutation({
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
     const cleanPhone = normalizePhoneKey(args.phone);
     if (!cleanPhone || cleanPhone.length < 7) {
-      throw new Error("Valid customer phone number is required to claim reward.");
+      throw new Error(
+        "Valid customer phone number is required to claim reward.",
+      );
     }
 
     const nowMs = args.nowMs ?? Date.now();
-    const orgTz = resolveIanaTimeZone(undefined, (org as any)?.organizationTimeZone);
+    const orgTz = resolveIanaTimeZone(
+      undefined,
+      (org as any)?.organizationTimeZone,
+    );
 
     if (args.otpVerificationId) {
       const otpDoc = await ctx.db.get(args.otpVerificationId);
@@ -5362,13 +5953,15 @@ export const claimBurnRewardVoucher = mutation({
       throw new Error(`This reward cannot be claimed via ${args.channel}.`);
     }
     if (!isBurnRewardInScheduleAndShift(reward, nowMs, orgTz)) {
-      throw new Error("This reward is outside its valid day or dining shift window.");
+      throw new Error(
+        "This reward is outside its valid day or dining shift window.",
+      );
     }
 
     const memberDoc = await ctx.db
       .query("loyalty_members")
       .withIndex("by_org_and_phone", (q) =>
-        q.eq("organizationId", org._id).eq("phone", cleanPhone)
+        q.eq("organizationId", org._id).eq("phone", cleanPhone),
       )
       .first();
 
@@ -5378,7 +5971,7 @@ export const claimBurnRewardVoucher = mutation({
       [],
       cleanPhone,
       nowMs,
-      orgTz
+      orgTz,
     );
 
     if (
@@ -5386,10 +5979,13 @@ export const claimBurnRewardVoucher = mutation({
         cleanPhone,
         memberTier: memberDoc?.tier,
         hasPriorEarnedOrders:
-          usage.hasPriorEarnedLedger || Boolean(memberDoc && memberDoc.totalEarned > 0),
+          usage.hasPriorEarnedLedger ||
+          Boolean(memberDoc && memberDoc.totalEarned > 0),
       })
     ) {
-      throw new Error("Guest does not meet audience eligibility for this reward.");
+      throw new Error(
+        "Guest does not meet audience eligibility for this reward.",
+      );
     }
 
     const lim = (reward.limits as Record<string, any>) || {};
@@ -5400,7 +5996,7 @@ export const claimBurnRewardVoucher = mutation({
         reward,
         cleanPhone,
         nowMs,
-        orgTz
+        orgTz,
       );
 
     if (
@@ -5425,7 +6021,7 @@ export const claimBurnRewardVoucher = mutation({
     const startingBalance = memberDoc ? memberDoc.currentBalance : 0;
     if (startingBalance < pointsCost) {
       throw new Error(
-        `Insufficient points balance. Needs ${pointsCost} pts, available ${startingBalance} pts.`
+        `Insufficient points balance. Needs ${pointsCost} pts, available ${startingBalance} pts.`,
       );
     }
 
@@ -5434,14 +6030,18 @@ export const claimBurnRewardVoucher = mutation({
       const conflict = await ctx.db
         .query("loyalty_burn_vouchers")
         .withIndex("by_org_and_code", (q) =>
-          q.eq("organizationId", org._id).eq("voucherCode", voucherCode)
+          q.eq("organizationId", org._id).eq("voucherCode", voucherCode),
         )
         .first();
       if (!conflict) break;
       voucherCode = generateSecureVoucherCode();
     }
 
-    const expiresAt = computeVoucherExpiryMs(lim.claimValidityDays, nowMs, orgTz);
+    const expiresAt = computeVoucherExpiryMs(
+      lim.claimValidityDays,
+      nowMs,
+      orgTz,
+    );
     const newBalance = startingBalance - pointsCost;
 
     if (memberDoc) {
@@ -5457,7 +6057,9 @@ export const claimBurnRewardVoucher = mutation({
       ctx.db
         .query("marketplaceInstallations")
         .withIndex("by_org_and_app", (q) =>
-          q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+          q
+            .eq("organizationId", org._id)
+            .eq("appSlug", "prest-loyalty-rewards"),
         )
         .first(),
       ctx.db
@@ -5542,15 +6144,21 @@ export const verifyBurnVoucherCode = query({
     const voucher = await ctx.db
       .query("loyalty_burn_vouchers")
       .withIndex("by_org_and_code", (q) =>
-        q.eq("organizationId", org._id).eq("voucherCode", cleanCode)
+        q.eq("organizationId", org._id).eq("voucherCode", cleanCode),
       )
       .first();
 
     if (!voucher) {
       return { valid: false, reason: "Voucher code not found." };
     }
-    if (args.phone && normalizePhoneKey(args.phone) !== normalizePhoneKey(voucher.phone)) {
-      return { valid: false, reason: "Voucher belongs to another mobile number." };
+    if (
+      args.phone &&
+      normalizePhoneKey(args.phone) !== normalizePhoneKey(voucher.phone)
+    ) {
+      return {
+        valid: false,
+        reason: "Voucher belongs to another mobile number.",
+      };
     }
     if (voucher.status === "redeemed") {
       return { valid: false, reason: "Voucher has already been redeemed." };
@@ -5604,14 +6212,19 @@ export const listCustomerLoyaltyHubSummary = query({
     const hasValidPhone = cleanPhone.length >= 7;
 
     const nowMs = args.nowMs ?? Date.now();
-    const orgTz = resolveIanaTimeZone(undefined, (org as any)?.organizationTimeZone);
+    const orgTz = resolveIanaTimeZone(
+      undefined,
+      (org as any)?.organizationTimeZone,
+    );
 
     const [installation, program, memberDoc, allRules, ledgerEntries] =
       await Promise.all([
         ctx.db
           .query("marketplaceInstallations")
           .withIndex("by_org_and_app", (q) =>
-            q.eq("organizationId", org._id).eq("appSlug", "prest-loyalty-rewards")
+            q
+              .eq("organizationId", org._id)
+              .eq("appSlug", "prest-loyalty-rewards"),
           )
           .first(),
         ctx.db
@@ -5622,7 +6235,7 @@ export const listCustomerLoyaltyHubSummary = query({
           ? ctx.db
               .query("loyalty_members")
               .withIndex("by_org_and_phone", (q) =>
-                q.eq("organizationId", org._id).eq("phone", cleanPhone)
+                q.eq("organizationId", org._id).eq("phone", cleanPhone),
               )
               .first()
           : Promise.resolve(null),
@@ -5635,7 +6248,7 @@ export const listCustomerLoyaltyHubSummary = query({
           ? ctx.db
               .query("loyalty_ledger")
               .withIndex("by_org_and_phone", (q) =>
-                q.eq("organizationId", org._id).eq("phone", cleanPhone)
+                q.eq("organizationId", org._id).eq("phone", cleanPhone),
               )
               .order("desc")
               .take(50)
@@ -5644,14 +6257,15 @@ export const listCustomerLoyaltyHubSummary = query({
 
     const isInstalled = Boolean(
       installation &&
-        installation.status !== "uninstalled" &&
-        (installation.status === "installed" ||
-          installation.status === "active" ||
-          installation.status === "live")
+      installation.status !== "uninstalled" &&
+      (installation.status === "installed" ||
+        installation.status === "active" ||
+        installation.status === "live"),
     );
 
     const pointRatio = resolveOrgBurnPointRatio(installation, program);
-    const configSettings = installation?.configuration?.loyaltyRedemptionSettings;
+    const configSettings =
+      installation?.configuration?.loyaltyRedemptionSettings;
     const pointsAmount = configSettings?.ratio?.pointsAmount || 10;
     const currencyValue = configSettings?.ratio?.currencyValue || 1;
     const currentBalance = memberDoc ? memberDoc.currentBalance : 0;
@@ -5697,20 +6311,32 @@ export const listCustomerLoyaltyHubSummary = query({
       isLoyaltyActive,
       hasValidPhone,
       organizationName: org.name,
-      programName: configSettings?.programName || program?.programName || "Royal Rewards",
+      programName:
+        configSettings?.programName || program?.programName || "Royal Rewards",
       currencyName:
-        (configSettings?.currencyName || program?.currencyName || "Royal Points").trim() ||
-        "Royal Points",
+        (
+          configSettings?.currencyName ||
+          program?.currencyName ||
+          "Royal Points"
+        ).trim() || "Royal Points",
       pointsAmount,
       currencyValue,
       pointRatio,
       minPointsThreshold: configSettings?.minPointsThreshold || 100,
       maxDiscountPercent,
       pointsExpiryDays:
-        typeof program?.pointsExpiryDays === "number" ? program.pointsExpiryDays : null,
+        typeof program?.pointsExpiryDays === "number"
+          ? program.pointsExpiryDays
+          : null,
       birthdayBonus:
-        typeof program?.birthdayBonus === "number" ? program.birthdayBonus : null,
-      allowWithGiftCards: Boolean(configSettings?.allowWithGiftCards ?? false),
+        typeof program?.birthdayBonus === "number"
+          ? program.birthdayBonus
+          : null,
+      allowWithGiftCards: Boolean(
+        configSettings?.conditions?.allowWithGiftCards ??
+          configSettings?.allowWithGiftCards ??
+          true,
+      ),
       member: {
         phone: cleanPhone,
         customerName: memberDoc?.customerName || "Guest",
@@ -5739,10 +6365,3 @@ export const listCustomerLoyaltyHubSummary = query({
     };
   },
 });
-
-
-
-
-
-
-

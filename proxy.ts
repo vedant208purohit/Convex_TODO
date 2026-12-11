@@ -7,6 +7,8 @@ const isPublicRoute = createRouteMatcher([
   "/login(.*)",
   "/api/printers(.*)",
   "/api/places(.*)",
+  // Authenticates itself (cookie or Bearer) and returns JSON 401s for native clients.
+  "/api/auth/resolve-store(.*)",
   "/api/store/provision(.*)",
   "/api/payments/razorpay/webhook(.*)",
   "/api/marketplace/razorpay/webhook(.*)",
@@ -37,6 +39,20 @@ const masterKidPrefix = process.env.MASTER_CLERK_KID_PREFIX;
 
 export default async function middleware(req: NextRequest, event: NextFetchEvent) {
   const sessionCookie = req.cookies.get("__session")?.value;
+
+  // Fast single-hop redirect for unauthenticated root requests to avoid / -> /dashboard -> /sign-in chain
+  if (
+    req.nextUrl.pathname === "/" &&
+    !sessionCookie &&
+    !req.nextUrl.searchParams.has("__clerk_handshake") &&
+    !req.nextUrl.searchParams.has("__clerk_ticket") &&
+    !req.nextUrl.searchParams.has("__clerk_status")
+  ) {
+    const signInUrl = new URL("/sign-in", req.url);
+    signInUrl.searchParams.set("redirect_url", new URL("/dashboard", req.url).toString());
+    return NextResponse.redirect(signInUrl);
+  }
+
   let isMismatched = false;
 
   if (sessionCookie) {
@@ -103,7 +119,7 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
 
   export const config = {
     matcher: [
-      "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|json|webp|png|jpg|jpeg|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+      "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|json|txt|xml|webp|png|jpg|jpeg|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
       "/(api|trpc)(.*)",
     ],
   };

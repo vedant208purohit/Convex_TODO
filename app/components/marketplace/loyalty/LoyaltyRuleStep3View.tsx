@@ -719,7 +719,11 @@ export function LoyaltyRuleStep3View() {
           </div>
 
           {/* Step 4 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(4))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               4
             </div>
@@ -731,10 +735,14 @@ export function LoyaltyRuleStep3View() {
                 Conditions
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 5 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(5))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               5
             </div>
@@ -746,10 +754,14 @@ export function LoyaltyRuleStep3View() {
                 Dates &amp; Limits
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Step 6 (Pending) */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60">
+          <button
+            type="button"
+            onClick={() => router.push(getStepUrl(6))}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#7a716b] bg-[#faf2ee]/70 border border-[#e7e5e4]/60 hover:bg-[#faf2ee] transition-colors cursor-pointer text-left"
+          >
             <div className="w-5 h-5 rounded-full bg-[#e7e5e4] text-[#5e5e5e] flex items-center justify-center text-xs font-semibold shrink-0">
               6
             </div>
@@ -761,7 +773,7 @@ export function LoyaltyRuleStep3View() {
                 Review &amp; Publish
               </span>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -1737,37 +1749,6 @@ export function LoyaltyRuleStep3View() {
 
             <div className="flex flex-col gap-3">
               <label
-                onClick={() => setBillCalcMode("food_and_drink")}
-                className={`flex items-start gap-3 p-4 rounded-xl cursor-pointer select-none transition-all ${
-                  billCalcMode === "food_and_drink"
-                    ? "bg-[#faf2ee]/70 border-2 border-[#0c0a09] shadow-sm"
-                    : "bg-[#fdf8f7] hover:bg-[#faf2ee] border border-[#e7e5e4]"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="bill_calc"
-                  checked={billCalcMode === "food_and_drink"}
-                  onChange={() => setBillCalcMode("food_and_drink")}
-                  className="mt-1 text-[#0c0a09] focus:ring-0"
-                />
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs sm:text-sm font-bold text-[#0c0a09]">
-                      Food and Drink Total (Recommended)
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-[#0c0a09] text-white text-[9.5px] uppercase font-bold tracking-wider">
-                      Recommended
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#5e5e5e] mt-1">
-                    Points are earned only on food and drinks. Taxes, service
-                    charges, and packaging fees are excluded.
-                  </p>
-                </div>
-              </label>
-
-              <label
                 onClick={() => setBillCalcMode("final_bill")}
                 className={`flex items-start gap-3 p-4 rounded-xl cursor-pointer select-none transition-all ${
                   billCalcMode === "final_bill"
@@ -1861,7 +1842,7 @@ export function LoyaltyRuleStep3View() {
                 disabled={isSaving}
                 className="px-4 py-2.5 rounded-lg bg-white border border-[#e7e5e4] text-[#5e5e5e] hover:text-[#0c0a09] hover:bg-[#faf2ee] text-xs sm:text-sm font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : "Save for Later"}
+                {isSaving ? "Saving..." : "Save as Draft"}
               </button>
               <button
                 type="button"

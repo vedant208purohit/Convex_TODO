@@ -4,8 +4,10 @@ import crypto from "crypto";
 
 // Mock @clerk/nextjs/server
 const mockAuth = vi.fn();
+const mockVerifyToken = vi.fn();
 vi.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
+  verifyToken: (...args: unknown[]) => mockVerifyToken(...args),
 }));
 
 describe("Phase 4 — Default POS Store Resolution Route (/api/auth/resolve-store)", () => {
@@ -19,6 +21,7 @@ describe("Phase 4 — Default POS Store Resolution Route (/api/auth/resolve-stor
       ...originalEnv,
       BRIDGE_SECRET: TEST_BRIDGE_SECRET,
       MASTER_POS_URL: "http://localhost:3001",
+      CLERK_SECRET_KEY: "sk_test_resolve_store",
     };
   });
 
@@ -314,5 +317,94 @@ describe("Phase 4 — Default POS Store Resolution Route (/api/auth/resolve-stor
     const data = await res.json();
     expect(data.success).toBe(true);
     expect(data.availableStores).toEqual(stores);
+  });
+
+  describe("native Bearer token (mobile app)", () => {
+    const bridgeOk = () =>
+      vi.mocked(global.fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({
+          success: true,
+          organization: { id: "org_m", slug: "mobile-store", name: "Mobile Store" },
+          deployment: { url: "https://mobile-store.convex.cloud" },
+          user: { role: "captain", status: "active" },
+        }),
+      } as Response);
+
+    test("resolves the store from a valid Bearer token when there is no cookie session", async () => {
+      mockAuth.mockResolvedValueOnce({ userId: null });
+      mockVerifyToken.mockResolvedValueOnce({ data: { sub: "user_native_1" } });
+      let capturedBody: { defaultClerkId?: string } = {};
+      vi.mocked(global.fetch).mockImplementationOnce(async (_input, init) => {
+        capturedBody = JSON.parse(String(init?.body));
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({
+            success: true,
+            organization: { id: "org_m", slug: "mobile-store", name: "Mobile Store" },
+            deployment: { url: "https://mobile-store.convex.cloud" },
+            user: { role: "captain", status: "active" },
+          }),
+        } as Response;
+      });
+
+      const req = new Request("http://localhost:3000/api/auth/resolve-store", {
+        headers: { Authorization: "Bearer native.jwt.token" },
+      });
+      const res = await GET(req);
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.deploymentUrl).toBe("https://mobile-store.convex.cloud");
+      expect(capturedBody.defaultClerkId).toBe("user_native_1");
+      expect(mockVerifyToken).toHaveBeenCalledWith(
+        "native.jwt.token",
+        expect.objectContaining({ secretKey: "sk_test_resolve_store" })
+      );
+    });
+
+    test("prefers the cookie session and skips Bearer verification", async () => {
+      mockAuth.mockResolvedValueOnce({ userId: "user_cookie_1" });
+      bridgeOk();
+      const req = new Request("http://localhost:3000/api/auth/resolve-store", {
+        headers: { Authorization: "Bearer other.jwt.token" },
+      });
+      const res = await GET(req);
+      expect(res.status).toBe(200);
+      expect(mockVerifyToken).not.toHaveBeenCalled();
+    });
+
+    test("returns 401 UNAUTHORIZED for an invalid Bearer token", async () => {
+      mockAuth.mockResolvedValueOnce({ userId: null });
+      mockVerifyToken.mockResolvedValueOnce({ errors: [new Error("Token expired")] });
+      const req = new Request("http://localhost:3000/api/auth/resolve-store", {
+        headers: { Authorization: "Bearer expired.jwt.token" },
+      });
+      const res = await GET(req);
+      expect(res.status).toBe(401);
+      expect((await res.json()).code).toBe("UNAUTHORIZED");
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    test("returns 401 when auth() throws and no Bearer header is sent", async () => {
+      mockAuth.mockRejectedValueOnce(new Error("clerkMiddleware not detected"));
+      const res = await GET(new Request("http://localhost:3000/api/auth/resolve-store"));
+      expect(res.status).toBe(401);
+      expect(mockVerifyToken).not.toHaveBeenCalled();
+    });
+
+    test("returns 401 when CLERK_SECRET_KEY is missing", async () => {
+      delete process.env.CLERK_SECRET_KEY;
+      mockAuth.mockResolvedValueOnce({ userId: null });
+      const req = new Request("http://localhost:3000/api/auth/resolve-store", {
+        headers: { Authorization: "Bearer native.jwt.token" },
+      });
+      const res = await GET(req);
+      expect(res.status).toBe(401);
+      expect(mockVerifyToken).not.toHaveBeenCalled();
+    });
   });
 });

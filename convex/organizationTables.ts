@@ -641,3 +641,50 @@ export const assignUnassignedTablesToLayout = mutation({
   },
 });
 
+
+/**
+ * Customer table assistance (call server / request water).
+ * Public on purpose: called by the unauthenticated customer QR ordering app
+ * (pos-user CustomerOrderTrackingView). It only flags the table as requested
+ * so staff see it on the captain/table views.
+ */
+export const requestTableAssistance = mutation({
+  args: {
+    tableId: v.optional(v.union(v.id("organizationTables"), v.string())),
+    tableNumber: v.string(),
+    requestType: v.union(v.literal("call_server"), v.literal("request_water")),
+  },
+  handler: async (ctx, args) => {
+    let table: Doc<"organizationTables"> | null = null;
+
+    const normalizedId = args.tableId
+      ? ctx.db.normalizeId("organizationTables", args.tableId)
+      : null;
+    if (normalizedId) {
+      table = await ctx.db.get(normalizedId);
+    }
+
+    if ((!table || table.deletedAt !== undefined) && args.tableNumber) {
+      const candidates = await ctx.db
+        .query("organizationTables")
+        .withIndex("by_table_number", (q) => q.eq("tableNumber", args.tableNumber))
+        .take(20);
+      table = candidates.find((t) => t.deletedAt === undefined) ?? null;
+    }
+
+    if (table && table.deletedAt === undefined) {
+      await ctx.db.patch(table._id, {
+        isRequested: true,
+        updatedAt: Date.now(),
+      });
+    }
+
+    return {
+      success: true,
+      message:
+        args.requestType === "call_server"
+          ? `🛎️ Server paged for Table ${args.tableNumber}. Arriving shortly!`
+          : `💧 Water refill requested for Table ${args.tableNumber}.`,
+    };
+  },
+});

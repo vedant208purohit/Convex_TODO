@@ -338,6 +338,15 @@ export const requestCashierVoucherRedemptionOtp = mutation({
     if (orgSettings && orgSettings.status !== "active") {
       throw new Error("Vouchers & Gift Cards module is not active for this store.");
     }
+    if (offer?.validityConfig?.offerStartDate && now < offer.validityConfig.offerStartDate) {
+      const startStr = new Date(offer.validityConfig.offerStartDate).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: (org as any).timeZone || (org as any).timezone || "Asia/Kolkata",
+      });
+      throw new Error(`This gift card is scheduled and not yet active until ${startStr}.`);
+    }
     if (policy?.usageType === "single" && (voucher.redemptionCount || 0) > 0) {
       throw new Error("Single-use voucher has already been redeemed.");
     }
@@ -354,10 +363,12 @@ export const requestCashierVoucherRedemptionOtp = mutation({
       );
     }
 
-    const maxCapPaise =
+    const policyCap = policy?.maxPerOrderUsagePaise || 0;
+    const offerCap =
       allowOverrides && offer?.redemptionConfig.maximumRedemptionAmountPerOrder
         ? offer.redemptionConfig.maximumRedemptionAmountPerOrder
-        : policy?.maxPerOrderUsagePaise || 0;
+        : 0;
+    const maxCapPaise = allowOverrides && offerCap > 0 ? offerCap : policyCap;
 
     // Calculate maximum permitted deduction
     let maxRedeem = Math.min(voucher.remainingBalance, args.orderTotalMinorUnits);

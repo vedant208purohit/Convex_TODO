@@ -244,9 +244,8 @@ export function CreateGiftCardWizard({
     if (typeof policy?.minBillRequirementPaise === "number") {
       setMinBill(policy.minBillRequirementPaise / 100);
     }
-    if (typeof policy?.maxPerOrderUsagePaise === "number") {
-      setMaxCap(policy.maxPerOrderUsagePaise / 100);
-    }
+    // Leave maxCap at 0 by default so new cards inherit the organization global limit
+    // dynamically unless an explicit per-card override is entered.
     setRedemptionConfig((prev) => ({
       ...prev,
       partialRedemption:
@@ -271,15 +270,23 @@ export function CreateGiftCardWizard({
     if (offer.category) {
       setCategory(offer.category as OfferCategory);
     }
+    if (offer.visualTheme === "classic" || offer.visualTheme === "premium" || offer.visualTheme === "celebration") {
+      setTheme(offer.visualTheme);
+    }
+    if (offer.artworkPresetId) {
+      setSelectedPresetId(offer.artworkPresetId);
+    }
     if (offer.voucherImageUrl) {
       setVoucherImageUrl(offer.voucherImageUrl);
       const matchedPreset = PREST_ARTWORK_PRESETS.find(
-        (preset) => preset.imageUrl === offer.voucherImageUrl
+        (preset) => preset.id === offer.artworkPresetId || preset.imageUrl === offer.voucherImageUrl
       );
       if (matchedPreset) {
         setSelectedPresetId(matchedPreset.id);
-        setTheme(matchedPreset.theme);
-      } else {
+        if (!offer.visualTheme) {
+          setTheme(matchedPreset.theme);
+        }
+      } else if (!offer.artworkPresetId) {
         setSelectedPresetId(null);
       }
     }
@@ -620,6 +627,8 @@ export function CreateGiftCardWizard({
       customerDescription: description.trim() || undefined,
       voucherImageUrl: voucherImageUrl.trim() || undefined,
       voucherImageAssetId,
+      visualTheme: theme,
+      artworkPresetId: selectedPresetId || undefined,
       category,
       purchasePrice,
       baseVoucherValue,
@@ -833,6 +842,85 @@ export function CreateGiftCardWizard({
   };
 
   const themeStyle = getThemeCanvasStyles();
+
+  const renderCanonicalGiftCardPreview = (compact = false) => (
+    <div
+      className={`${compact ? "min-h-[185px] p-4" : "min-h-[220px] p-5 sm:p-6"} w-full rounded-xl flex flex-col justify-between gap-4 relative transition-all duration-300 ${themeStyle.container}`}
+    >
+      {voucherImageUrl && (
+        <div
+          className="absolute inset-0 rounded-xl bg-cover bg-center opacity-30 pointer-events-none"
+          style={{ backgroundImage: `url("${voucherImageUrl}")` }}
+        />
+      )}
+      <div className="absolute inset-0 rounded-xl bg-gradient-to-tr from-transparent via-white/20 to-transparent pointer-events-none"></div>
+
+      {/* Card Header */}
+      <div className="relative z-10 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-[18px] sm:text-[20px]">
+              local_dining
+            </span>
+            <span className="font-garamond text-xs sm:text-sm tracking-tight font-bold truncate">
+              {activeOrg?.name ? activeOrg.name.toUpperCase() : "STORE"}
+            </span>
+          </div>
+          <p className="text-[9px] uppercase tracking-widest opacity-80 mt-0.5">
+            PREST GASTRONOMY PASS
+          </p>
+        </div>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[9px] font-bold tracking-wider uppercase backdrop-blur-xs shrink-0 ${themeStyle.badge}`}
+        >
+          {extraValue > 0 ? `+${formatINR(extraValue)} Bonus` : "Stored-Value Pass"}
+        </span>
+      </div>
+
+      {/* Card Centerpiece */}
+      <div className="relative z-10 my-auto py-1.5">
+        <h3
+          className={`font-garamond ${compact ? "text-lg sm:text-xl" : "text-xl sm:text-2xl"} font-bold tracking-tight leading-tight truncate ${themeStyle.title}`}
+        >
+          {giftCardName || "Untitled Gift Card"}
+        </h3>
+        <p className={`font-garamond italic text-xs sm:text-sm mt-0.5 line-clamp-1 ${themeStyle.subtitle}`}>
+          {description || "A Special Dining Experience"}
+        </p>
+        <p className="text-sm sm:text-base font-bold mt-1.5 font-mono">
+          {formatINR(denomination)}{" "}
+          <span className="text-[10px] font-normal uppercase opacity-75">
+            Dining Value{customerPays > 0 ? ` • Pay ${formatINR(customerPays)}` : ""}
+          </span>
+        </p>
+      </div>
+
+      {/* Card Footer */}
+      <div className="relative z-10 pt-2 flex items-end justify-between border-t border-current/10">
+        <div>
+          <p className="text-[9px] uppercase tracking-widest opacity-80 font-bold">
+            Voucher ID Format
+          </p>
+          <p className="font-mono text-[11px] font-semibold tracking-wider mt-0.5">
+            RA-••••-8942-VAL
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <div className="text-right">
+            <p className="text-[9px] uppercase tracking-widest opacity-80 font-bold">
+              Tier / Status
+            </p>
+            <p className="text-[11px] font-bold">{themeStyle.tag}</p>
+          </div>
+          <div
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center shadow-xs ${themeStyle.qrBg}`}
+          >
+            <span className="material-symbols-outlined text-[16px]">qr_code_2</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <PosShell title="Vouchers & Gift Cards" subtitle="Create Gift Card Stored-Value Pass">
@@ -1934,6 +2022,58 @@ export function CreateGiftCardWizard({
                     </div>
                   </div>
                 </div>
+
+                {/* SECTION 04 — ORDER REDEMPTION LIMITS */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#e7e5e4] shadow-xs space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-[#5e5e5e]">
+                        04 • Order Redemption Limits
+                      </span>
+                      <h3 className="font-garamond text-lg font-bold text-[#0c0a09] mt-0.5">
+                        Minimum Bill &amp; Per-Order Deduction Cap
+                      </h3>
+                      <p className="text-xs text-[#5e5e5e] mt-0.5">
+                        Leave at 0 to inherit your organization&apos;s global voucher policy limit.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="gc-min-bill" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Minimum Order Bill ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-min-bill"
+                        type="number"
+                        min={0}
+                        value={minBill}
+                        onChange={(e) => setMinBill(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="gc-max-cap" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Max Redemption Per Order ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-max-cap"
+                        type="number"
+                        min={0}
+                        value={maxCap}
+                        onChange={(e) => setMaxCap(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                      <p className="text-[11px] text-[#5e5e5e] mt-1">
+                        {maxCap > 0
+                          ? `Capped at ${formatINR(maxCap)} per order (respects global max if lower).`
+                          : orgVoucherSettings?.policyConfig?.maxPerOrderUsagePaise
+                            ? `Inherits organization global limit (${formatINR(orgVoucherSettings.policyConfig.maxPerOrderUsagePaise / 100)}/order).`
+                            : "No per-order cap configured."}
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -2747,6 +2887,58 @@ export function CreateGiftCardWizard({
                     </div>
                   </div>
                 </div>
+
+                {/* SECTION 04 — ORDER REDEMPTION LIMITS */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#e7e5e4] shadow-xs space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-[#5e5e5e]">
+                        04 • Order Redemption Limits
+                      </span>
+                      <h3 className="font-garamond text-lg font-bold text-[#0c0a09] mt-0.5">
+                        Minimum Bill &amp; Per-Order Deduction Cap
+                      </h3>
+                      <p className="text-xs text-[#5e5e5e] mt-0.5">
+                        Leave at 0 to inherit your organization&apos;s global voucher policy limit.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="gc-min-bill" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Minimum Order Bill ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-min-bill"
+                        type="number"
+                        min={0}
+                        value={minBill}
+                        onChange={(e) => setMinBill(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="gc-max-cap" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Max Redemption Per Order ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-max-cap"
+                        type="number"
+                        min={0}
+                        value={maxCap}
+                        onChange={(e) => setMaxCap(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                      <p className="text-[11px] text-[#5e5e5e] mt-1">
+                        {maxCap > 0
+                          ? `Capped at ${formatINR(maxCap)} per order (respects global max if lower).`
+                          : orgVoucherSettings?.policyConfig?.maxPerOrderUsagePaise
+                            ? `Inherits organization global limit (${formatINR(orgVoucherSettings.policyConfig.maxPerOrderUsagePaise / 100)}/order).`
+                            : "No per-order cap configured."}
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -3212,6 +3404,58 @@ export function CreateGiftCardWizard({
                     </div>
                   </div>
                 </div>
+
+                {/* SECTION 04 — ORDER REDEMPTION LIMITS */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#e7e5e4] shadow-xs space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-[#5e5e5e]">
+                        04 • Order Redemption Limits
+                      </span>
+                      <h3 className="font-garamond text-lg font-bold text-[#0c0a09] mt-0.5">
+                        Minimum Bill &amp; Per-Order Deduction Cap
+                      </h3>
+                      <p className="text-xs text-[#5e5e5e] mt-0.5">
+                        Leave at 0 to inherit your organization&apos;s global voucher policy limit.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="gc-min-bill" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Minimum Order Bill ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-min-bill"
+                        type="number"
+                        min={0}
+                        value={minBill}
+                        onChange={(e) => setMinBill(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="gc-max-cap" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Max Redemption Per Order ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-max-cap"
+                        type="number"
+                        min={0}
+                        value={maxCap}
+                        onChange={(e) => setMaxCap(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                      <p className="text-[11px] text-[#5e5e5e] mt-1">
+                        {maxCap > 0
+                          ? `Capped at ${formatINR(maxCap)} per order (respects global max if lower).`
+                          : orgVoucherSettings?.policyConfig?.maxPerOrderUsagePaise
+                            ? `Inherits organization global limit (${formatINR(orgVoucherSettings.policyConfig.maxPerOrderUsagePaise / 100)}/order).`
+                            : "No per-order cap configured."}
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -3476,29 +3720,8 @@ export function CreateGiftCardWizard({
                     </div>
                   </div>
 
-                  {/* Mini Decorative Pass Preview */}
-                  <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#1C1917] via-[#24211E] to-[#12100E] p-4 text-white flex flex-col justify-between shadow-md">
-                    <div className="flex items-center justify-between text-white/70">
-                      <span className="text-[9px] uppercase tracking-widest text-amber-200">
-                        PREST Pass Passbook
-                      </span>
-                      <span className="material-symbols-outlined text-[16px]">qr_code_2</span>
-                    </div>
-                    <div className="my-3">
-                      <p className="font-garamond text-sm font-bold text-white italic">
-                        {giftCardName || "Untitled Gift Card"}
-                      </p>
-                      <p className="text-[10px] text-white/60 line-clamp-1">
-                        {description || "Gift Card Offer"}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] pt-1 border-t border-white/10 text-white/80">
-                      <span>Pool #2026-X4</span>
-                      <span className="font-bold text-amber-300">
-                        {quantityType === "unlimited" ? "Unlimited Units" : `${totalQuantity} Units`}
-                      </span>
-                    </div>
-                  </div>
+                  {/* Shared Gift Card Pass Preview (Step 3) */}
+                  {renderCanonicalGiftCardPreview(true)}
                 </div>
 
                 {/* Regulatory Pill */}
@@ -3528,73 +3751,8 @@ export function CreateGiftCardWizard({
                   <span className="text-[11px] text-[#5e5e5e]">Connected</span>
                 </div>
 
-                {/* Luxury Digital Gift Card Visualizer */}
-                <div className="relative w-full min-h-[220px] rounded-2xl bg-gradient-to-br from-[#1C1917] via-[#24211E] to-[#12100E] p-5 sm:p-6 text-white shadow-xl flex flex-col justify-between gap-4 select-none">
-                  {voucherImageUrl && (
-                    <div
-                      className="absolute inset-0 rounded-2xl bg-cover bg-center opacity-35 pointer-events-none"
-                      style={{ backgroundImage: `url("${voucherImageUrl}")` }}
-                    />
-                  )}
-                  <div className="absolute -right-8 -top-8 w-40 h-40 rounded-full bg-white/5 blur-2xl pointer-events-none"></div>
-                  <div className="absolute left-1/3 bottom-0 w-44 h-44 rounded-full bg-amber-700/10 blur-3xl pointer-events-none"></div>
-
-                  <div className="absolute right-4 bottom-3 opacity-10 pointer-events-none">
-                    <svg fill="none" height="120" stroke="currentColor" strokeWidth="1" viewBox="0 0 24 24" width="120">
-                      <circle cx="12" cy="12" r="10"></circle>
-                      <polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9"></polygon>
-                    </svg>
-                  </div>
-
-                  <div className="flex items-start justify-between relative z-10">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[15px] text-amber-200/90">
-                          workspace_premium
-                        </span>
-                        <span className="text-[10px] uppercase tracking-widest text-amber-100/90 font-bold">
-                          {giftCardName || "Royal Gift Card"}
-                        </span>
-                      </div>
-                      <p className="text-[9px] tracking-wider uppercase text-white/50">
-                        {activeOrg?.name || "Store"}
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full bg-white/10 backdrop-blur-md text-[10px] font-bold tracking-wider uppercase text-amber-200">
-                      EXTRA VALUE {formatINR(extraValue)}
-                    </span>
-                  </div>
-
-                  <div className="my-auto relative z-10 py-1">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[10px] uppercase tracking-widest text-white/60">Pay</span>
-                      <span className="font-garamond text-base sm:text-lg text-white/90 font-bold">
-                        {formatINR(customerPays)}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline gap-2 mt-0.5">
-                      <span className="text-[10px] uppercase tracking-widest text-white/60">Get</span>
-                      <span className="font-garamond text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                        {formatINR(denomination)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-end justify-between relative z-10 pt-2 text-white/70 border-t border-white/10">
-                    <div className="space-y-0.5">
-                      <p className="text-[9px] tracking-widest text-white/40 uppercase font-mono">
-                        Prepaid Pass ID
-                      </p>
-                      <p className="text-[10px] tracking-wider text-white/80 font-mono">
-                        PRST • 8820 • 4911
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1 text-white/60">
-                      <span className="material-symbols-outlined text-[16px]">contactless</span>
-                      <span className="text-[10px] uppercase tracking-wider">Pass Vault</span>
-                    </div>
-                  </div>
-                </div>
+                {/* Shared Digital Gift Card Visualizer (Step 2) */}
+                {renderCanonicalGiftCardPreview(false)}
 
                 {/* Card Specifications Breakdown List */}
                 <div className="space-y-2 pt-1">
@@ -3667,81 +3825,8 @@ export function CreateGiftCardWizard({
                   </button>
                 </div>
 
-                {/* Card Graphic Container */}
-                <div
-                  className={`min-h-[220px] w-full rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative transition-all duration-300 ${themeStyle.container}`}
-                >
-                  {voucherImageUrl && (
-                    <div
-                      className="absolute inset-0 rounded-xl bg-cover bg-center opacity-30 pointer-events-none"
-                      style={{ backgroundImage: `url("${voucherImageUrl}")` }}
-                    />
-                  )}
-                  <div className="absolute inset-0 rounded-xl bg-gradient-to-tr from-transparent via-white/20 to-transparent pointer-events-none"></div>
-
-                  {/* Card Header */}
-                  <div className="relative z-10 flex items-start justify-between">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[18px] sm:text-[20px]">
-                          local_dining
-                        </span>
-                        <span className="font-garamond text-xs sm:text-sm tracking-tight font-bold">
-                          {activeOrg?.name ? activeOrg.name.toUpperCase() : "STORE"}
-                        </span>
-                      </div>
-                      <p className="text-[9px] uppercase tracking-widest opacity-80 mt-0.5">
-                        PREST GASTRONOMY PASS
-                      </p>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[9px] font-bold tracking-wider uppercase backdrop-blur-xs ${themeStyle.badge}`}
-                    >
-                      Stored-Value Pass
-                    </span>
-                  </div>
-
-                  {/* Card Centerpiece */}
-                  <div className="relative z-10 my-auto py-2">
-                    <h3
-                      className={`font-garamond text-xl sm:text-2xl font-bold tracking-tight leading-tight truncate ${themeStyle.title}`}
-                    >
-                      {giftCardName || "Untitled Gift Card"}
-                    </h3>
-                    <p className={`font-garamond italic text-xs sm:text-sm mt-0.5 line-clamp-1 ${themeStyle.subtitle}`}>
-                      {description || "A Special Dining Experience"}
-                    </p>
-                    <p className="text-sm sm:text-base font-bold mt-1.5 font-mono">
-                      {formatINR(denomination)}{" "}
-                      <span className="text-[10px] font-normal uppercase opacity-75">Dining Value</span>
-                    </p>
-                  </div>
-
-                  {/* Card Footer */}
-                  <div className="relative z-10 pt-2 flex items-end justify-between border-t border-current/10">
-                    <div>
-                      <p className="text-[9px] uppercase tracking-widest opacity-80 font-bold">
-                        Voucher ID Format
-                      </p>
-                      <p className="font-mono text-[11px] font-semibold tracking-wider mt-0.5">
-                        RA-••••-8942-VAL
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <div className="text-right">
-                        <p className="text-[9px] uppercase tracking-widest opacity-80 font-bold">
-                          Tier / Status
-                        </p>
-                        <p className="text-[11px] font-bold">{themeStyle.tag}</p>
-                      </div>
-                      <div
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center shadow-xs ${themeStyle.qrBg}`}
-                      >
-                        <span className="material-symbols-outlined text-[16px]">qr_code_2</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                {/* Shared Card Graphic Container (Steps 1 & 4) */}
+                {renderCanonicalGiftCardPreview(false)}
 
                 {/* Micro Explanatory Caption */}
                 <div className="mt-4 p-3 rounded-xl bg-[#faf8f5] border border-[#e7e5e4] flex items-start gap-2.5">
@@ -3771,6 +3856,58 @@ export function CreateGiftCardWizard({
                       Fulfillment
                     </span>
                     <span className="text-xs font-bold text-[#0c0a09]">Multi-Channel Pass</span>
+                  </div>
+                </div>
+
+                {/* SECTION 04 — ORDER REDEMPTION LIMITS */}
+                <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#e7e5e4] shadow-xs space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-[#5e5e5e]">
+                        04 • Order Redemption Limits
+                      </span>
+                      <h3 className="font-garamond text-lg font-bold text-[#0c0a09] mt-0.5">
+                        Minimum Bill &amp; Per-Order Deduction Cap
+                      </h3>
+                      <p className="text-xs text-[#5e5e5e] mt-0.5">
+                        Leave at 0 to inherit your organization&apos;s global voucher policy limit.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="gc-min-bill" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Minimum Order Bill ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-min-bill"
+                        type="number"
+                        min={0}
+                        value={minBill}
+                        onChange={(e) => setMinBill(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="gc-max-cap" className="block text-xs font-semibold text-[#0c0a09] mb-1.5">
+                        Max Redemption Per Order ({activeOrg?.defaultCurrencySymbol || "₹"})
+                      </label>
+                      <input
+                        id="gc-max-cap"
+                        type="number"
+                        min={0}
+                        value={maxCap}
+                        onChange={(e) => setMaxCap(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#e7e5e4] bg-[#faf8f5] text-sm font-semibold text-[#0c0a09] focus:outline-none focus:ring-2 focus:ring-[#0c0a09]/20"
+                      />
+                      <p className="text-[11px] text-[#5e5e5e] mt-1">
+                        {maxCap > 0
+                          ? `Capped at ${formatINR(maxCap)} per order (respects global max if lower).`
+                          : orgVoucherSettings?.policyConfig?.maxPerOrderUsagePaise
+                            ? `Inherits organization global limit (${formatINR(orgVoucherSettings.policyConfig.maxPerOrderUsagePaise / 100)}/order).`
+                            : "No per-order cap configured."}
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
