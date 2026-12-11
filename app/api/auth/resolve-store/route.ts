@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { log } from "@/lib/logger";
 import { scheduleLogFlush } from "@/lib/posthog-server";
 import { getAuthenticatedUserId } from "@/lib/clerkRequestAuth";
+import { getMasterAppUrl } from "@/lib/domainConfig";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -41,10 +42,7 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
 
   const bridgeSecret = process.env.BRIDGE_SECRET;
 
-  const masterBaseUrl =
-    process.env.MASTER_POS_URL ||
-    process.env.NEXT_PUBLIC_MASTER_POS_URL ||
-    "http://localhost:3001";
+  const masterBaseUrl = getMasterAppUrl({ url: request?.url });
 
   let safeMasterHost = "unknown";
   try {

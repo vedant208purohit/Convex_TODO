@@ -3,6 +3,7 @@ import { Inter, EB_Garamond } from "next/font/google";
 import "./globals.css";
 import AppProviders from "./AppProviders";
 import DeferredIconFont from "./components/DeferredIconFont";
+import { getDefaultAppUrl } from "@/lib/domainConfig";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -19,7 +20,7 @@ const ebGaramond = EB_Garamond({
   display: "swap",
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "https://dev-default.get-prest.com";
+const siteUrl = getDefaultAppUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

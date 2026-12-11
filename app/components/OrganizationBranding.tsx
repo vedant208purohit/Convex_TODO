@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, ChangeEvent } from "react";
 import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import { getDefaultAppUrl } from "../../lib/domainConfig";
 
 export function OrganizationBranding() {
   const organizations = useQuery(api.organizations.list);
@@ -279,7 +280,7 @@ export function OrganizationBranding() {
         </div>
         <div>
           <a
-            href="https://dev-default.get-prest.com/dashboard"
+            href={`${getDefaultAppUrl()}/dashboard`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 bg-[#0C0A09] hover:bg-black text-white px-5 py-2.5 rounded-lg text-sm font-medium tracking-tight shadow-sm transition-all duration-150"
