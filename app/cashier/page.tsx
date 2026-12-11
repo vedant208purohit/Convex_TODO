@@ -1284,6 +1284,7 @@ function CashierPosContent() {
             return {
               itemId: String(ci.itemId),
               lineTotalPaise: ((ci.price || 0) + addOnTotal) * (ci.quantity || 1),
+              quantity: ci.quantity || 1,
             };
           }),
         }
