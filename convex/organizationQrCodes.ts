@@ -8,6 +8,7 @@ import {
   requireMember,
 } from "./organizationUsers";
 import { resolveAssetOrStorageUrl } from "./assetResolver";
+import { checkTableAvailability } from "./tableAvailability";
 
 // ----------------------------------------------------
 // AUTHORIZATION HELPERS
@@ -500,10 +501,10 @@ export const resolveCustomerSession = query({
           };
         }
 
-        if (!targetTableId && qrDoc.tableId) {
+        if (qrDoc.tableId && (args.qrId || !targetTableId)) {
           targetTableId = qrDoc.tableId;
         }
-        if (!targetTableNumber && qrDoc.tableNumber) {
+        if (qrDoc.tableNumber && (args.qrId || !targetTableNumber)) {
           targetTableNumber = qrDoc.tableNumber;
         }
       } else {
@@ -568,23 +569,6 @@ export const resolveCustomerSession = query({
           valid: false,
           error: "This table QR code is no longer active or the table was not found.",
           errorCode: "TABLE_NOT_FOUND" as const,
-        };
-      }
-
-      // Check if table is blocked
-      if (tableDoc.isBlock) {
-        return {
-          valid: false,
-          error:
-            "This table is currently unavailable. Please ask a member of staff for assistance.",
-          errorCode: "TABLE_BLOCKED" as const,
-          table: {
-            _id: tableDoc._id,
-            tableNumber: tableDoc.tableNumber,
-            placement: tableDoc.placement,
-            seatingCapacity: tableDoc.seatingCapacity,
-            isBlock: true,
-          },
         };
       }
     }
@@ -674,13 +658,51 @@ export const resolveCustomerSession = query({
       theme: activeOrg.theme?.trim() || "bistro",
     };
 
-    // 3. Resolve Layout Name
+    // 3. Resolve Layout Name & Authoritative Table Availability
     let layoutName: string | null = null;
     if (tableDoc && tableDoc.layoutId) {
       const layoutDoc = await ctx.db.get(tableDoc.layoutId);
       if (layoutDoc && layoutDoc.deletedAt === undefined) {
         layoutName = layoutDoc.name;
       }
+    }
+
+    const tableAvailability = tableDoc
+      ? await checkTableAvailability(ctx, {
+          organizationId: activeOrg._id,
+          tableId: tableDoc._id,
+        })
+      : null;
+
+    if (tableDoc && tableDoc.isBlock) {
+      return {
+        valid: false,
+        error:
+          "This table is currently unavailable. Please ask a member of staff for assistance.",
+        errorCode: "TABLE_BLOCKED" as const,
+        table: {
+          _id: tableDoc._id,
+          tableNumber: tableDoc.tableNumber,
+          placement: tableDoc.placement,
+          seatingCapacity: tableDoc.seatingCapacity,
+          layoutName: layoutName ?? tableDoc.placement ?? null,
+          isBlock: true,
+          isRequested: tableDoc.isRequested ?? false,
+          isAvailable: false,
+          canOrderDineIn: false,
+          occupancySource: tableDoc.occupancySource ?? "cashier_direct",
+          diningSessionId: tableDoc.activeDiningSessionId ?? null,
+          availabilityReason: "TABLE_BLOCKED" as const,
+        },
+        qr: qrDoc
+          ? {
+              _id: qrDoc._id,
+              name: qrDoc.name,
+              qrType: qrDoc.qrType,
+            }
+          : null,
+        organization: orgProfile,
+      };
     }
 
     return {
@@ -694,6 +716,11 @@ export const resolveCustomerSession = query({
             layoutName: layoutName ?? tableDoc.placement ?? null,
             isBlock: tableDoc.isBlock ?? false,
             isRequested: tableDoc.isRequested ?? false,
+            isAvailable: tableAvailability?.available ?? true,
+            canOrderDineIn: tableAvailability?.canOrderDineIn ?? true,
+            occupancySource: tableAvailability?.occupancySource ?? tableDoc.occupancySource ?? null,
+            diningSessionId: tableAvailability?.diningSessionId ?? tableDoc.activeDiningSessionId ?? null,
+            availabilityReason: tableAvailability?.reason ?? null,
           }
         : null,
       qr: qrDoc

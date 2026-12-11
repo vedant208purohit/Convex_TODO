@@ -1,5 +1,5 @@
 import { mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import {
   requireAuth,
@@ -7,6 +7,8 @@ import {
   getCallerMembership,
   requireMember,
 } from "./organizationUsers";
+import { checkTableAvailability, TABLE_UNAVAILABLE_MESSAGE } from "./tableAvailability";
+import { computeOrderPaymentSummary } from "./orderPaymentSummary";
 
 // ----------------------------------------------------
 // AUTHORIZATION HELPERS
@@ -275,11 +277,21 @@ export const listCaptainTables = query({
               }
             }
 
+            const paymentSummary = await computeOrderPaymentSummary(ctx, ord);
+
             currentOrder = {
               ...ord,
+              paymentStatus: paymentSummary.effectivePaymentStatus,
+              totalCredit: paymentSummary.totalCredit,
+              totalDebit: paymentSummary.totalDebit,
+              netPaid: paymentSummary.netPaid,
+              remainingDue: paymentSummary.remainingDue,
+              refundableAmount: paymentSummary.refundableAmount,
               display_sub_total: (ord.subTotal / 100).toFixed(2),
               display_tax_total: (ord.taxTotal / 100).toFixed(2),
               display_total_amount: (ord.totalAmount / 100).toFixed(2),
+              display_net_paid: (paymentSummary.netPaid / 100).toFixed(2),
+              display_remaining_due: (paymentSummary.remainingDue / 100).toFixed(2),
               items: orderItems,
               waiter: waiterInfo,
             };
@@ -297,10 +309,122 @@ export const listCaptainTables = query({
 
       const latestReq = activePostpaidReqs.find((r) => r.deletedAt === undefined);
 
+      // Check seated waitlist / queue guest occupying table
+      let currentQueue: any = null;
+      if (table.currentQueueId) {
+        const qDoc = await ctx.db.get(table.currentQueueId);
+        if (
+          qDoc &&
+          qDoc.deletedAt === undefined &&
+          !["rejected", "cancelled_by_user", "cancelled_by_admin"].includes(qDoc.queueStatus)
+        ) {
+          currentQueue = {
+            _id: qDoc._id,
+            queueNumber: qDoc.queueNumber,
+            queueType: qDoc.queueType,
+            queueStatus: qDoc.queueStatus,
+            totalGuests: qDoc.totalGuests,
+            notes: qDoc.notes,
+            estimatedWaitMinutes: qDoc.estimatedWaitMinutes,
+            reservationDate: qDoc.reservationDate,
+            reservationTime: qDoc.reservationTime,
+            createdAt: qDoc.createdAt,
+            completionTime: qDoc.completionTime,
+          };
+        }
+      }
+
+      // Check active reservation within +/- 1 hour window
+      const nowMs = Date.now();
+      const oneHourMs = 60 * 60 * 1000;
+      const arrivedGraceMs = 4 * 60 * 60 * 1000;
+      const tableQueues = await ctx.db
+        .query("organizationQueues")
+        .withIndex("by_table", (q) => q.eq("tableId", table._id))
+        .collect();
+      const activeReservationDoc = tableQueues.find((q) => {
+        if (q.deletedAt !== undefined) return false;
+        if (
+          [
+            "completed",
+            "rejected",
+            "close",
+            "cancelled_by_user",
+            "cancelled_by_admin",
+          ].includes(q.queueStatus)
+        ) {
+          return false;
+        }
+        if (typeof q.reservationTime === "number") {
+          const endWindow =
+            q.queueStatus === "arrived"
+              ? q.reservationTime + arrivedGraceMs
+              : q.reservationTime + oneHourMs;
+          return nowMs >= q.reservationTime - oneHourMs && nowMs <= endWindow;
+        }
+        return false;
+      });
+
+      const activeReservation = activeReservationDoc
+        ? {
+            _id: activeReservationDoc._id,
+            queueNumber: activeReservationDoc.queueNumber,
+            queueStatus: activeReservationDoc.queueStatus,
+            totalGuests: activeReservationDoc.totalGuests,
+            notes: activeReservationDoc.notes,
+            reservationDate: activeReservationDoc.reservationDate,
+            reservationTime: activeReservationDoc.reservationTime,
+          }
+        : null;
+
+      const occupancyStatus: "AVAILABLE" | "OCCUPIED" | "RESERVED" =
+        currentOrder || currentQueue
+          ? "OCCUPIED"
+          : table.isBlock || activeReservation
+            ? "RESERVED"
+            : "AVAILABLE";
+
+      let sessionPaymentSummary: {
+        orderCount: number;
+        totalAmount: number;
+        netPaid: number;
+        remainingDue: number;
+      } | null = null;
+      if (table.activeDiningSessionId) {
+        const sessionOrders = await ctx.db
+          .query("orders")
+          .withIndex("by_dining_session", (q) => q.eq("diningSessionId", table.activeDiningSessionId))
+          .collect();
+        const activeSessionOrders = sessionOrders.filter((o) => !o.isRejected);
+        if (activeSessionOrders.length > 0) {
+          let totalAmount = 0;
+          let netPaid = 0;
+          let remainingDue = 0;
+          for (const sOrder of activeSessionOrders) {
+            const sSummary = await computeOrderPaymentSummary(ctx, sOrder);
+            totalAmount += sOrder.totalAmount;
+            netPaid += sSummary.netPaid;
+            remainingDue += sSummary.remainingDue;
+          }
+          sessionPaymentSummary = {
+            orderCount: activeSessionOrders.length,
+            totalAmount,
+            netPaid,
+            remainingDue,
+          };
+        }
+      }
+
       enrichedTables.push({
         ...table,
         layoutName: table.layoutId ? layoutMap.get(table.layoutId) || "DineIn" : "DineIn",
         currentOrder,
+        currentQueue,
+        activeReservation,
+        occupancyStatus,
+        occupancySource: table.occupancySource ?? null,
+        activeDiningSessionId: table.activeDiningSessionId ?? null,
+        sessionPaymentSummary,
         orderItems,
         postpaidOrderRequest: latestReq ? {
           id: latestReq._id,
@@ -513,8 +637,67 @@ export const clearOrder = mutation({
 
     const now = Date.now();
 
+    if (existing.currentOrderId) {
+      const normOrderId = ctx.db.normalizeId("orders", existing.currentOrderId);
+      if (normOrderId) {
+        const linkedOrder = await ctx.db.get(normOrderId);
+        if (linkedOrder && !linkedOrder.isCompleted && !linkedOrder.isRejected) {
+          const isCustomerOrder =
+            !linkedOrder.waiterUserId &&
+            !linkedOrder.cashierUserId &&
+            ["prest-qr", "prest-online"].includes((linkedOrder.orderSource || "").trim().toLowerCase());
+          if (isCustomerOrder) {
+            const paymentSummary = await computeOrderPaymentSummary(ctx, linkedOrder);
+            if (paymentSummary.remainingDue > 0) {
+              const remainingStr = (paymentSummary.remainingDue / 100).toFixed(2);
+              throw new ConvexError({
+                code: "PAYMENT_PENDING",
+                message: `Payment pending: ₹${remainingStr}. The customer must complete the remaining payment through their POS-user My Orders page before this table can be cleared.`,
+                totalAmount: linkedOrder.totalAmount,
+                netPaid: paymentSummary.netPaid,
+                remainingDue: paymentSummary.remainingDue,
+              });
+            }
+          }
+          await ctx.db.patch(normOrderId, {
+            isCompleted: true,
+            updatedAt: now,
+          });
+        }
+      }
+    }
+
+    if (existing.activeDiningSessionId) {
+      const sessionOrders = await ctx.db
+        .query("orders")
+        .withIndex("by_dining_session", (q) => q.eq("diningSessionId", existing.activeDiningSessionId))
+        .collect();
+      for (const sOrder of sessionOrders) {
+        if (sOrder.isRejected) continue;
+        const sIsCustomer =
+          !sOrder.waiterUserId &&
+          !sOrder.cashierUserId &&
+          ["prest-qr", "prest-online"].includes((sOrder.orderSource || "").trim().toLowerCase());
+        if (!sIsCustomer) continue;
+        const sSummary = await computeOrderPaymentSummary(ctx, sOrder);
+        if (sSummary.remainingDue > 0) {
+          const remainingStr = (sSummary.remainingDue / 100).toFixed(2);
+          throw new ConvexError({
+            code: "PAYMENT_PENDING",
+            message: `Payment pending: ₹${remainingStr}. The customer must complete the remaining payment through their POS-user My Orders page before this table can be cleared.`,
+            totalAmount: sOrder.totalAmount,
+            netPaid: sSummary.netPaid,
+            remainingDue: sSummary.remainingDue,
+          });
+        }
+      }
+    }
+
     await ctx.db.patch(args.id, {
       currentOrderId: undefined,
+      currentQueueId: undefined,
+      occupancySource: undefined,
+      activeDiningSessionId: undefined,
       isRequested: false,
       isBlock: false,
       updatedAt: now,
@@ -545,6 +728,11 @@ export const toggleTableBlock = mutation({
 
     await ctx.db.patch(args.id, {
       isBlock: newBlockedState,
+      ...(newBlockedState
+        ? { occupancySource: "cashier_direct" }
+        : !existing.currentOrderId && !existing.currentQueueId
+          ? { occupancySource: undefined }
+          : {}),
       updatedAt: now,
     });
 
@@ -641,7 +829,6 @@ export const assignUnassignedTablesToLayout = mutation({
   },
 });
 
-
 /**
  * Customer table assistance (call server / request water).
  * Public on purpose: called by the unauthenticated customer QR ordering app
@@ -686,5 +873,37 @@ export const requestTableAssistance = mutation({
           ? `🛎️ Server paged for Table ${args.tableNumber}. Arriving shortly!`
           : `💧 Water refill requested for Table ${args.tableNumber}.`,
     };
+  },
+});
+
+/**
+ * Public reactive query for POS-user to check whether a dining table is
+ * currently available for a new independent customer dine-in order.
+ */
+export const getTableAvailability = query({
+  args: {
+    organizationId: v.optional(v.id("organizations")),
+    tableId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const normTableId = ctx.db.normalizeId("organizationTables", args.tableId);
+    if (!normTableId) {
+      return {
+        available: false,
+        canOrderDineIn: false,
+        status: "ERROR" as const,
+        occupancySource: null,
+        diningSessionId: null,
+        activeOrderId: null,
+        reason: "TABLE_NOT_FOUND" as const,
+        errorCode: "TABLE_UNAVAILABLE" as const,
+        message: TABLE_UNAVAILABLE_MESSAGE,
+      };
+    }
+
+    return await checkTableAvailability(ctx, {
+      organizationId: args.organizationId,
+      tableId: normTableId,
+    });
   },
 });
