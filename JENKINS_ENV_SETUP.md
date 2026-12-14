@@ -25,6 +25,8 @@ build environment **before** the `npm run build` step.
 | `NEXT_PUBLIC_CONVEX_SITE_URL` | ✅ Yes | Production Convex HTTP Actions URL |
 | `CLERK_JWT_ISSUER_DOMAIN` | ✅ Yes | Your Clerk domain (used by Convex for token verification) |
 | `NEXT_PUBLIC_DEFAULT_APP_URL` | ✅ Yes | This app's public production URL |
+| `NEXT_PUBLIC_DEFX_ENVIRONMENT` | ✅ Yes | `development` or `production`. Baked into the browser bundle; routes browser errors to the dev or prod Slack alert channel |
+| `DEFX_ENVIRONMENT` | ✅ Yes | `development` or `production`, set as a Cloudflare Worker var. Routes server errors to the dev or prod Slack alert channel |
 
 ## Jenkins Configuration Methods
 
