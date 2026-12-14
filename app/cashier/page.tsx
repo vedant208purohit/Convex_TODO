@@ -45,6 +45,12 @@ import {
   AppliedVoucherState,
 } from "./CashierCustomerVoucherSection";
 import {
+  CashierCustomerQrScanModal,
+  useCustomerQrKeyboardWedge,
+  useResolveCustomerQr,
+  type ScannedCustomer,
+} from "./CashierCustomerQrScan";
+import {
   CashierOrderConfirmationView,
   hasConfirmedVoucherRedemption,
 } from "./CashierOrderConfirmationView";
@@ -127,6 +133,8 @@ interface CartTab {
   customerCountryCode?: string;
   customerPhone: string;
   customerEmail?: string;
+  /** Set when the customer was identified by scanning their "My QR". */
+  customerId?: Id<"customers">;
   pickupLocation?: string;
   includeCarryBag?: boolean;
   includeCutlery?: boolean;
@@ -2354,6 +2362,7 @@ function CashierPosContent() {
           }
           return {
             ...c,
+            customerId: undefined,
             customerCountryCode: matchCode,
             customerPhone: localDigits || matchPhone,
             customerFirstName: first,
@@ -2364,12 +2373,60 @@ function CashierPosContent() {
         }
         return {
           ...c,
+          customerId: undefined,
           customerCountryCode: currentCode,
           customerPhone: localDigits,
         };
       }),
     );
   };
+
+  // Customer identified by scanning their "My QR" (pos-user ordering page),
+  // with the camera modal or a handheld scanner anywhere on the page.
+  const [isCustomerQrScannerOpen, setIsCustomerQrScannerOpen] = useState(false);
+  const resolveCustomerQr = useResolveCustomerQr(activeOrg?._id);
+  const customerQrBusyRef = useRef(false);
+
+  const applyScannedCustomer = (customer: ScannedCustomer) => {
+    setIsCustomerQrScannerOpen(false);
+    const first = customer.firstName || "";
+    const last = customer.lastName || "";
+    setCartTabs((prev) =>
+      prev.map((c) =>
+        c.id === activeCartId
+          ? {
+              ...c,
+              customerId: customer._id,
+              customerCountryCode:
+                customer.dialCode || c.customerCountryCode || defaultOrgCountryCode,
+              customerPhone: customer.localPhone || c.customerPhone,
+              customerFirstName: first,
+              customerLastName: last,
+              customerName: `${first} ${last}`.trim(),
+              customerEmail: customer.email || c.customerEmail || "",
+            }
+          : c,
+      ),
+    );
+    const name = `${first} ${last}`.trim();
+    showToast(name ? `Customer identified: ${name}` : "Customer identified");
+  };
+
+  useCustomerQrKeyboardWedge(
+    (payload) => {
+      if (customerQrBusyRef.current) return;
+      customerQrBusyRef.current = true;
+      void resolveCustomerQr(payload)
+        .then((res) => {
+          if (res.ok) applyScannedCustomer(res.customer);
+          else showToast(res.message);
+        })
+        .finally(() => {
+          customerQrBusyRef.current = false;
+        });
+    },
+    Boolean(activeOrg?._id) && !isCustomerQrScannerOpen,
+  );
 
   // Add New Cart Tab
   const handleAddNewCartTab = () => {
@@ -2694,6 +2751,7 @@ function CashierPosContent() {
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
         customerEmail: activeCart.customerEmail || undefined,
+        customerId: activeCart.customerId,
         scheduledPickupDate:
           activeCart.orderType === "Scheduled" ||
           resolvedOrderType === "ScheduledPickup"
@@ -3397,6 +3455,11 @@ function CashierPosContent() {
                         waiterName: tableData.waiterName,
                         customerPhone: tableData.customerPhone || c.customerPhone,
                         customerName: tableData.customerName || c.customerName,
+                        customerId:
+                          tableData.customerPhone &&
+                          tableData.customerPhone !== c.customerPhone
+                            ? undefined
+                            : c.customerId,
                       }
                     : c
                 )
@@ -4587,14 +4650,36 @@ function CashierPosContent() {
               <section className="flex-1 w-full space-y-6">
                 {/* 1. Customer Information Card */}
                 <div className="bg-white border border-[#e7e5e4] rounded-2xl p-7 md:p-8 shadow-sm">
-                  <div>
-                    <h3 className="font-serif text-2xl text-stone-900 font-normal">
-                      Customer Information
-                    </h3>
-                    <p className="text-xs text-stone-500 mt-1">
-                      Look up returning guest by phone number or enter new
-                      contact information
-                    </p>
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h3 className="font-serif text-2xl text-stone-900 font-normal">
+                        Customer Information
+                      </h3>
+                      <p className="text-xs text-stone-500 mt-1">
+                        Look up returning guest by phone number, scan their My
+                        QR, or enter new contact information
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsCustomerQrScannerOpen(true)}
+                      className="shrink-0 inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-900 hover:bg-stone-50"
+                      title="Scan the guest's My QR with the camera or a handheld scanner"
+                    >
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8" />
+                      </svg>
+                      Scan customer QR
+                    </button>
                   </div>
 
                   {/* Dynamic VIP / Returning Patron Badge */}
@@ -4627,12 +4712,16 @@ function CashierPosContent() {
                     </div>
                     <span
                       className={`text-[10px] font-bold tracking-wider px-2.5 py-0.5 rounded-md ${
-                        matchedCustomer
+                        matchedCustomer || activeCart.customerId
                           ? "text-emerald-800 bg-emerald-100 border border-emerald-300"
                           : "text-stone-700 bg-stone-200/80 border border-stone-300"
                       }`}
                     >
-                      {matchedCustomer ? "VERIFIED PROFILE" : "GUEST PROFILE"}
+                      {activeCart.customerId
+                        ? "QR VERIFIED"
+                        : matchedCustomer
+                          ? "VERIFIED PROFILE"
+                          : "GUEST PROFILE"}
                     </span>
                   </div>
 
@@ -4812,6 +4901,13 @@ function CashierPosContent() {
                     </div>
                   </div>
                 </div>
+
+                <CashierCustomerQrScanModal
+                  open={isCustomerQrScannerOpen}
+                  organizationId={activeOrg?._id}
+                  onClose={() => setIsCustomerQrScannerOpen(false)}
+                  onIdentified={applyScannedCustomer}
+                />
 
                 {/* 1.5 Dedicated Customer Vouchers & Gift Cards Section */}
                 <CashierCustomerVoucherSection
