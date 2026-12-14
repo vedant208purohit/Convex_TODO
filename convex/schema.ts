@@ -2978,5 +2978,23 @@ postpaidOrderRequests: defineTable({
     durationMs: v.number(),
   }).index("by_name", ["name"]),
 
+  // App Store / Play Store reviewer accounts (see convex/reviewerAccess.ts).
+  // Grants a (email, rotating code) pair a short-lived RS256 session token
+  // independent of Clerk, enabled only during store review cycles.
+  reviewerAccesses: defineTable({
+    platform: v.string(), // "apple" | "google"
+    organizationId: v.id("organizations"),
+    userId: v.string(), // matches organizationUsers.userId (e.g. "reviewer_apple")
+    email: v.string(),
+    codeDigest: v.string(),
+    expiresAt: v.number(), // epoch ms; disabled when <= now
+    failedAttempts: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_platform", ["platform"])
+    .index("by_email", ["email"])
+    .index("by_user_id", ["userId"]),
+
 }, { schemaValidation: false });
 

@@ -196,15 +196,9 @@ export function isAdminRole(role?: string | null): boolean {
 }
 
 /**
- * Requires an authenticated user from Clerk JWT
+ * Requires an authenticated user from Clerk JWT (or an enabled reviewer JWT).
  */
-export async function requireAuth(ctx: QueryCtx | MutationCtx) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) {
-    throw new Error("Unauthenticated. Please provide a valid authentication token.");
-  }
-  return identity;
-}
+export { requireAuthIdentity as requireAuth } from "./rbac";
 
 /**
  * Resolves the primary store organization for this isolated deployment
