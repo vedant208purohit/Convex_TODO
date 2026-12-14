@@ -2,6 +2,7 @@ import { mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireProvisioningAuth } from "./organizations";
+import { requireAuthIdentity } from "./rbac";
 import { resolveOrganizationCurrency } from "../lib/constants/countries";
 import {
   ROLE_MODULE_MAPPING as SHARED_ROLE_MODULE_MAPPING,
@@ -198,7 +199,9 @@ export function isAdminRole(role?: string | null): boolean {
 /**
  * Requires an authenticated user from Clerk JWT (or an enabled reviewer JWT).
  */
-export { requireAuthIdentity as requireAuth } from "./rbac";
+export async function requireAuth(ctx: QueryCtx | MutationCtx) {
+  return await requireAuthIdentity(ctx);
+}
 
 /**
  * Resolves the primary store organization for this isolated deployment

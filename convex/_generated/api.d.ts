@@ -71,6 +71,7 @@ import type * as r2SignedUrl from "../r2SignedUrl.js";
 import type * as razorpay from "../razorpay.js";
 import type * as rbac from "../rbac.js";
 import type * as reports from "../reports.js";
+import type * as reviewerAccess from "../reviewerAccess.js";
 import type * as smsProvider from "../smsProvider.js";
 import type * as stations from "../stations.js";
 import type * as stripe from "../stripe.js";
@@ -177,6 +178,7 @@ declare const fullApi: ApiFromModules<{
   razorpay: typeof razorpay;
   rbac: typeof rbac;
   reports: typeof reports;
+  reviewerAccess: typeof reviewerAccess;
   smsProvider: typeof smsProvider;
   stations: typeof stations;
   stripe: typeof stripe;
