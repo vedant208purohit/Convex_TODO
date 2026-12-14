@@ -7,6 +7,7 @@ import { DynamicQrCode } from "./DynamicQrCode";
 import { TableQrAnalyticsDetail } from "./TableQrAnalyticsDetail";
 import { QrPerformanceDashboard } from "./QrPerformanceDashboard";
 import { getCanonicalStorefrontUrl } from "../../lib/storefrontUrl";
+import { buildGuestQrLink, isDevStorefront } from "../../lib/qrLink";
 
 // ==========================================
 // PIXEL-PERFECT SVG ICONS (PREST THEME)
@@ -655,7 +656,8 @@ export function OrganizationQrManagement() {
     return raw.trim();
   };
 
-  // Helper to format QR URLs with dynamic store slug
+  // QR link: get-prest.com/r/{slug}/{menu|booking}?... (lib/qrLink.ts).
+  // Opens the App Clip on iPhone/iPad, the app or web store elsewhere.
   const buildDynamicCustomerQrUrl = useCallback(
     (
       rawUrl: string | undefined,
@@ -665,36 +667,27 @@ export function OrganizationQrManagement() {
       tableId?: string,
     ): string => {
       if (!qrId) return "";
-      const base = customerBaseUrl.split("?")[0];
-      const params = new URLSearchParams();
-
-      // Always set store parameter dynamically using active storeSlug
-      if (storeSlug) {
-        params.set("store", storeSlug);
-      }
+      const params: Record<string, string> = {};
 
       // Preserve any additional existing query params from DB URL
       if (rawUrl && rawUrl.includes("?")) {
-        const existingSearch = rawUrl.substring(rawUrl.indexOf("?"));
-        const existingParams = new URLSearchParams(existingSearch);
-        existingParams.forEach((val, key) => {
-          if (key !== "store") {
-            params.set(key, val);
-          }
-        });
+        new URLSearchParams(rawUrl.substring(rawUrl.indexOf("?"))).forEach(
+          (val, key) => {
+            params[key] = val;
+          },
+        );
       }
 
-      // Ensure required core parameters
-      params.set("qr_id", qrId);
-      params.set("type", qrType);
-      if (displayName && !params.has("qr_name")) {
-        params.set("qr_name", displayName);
-      }
-      if (tableId && !params.has("table_id")) {
-        params.set("table_id", tableId);
-      }
+      params.qr_id = qrId;
+      if (displayName && !params.qr_name) params.qr_name = displayName;
+      if (tableId && !params.table_id) params.table_id = tableId;
 
-      return `${base}?${params.toString()}`;
+      return buildGuestQrLink({
+        slug: storeSlug,
+        qrType,
+        params,
+        devStore: isDevStorefront(customerBaseUrl),
+      });
     },
     [customerBaseUrl, storeSlug],
   );
@@ -2838,6 +2831,12 @@ export function OrganizationQrManagement() {
                   ? viewingQrModalTable.qrUrl
                   : "Pending Generation — Click generate below"}
               </span>
+              {viewingQrModalTable.isGenerated && (
+                <span className="text-[10px] text-[#5e5e5e]">
+                  iPhone and iPad open the Prest App Clip. Android and other
+                  phones open your online store (or the Prest app if installed).
+                </span>
+              )}
 
               <div className="flex items-center justify-between text-xs text-[#5e5e5e] pt-2 border-t border-[#e7e5e4] font-medium">
                 <span>

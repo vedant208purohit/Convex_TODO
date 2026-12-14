@@ -1,5 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextFetchEvent, NextRequest, NextResponse } from "next/server";
+import { validateRedirectUrl } from "./lib/domainConfig";
 
 const isPublicRoute = createRouteMatcher([
   "/sign-in(.*)",
@@ -48,9 +49,34 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
     !req.nextUrl.searchParams.has("__clerk_ticket") &&
     !req.nextUrl.searchParams.has("__clerk_status")
   ) {
-    const signInUrl = new URL("/sign-in", req.url);
-    signInUrl.searchParams.set("redirect_url", new URL("/dashboard", req.url).toString());
+    const signInUrl = new URL("/sign-in", req.nextUrl.origin);
+    signInUrl.searchParams.set("redirect_url", "/dashboard");
     return NextResponse.redirect(signInUrl);
+  }
+
+  // Strictly validate redirect_url on auth routes against same-environment allowed origins
+  const isAuthPageRoute =
+    req.nextUrl.pathname === "/sign-in" ||
+    req.nextUrl.pathname.startsWith("/sign-in/") ||
+    req.nextUrl.pathname === "/sign-up" ||
+    req.nextUrl.pathname.startsWith("/sign-up/");
+
+  if (isAuthPageRoute && req.nextUrl.searchParams.has("redirect_url")) {
+    const rawRedirectUrl = req.nextUrl.searchParams.get("redirect_url");
+    const validation = validateRedirectUrl(rawRedirectUrl, {
+      url: req.url,
+      origin: req.nextUrl.origin,
+      fallbackPath: "/dashboard",
+    });
+    if (!validation.valid) {
+      const cleanUrl = new URL(req.nextUrl.pathname, req.nextUrl.origin);
+      req.nextUrl.searchParams.forEach((value, key) => {
+        if (key !== "redirect_url") {
+          cleanUrl.searchParams.append(key, value);
+        }
+      });
+      return NextResponse.redirect(cleanUrl);
+    }
   }
 
   let isMismatched = false;
