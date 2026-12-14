@@ -65,5 +65,58 @@ http.route({
   handler: handlePorterWebhook,
 });
 
+/**
+ * OIDC Discovery & JWKS endpoints for self-issued App Store / Play Store
+ * reviewer session JWTs (see convex/reviewerAccess.ts and convex/auth.config.ts).
+ * Called automatically by Convex's auth verifier — not by the app directly.
+ */
+http.route({
+  path: "/.well-known/openid-configuration",
+  method: "GET",
+  handler: httpAction(async () => {
+    const issuer = process.env.CONVEX_SITE_URL?.trim().replace(/\/+$/, "");
+    if (!issuer) {
+      return new Response(
+        JSON.stringify({ error: "CONVEX_SITE_URL is not configured" }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        issuer,
+        jwks_uri: `${issuer}/.well-known/jwks.json`,
+      }),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300",
+        },
+      }
+    );
+  }),
+});
+
+http.route({
+  path: "/.well-known/jwks.json",
+  method: "GET",
+  handler: httpAction(async () => {
+    const rawJwks = process.env.REVIEWER_JWT_PUBLIC_JWKS?.trim();
+    if (!rawJwks) {
+      return new Response(JSON.stringify({ keys: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(rawJwks, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=300",
+      },
+    });
+  }),
+});
+
 export default http;
 
