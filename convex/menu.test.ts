@@ -639,6 +639,169 @@ describe("Multi-Menu Architecture Tests", () => {
     });
     expect(dinnerMenuResult.length).toBe(0);
   });
+
+  test("8. Customer storefront access: new & returning customers and guests can read published menu without employee membership while staff/order isolation remains enforced", async () => {
+    const t = convexTest(schema, modules);
+
+    const asOwner = t.withIdentity({
+      subject: "clerk_store_owner_1",
+      email: "owner@store-alpha.test",
+    });
+
+    const orgId = await asOwner.mutation(api.organizations.create, {
+      name: "Store Alpha",
+      slug: "store-alpha",
+      ownerClerkId: "clerk_store_owner_1",
+    });
+
+    const otherOrgId = await asOwner.mutation(api.organizations.create, {
+      name: "Store Beta",
+      slug: "store-beta",
+      ownerClerkId: "clerk_store_owner_2",
+    });
+
+    // Create published + unpublished + unavailable items in Store Alpha
+    const menuId = await asOwner.mutation(api.menu.createMenu, {
+      organizationId: orgId,
+      name: "Main Menu",
+      isDefault: true,
+      isActive: true,
+    });
+    const catId = await asOwner.mutation(api.menu.createCategory, {
+      organizationId: orgId,
+      menuId,
+      name: "Starters",
+      position: 1,
+      published: true,
+    });
+    const pubItemId = await asOwner.mutation(api.menu.createItem, {
+      organizationId: orgId,
+      name: "Paneer Tikka",
+      price: 25000,
+      published: true,
+      isAvailable: true,
+      isVeg: true,
+    });
+    const unpubItemId = await asOwner.mutation(api.menu.createItem, {
+      organizationId: orgId,
+      name: "Secret Draft Dish",
+      price: 99900,
+      published: false,
+      isAvailable: true,
+      isVeg: true,
+    });
+    await asOwner.mutation(api.menu.addCategoryItem, {
+      organizationId: orgId,
+      categoryId: catId,
+      itemId: pubItemId,
+    });
+    await asOwner.mutation(api.menu.addCategoryItem, {
+      organizationId: orgId,
+      categoryId: catId,
+      itemId: unpubItemId,
+    });
+
+    // Create QR code for Store Alpha
+    await asOwner.mutation(api.organizationQrCodes.create, {
+      organizationId: orgId,
+      name: "Store Front QR",
+      qrType: "TakeAway",
+    });
+
+    // 1. Owner/staff with active membership can view menu
+    const ownerMenu = await asOwner.query(api.menu.getOrganizationMenu, {
+      organizationId: orgId,
+    });
+    expect(ownerMenu.length).toBe(1);
+    expect(ownerMenu[0].category.items.map((i: any) => i.item.name)).toEqual(["Paneer Tikka"]);
+
+    // 2. Brand-new authenticated customer (no organizationUsers membership) can view published menu
+    const asNewCustomer = t.withIdentity({
+      subject: "clerk_new_customer_1",
+      email: "new.customer@example.test",
+    });
+    const newCustomerMenu = await asNewCustomer.query(api.menu.getOrganizationMenu, {
+      organizationId: orgId,
+    });
+    expect(newCustomerMenu.length).toBe(1);
+    expect(newCustomerMenu[0].category.items.map((i: any) => i.item.name)).toEqual(["Paneer Tikka"]);
+
+    // 3. Returning customer can query getCurrentCustomer & menu cleanly
+    const customerProfile = await asNewCustomer.query(api.customers.getCurrentCustomer, {});
+    expect(customerProfile.isAuthenticated).toBe(true);
+    const returningMenu = await asNewCustomer.query(api.menu.getOrganizationMenu, {
+      organizationId: orgId,
+    });
+    expect(returningMenu.length).toBe(1);
+
+    // 4. Logged-out guest visitor can browse public menu
+    const guestMenu = await t.query(api.menu.getOrganizationMenu, {
+      organizationId: orgId,
+    });
+    expect(guestMenu.length).toBe(1);
+    expect(guestMenu[0].category.items.map((i: any) => i.item.name)).toEqual(["Paneer Tikka"]);
+
+    // 5. Authenticated customer can place an order
+    const orderRes = await asNewCustomer.mutation(api.orders.createOrder, {
+      organizationId: orgId,
+      orderType: "TakeAway",
+      orderSource: "PREST-DIGITAL-STORE",
+      customerName: "New Customer",
+      customerPhone: "+919876543210",
+      customerEmail: "new.customer@example.test",
+      items: [
+        {
+          itemId: pubItemId,
+          quantity: 1,
+        },
+      ],
+    });
+    expect(orderRes).toBeDefined();
+
+    // 6. Another customer cannot view the first customer's orders
+    const asSecondCustomer = t.withIdentity({
+      subject: "clerk_other_customer_2",
+      email: "other.customer@example.test",
+    });
+    const secondCustomerOrders = await asSecondCustomer.query(api.orders.listCustomerOrders, {
+      organizationId: orgId,
+    });
+    expect(secondCustomerOrders.length).toBe(0);
+
+    const ownOrders = await asNewCustomer.query(api.orders.listCustomerOrders, {
+      organizationId: orgId,
+    });
+    expect(ownOrders.length).toBe(1);
+
+    // 7. Customer cannot access employee/admin functions
+    await expect(
+      asNewCustomer.query(api.menu.listMenus, { organizationId: orgId })
+    ).rejects.toThrow("Forbidden");
+    await expect(
+      asNewCustomer.query(api.menu.listAllItems, { organizationId: orgId })
+    ).rejects.toThrow("Forbidden");
+    await expect(
+      asNewCustomer.mutation(api.menu.createMenu, {
+        organizationId: orgId,
+        name: "Unauthorized Menu",
+      })
+    ).rejects.toThrow("Forbidden");
+
+    // 8. Customer from another store cannot access Store Alpha's private/staff data
+    await expect(
+      asSecondCustomer.query(api.menu.listMenus, { organizationId: otherOrgId })
+    ).rejects.toThrow("Forbidden");
+
+    // 9. QR-based store resolution works for guest and authenticated customer
+    const qrGuest = await t.query(api.organizationQrCodes.resolveCustomerSession, {
+      slug: "store-alpha",
+    });
+    expect(qrGuest.valid).toBe(true);
+    const qrAuth = await asNewCustomer.query(api.organizationQrCodes.resolveCustomerSession, {
+      slug: "store-alpha",
+    });
+    expect(qrAuth.valid).toBe(true);
+  });
 });
 
 

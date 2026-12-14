@@ -671,7 +671,10 @@ export const getOrganizationMenu = query({
     isSpicy: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    await enforceMenuOrOrdersRead(ctx, args.organizationId);
+    const org = await ctx.db.get(args.organizationId);
+    if (!org || org.deletedAt !== undefined) {
+      return [];
+    }
     // 1. Resolve Target Menu / Menus
     let targetMenuId = args.menuId;
     const menuMap = new Map<string, any>();
@@ -758,8 +761,7 @@ export const getOrganizationMenu = query({
       .filter((c) => c.published !== false)
       .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 
-    const org = await ctx.db.get(args.organizationId);
-    const isPureVegOrg = org?.isVeg === true;
+    const isPureVegOrg = org.isVeg === true;
 
     const resultMenu: Array<any> = [];
     const searchQuery = args.search?.trim().toLowerCase();
