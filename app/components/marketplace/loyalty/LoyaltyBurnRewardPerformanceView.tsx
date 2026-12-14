@@ -5,7 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { resolveOrganizationCurrency } from "@/lib/constants/countries";
+import {
+  formatPhoneNumberWithCountryCode,
+  formatStoreDate,
+  formatStoreTime,
+  getLocaleForCountry,
+  getTimezoneForCountry,
+  resolveOrganizationCurrency,
+} from "@/lib/constants/countries";
 import {
   formatCompactPoints,
   formatRelativeTime,
@@ -39,12 +46,20 @@ export function LoyaltyBurnRewardPerformanceView({
   const [channelFilter, setChannelFilter] = useState<"all" | "qr" | "cashier">(
     "all",
   );
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [isToggling, setIsToggling] = useState(false);
 
   const organizations = useQuery(api.organizations.list);
   const activeOrg = organizations?.[0];
+  const orgCountry =
+    activeOrg?.country || activeOrg?.billingAddress?.country || "";
+  const orgTimezone =
+    (activeOrg as any)?.organizationTimeZone ||
+    getTimezoneForCountry(orgCountry);
+  const orgLocale = getLocaleForCountry(orgCountry);
   const currencySymbol = useMemo(
     () => resolveOrganizationCurrency(activeOrg).symbol || "₹",
     [activeOrg],
@@ -119,6 +134,64 @@ export function LoyaltyBurnRewardPerformanceView({
       );
     });
   }, [perf, searchQuery, channelFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRedemptions.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedRedemptions = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredRedemptions.slice(start, start + PAGE_SIZE);
+  }, [filteredRedemptions, safePage]);
+
+  const handleExportBurnCsv = () => {
+    if (filteredRedemptions.length === 0) return;
+    const escapeCsv = (val: string | number) => {
+      const s = String(val ?? "");
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      "Guest",
+      "Phone",
+      "Source / Order",
+      "Order #",
+      `Order Bill (${currencySymbol})`,
+      "Points Burned",
+      `Relief Value (${currencySymbol})`,
+      "When",
+    ];
+    const rows = filteredRedemptions.map((entry) => {
+      const formattedPhone = entry.customerPhone
+        ? formatPhoneNumberWithCountryCode(entry.customerPhone, orgCountry) ||
+          entry.customerPhone
+        : "";
+      const formattedDate = `${formatStoreDate(entry.createdAt, orgCountry, orgTimezone, { day: "2-digit", month: "short", year: "numeric" })}, ${formatStoreTime(entry.createdAt, orgTimezone, orgCountry)}`;
+      return [
+        entry.customerLabel,
+        formattedPhone,
+        entry.sourceLabel,
+        entry.orderNumber || "",
+        entry.orderTotal > 0 ? entry.orderTotal.toFixed(2) : "0.00",
+        `-${entry.pointsBurned} PTS`,
+        entry.currencyValue.toFixed(2),
+        formattedDate,
+      ]
+        .map(escapeCsv)
+        .join(",");
+    });
+    const csvContent = "\uFEFF" + [headers.map(escapeCsv).join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const slug = (perf?.reward?.title || "burn-reward")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    link.href = url;
+    link.setAttribute("download", `${slug}-redemptions.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const maxDailyClaims = useMemo(() => {
     if (!perf || perf.dailySeries.length === 0) return 1;
@@ -275,9 +348,9 @@ export function LoyaltyBurnRewardPerformanceView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
             {/* Period Filter */}
-            <div className="inline-flex items-center rounded-lg bg-[#faf2ee] border border-[#e7e5e4] p-0.5 text-xs">
+            <div className="inline-flex items-center rounded-lg bg-[#faf2ee] border border-[#e7e5e4] p-0.5 text-xs whitespace-nowrap">
               {[
                 { id: "today" as const, label: "Today" },
                 { id: "7d" as const, label: "7 Days" },
@@ -288,7 +361,7 @@ export function LoyaltyBurnRewardPerformanceView({
                   key={opt.id}
                   type="button"
                   onClick={() => setRange(opt.id)}
-                  className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer transition-all ${
+                  className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer transition-all whitespace-nowrap ${
                     range === opt.id
                       ? "bg-[#0c0a09] text-white"
                       : "text-stone-600 hover:text-[#0c0a09]"
@@ -308,7 +381,7 @@ export function LoyaltyBurnRewardPerformanceView({
                     reward.status === "active" ? "paused" : "active",
                   )
                 }
-                className="px-3.5 py-2 rounded-lg border border-[#e7e5e4] bg-white hover:bg-[#faf2ee] text-xs font-semibold text-[#0c0a09] cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg border border-[#e7e5e4] bg-white hover:bg-[#faf2ee] text-xs font-semibold text-[#0c0a09] cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 {reward.status === "active" ? "Pause Reward" : "Activate"}
               </button>
@@ -317,14 +390,14 @@ export function LoyaltyBurnRewardPerformanceView({
             <button
               type="button"
               onClick={handleDuplicate}
-              className="px-3.5 py-2 rounded-lg border border-[#e7e5e4] bg-white hover:bg-[#faf2ee] text-xs font-semibold text-[#0c0a09] cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-[#e7e5e4] bg-white hover:bg-[#faf2ee] text-xs font-semibold text-[#0c0a09] cursor-pointer whitespace-nowrap"
             >
               Duplicate
             </button>
 
             <Link
               href={`/marketplace/loyalty/rewards/create?rewardId=${String(reward._id)}&step=1`}
-              className="px-4 py-2 rounded-lg bg-[#0c0a09] hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-lg bg-[#0c0a09] hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <span className="material-symbols-outlined text-[15px]">
                 edit
@@ -463,7 +536,12 @@ export function LoyaltyBurnRewardPerformanceView({
                           />
                         </div>
                         <span className="text-[10px] font-semibold text-stone-500">
-                          {day.date.slice(5)}
+                          {formatStoreDate(
+                            `${day.date}T12:00:00Z`,
+                            orgCountry,
+                            orgTimezone,
+                            { day: "2-digit", month: "short" },
+                          ) || day.date.slice(5)}
                         </span>
                       </div>
                     );
@@ -488,23 +566,38 @@ export function LoyaltyBurnRewardPerformanceView({
                   <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setCurrentPage(1);
+                    }}
                     placeholder="Filter guest, phone, order #..."
                     className="px-3 py-1.5 rounded-lg border border-stone-200 bg-stone-50 text-xs focus:bg-white focus:border-[#0c0a09] outline-none"
                   />
                   <select
                     value={channelFilter}
-                    onChange={(e) =>
+                    onChange={(e) => {
                       setChannelFilter(
                         e.target.value as "all" | "qr" | "cashier",
-                      )
-                    }
+                      );
+                      setCurrentPage(1);
+                    }}
                     className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-medium outline-none"
                   >
                     <option value="all">All Channels</option>
                     <option value="qr">Table QR</option>
                     <option value="cashier">Cashier POS</option>
                   </select>
+                  <button
+                    type="button"
+                    onClick={handleExportBurnCsv}
+                    disabled={filteredRedemptions.length === 0}
+                    className="h-8 w-8 rounded-lg bg-[#faf2ee] border border-[#e7e5e4] text-[#0c0a09] flex items-center justify-center hover:bg-[#e7e5e4] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    title="Export CSV"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">
+                      download
+                    </span>
+                  </button>
                 </div>
               </div>
 
@@ -531,7 +624,7 @@ export function LoyaltyBurnRewardPerformanceView({
                         </td>
                       </tr>
                     ) : (
-                      filteredRedemptions.map((entry) => (
+                      paginatedRedemptions.map((entry) => (
                         <tr
                           key={entry.id}
                           className="hover:bg-[#faf2ee]/40 transition-colors"
@@ -541,8 +634,11 @@ export function LoyaltyBurnRewardPerformanceView({
                               {entry.customerLabel}
                             </p>
                             {entry.customerPhone && (
-                              <p className="text-[11px] text-stone-500">
-                                {entry.customerPhone}
+                              <p className="text-[11px] text-stone-500 font-mono">
+                                {formatPhoneNumberWithCountryCode(
+                                  entry.customerPhone,
+                                  orgCountry,
+                                ) || entry.customerPhone}
                               </p>
                             )}
                           </td>
@@ -551,24 +647,92 @@ export function LoyaltyBurnRewardPerformanceView({
                           </td>
                           <td className="py-3 px-3 text-right tabular-nums text-stone-700">
                             {entry.orderTotal > 0
-                              ? `${currencySymbol}${entry.orderTotal.toLocaleString()}`
+                              ? `${currencySymbol}${entry.orderTotal.toLocaleString(orgLocale)}`
                               : "—"}
                           </td>
                           <td className="py-3 px-3 text-right tabular-nums font-bold text-[#0c0a09]">
-                            -{entry.pointsBurned.toLocaleString()} PTS
+                            -{entry.pointsBurned.toLocaleString(orgLocale)} PTS
                           </td>
                           <td className="py-3 px-3 text-right tabular-nums font-semibold text-emerald-700">
                             {currencySymbol}
-                            {entry.currencyValue.toLocaleString()}
+                            {entry.currencyValue.toLocaleString(orgLocale)}
                           </td>
-                          <td className="py-3 px-4 text-right text-stone-500">
-                            {formatRelativeTime(entry.createdAt)}
+                          <td
+                            className="py-3 px-4 text-right text-stone-500 whitespace-nowrap"
+                            title={formatRelativeTime(entry.createdAt)}
+                          >
+                            {`${formatStoreDate(entry.createdAt, orgCountry, orgTimezone, { day: "2-digit", month: "short" })}, ${formatStoreTime(entry.createdAt, orgTimezone, orgCountry)}`}
                           </td>
                         </tr>
                       ))
                     )}
                   </tbody>
                 </table>
+              </div>
+
+              <div className="flex items-center justify-between px-5 py-3.5 text-xs text-stone-500 border-t border-stone-100">
+                <span>
+                  {filteredRedemptions.length === 0
+                    ? "Showing 0 of 0 redemptions"
+                    : `Showing ${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(safePage * PAGE_SIZE, filteredRedemptions.length)} of ${filteredRedemptions.length} redemptions`}
+                </span>
+                {filteredRedemptions.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="h-7 w-7 rounded bg-[#faf2ee] border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] hover:bg-[#e7e5e4] transition-colors disabled:text-stone-400 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      aria-label="Previous page"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">
+                        chevron_left
+                      </span>
+                    </button>
+                    {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                      .filter(
+                        (p) =>
+                          p === 1 ||
+                          p === totalPages ||
+                          Math.abs(p - safePage) <= 1,
+                      )
+                      .map((p, idx, arr) => {
+                        const prev = arr[idx - 1];
+                        const showEllipsis = prev !== undefined && p - prev > 1;
+                        return (
+                          <React.Fragment key={p}>
+                            {showEllipsis && (
+                              <span className="px-1 text-stone-400">…</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setCurrentPage(p)}
+                              className={`h-7 w-7 rounded text-center text-xs transition-colors cursor-pointer ${
+                                p === safePage
+                                  ? "bg-[#0c0a09] text-white font-semibold"
+                                  : "bg-[#faf2ee] border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#e7e5e4] font-medium"
+                              }`}
+                            >
+                              {p}
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() =>
+                        setCurrentPage((p) => Math.min(totalPages, p + 1))
+                      }
+                      className="h-7 w-7 rounded bg-[#faf2ee] border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] hover:bg-[#e7e5e4] transition-colors disabled:text-stone-400 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      aria-label="Next page"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">
+                        chevron_right
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
             </section>
           </div>

@@ -3,6 +3,11 @@ import { mutation, MutationCtx, query, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { resolveStoreOrganization } from "./organizationUsers";
 import { resolveAssetOrStorageUrl } from "./assetResolver";
+import {
+  formatPhoneNumberWithCountryCode,
+  getLocaleForCountry,
+  getTimezoneForCountry,
+} from "../lib/constants/countries";
 
 export const getLoyaltyStatus = query({
   args: {
@@ -366,14 +371,20 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-function formatShortDateTime(ts: number): string {
+function formatShortDateTime(
+  ts: number,
+  timeZone = "Asia/Kolkata",
+  locale = "en-IN",
+): string {
   try {
     const d = new Date(ts);
-    const datePart = d.toLocaleDateString("en-GB", {
+    const datePart = d.toLocaleDateString(locale, {
+      timeZone,
       day: "2-digit",
       month: "short",
     });
-    const timePart = d.toLocaleTimeString("en-US", {
+    const timePart = d.toLocaleTimeString(locale, {
+      timeZone,
       hour: "numeric",
       minute: "2-digit",
       hour12: true,
@@ -384,9 +395,14 @@ function formatShortDateTime(ts: number): string {
   }
 }
 
-function formatChartDate(ts: number): string {
+function formatChartDate(
+  ts: number,
+  timeZone = "Asia/Kolkata",
+  locale = "en-IN",
+): string {
   try {
-    return new Date(ts).toLocaleDateString("en-GB", {
+    return new Date(ts).toLocaleDateString(locale, {
+      timeZone,
       day: "2-digit",
       month: "short",
     });
@@ -429,7 +445,13 @@ export const listLoyaltyRules = query({
     const burnEntries = ledgerEntries.filter((e) => e.type === "burn");
 
     const now = Date.now();
-    const orgTz = (org as any)?.organizationTimeZone;
+    const orgCountry =
+      (org as any)?.country || (org as any)?.billingAddress?.country || "";
+    const orgTz = resolveIanaTimeZone(
+      orgCountry ? getTimezoneForCountry(orgCountry) : undefined,
+      (org as any)?.organizationTimeZone,
+    );
+    const orgLocale = getLocaleForCountry(orgCountry);
     const orderCache = new Map<string, any>();
 
     const enrichedRules = await Promise.all(
@@ -457,13 +479,12 @@ export const listLoyaltyRules = query({
           (e) =>
             e.type === "adjustment" &&
             e.orderId !== undefined &&
-            (e.points || 0) < 0 &&
             (e.ruleId === rule._id ||
               (!e.ruleId && e.ruleName === rule.ruleName)),
         );
-        const reversedPoints = ruleReversedAdj.reduce(
-          (sum, e) => sum + Math.abs(e.points || 0),
+        const reversedPoints = Math.max(
           0,
+          ruleReversedAdj.reduce((sum, e) => sum - (e.points || 0), 0),
         );
         const pointsGiven = Math.max(0, pointsGivenRaw - reversedPoints);
         const pointsUsed = ruleBurns.reduce(
@@ -482,7 +503,7 @@ export const listLoyaltyRules = query({
           { date: string; count: number; ts: number }
         >();
         for (const e of ruleEarns) {
-          const dateLabel = formatChartDate(e.createdAt);
+          const dateLabel = formatChartDate(e.createdAt, orgTz, orgLocale);
           const existing = dayCountMap.get(dateLabel);
           if (existing) {
             existing.count += 1;
@@ -511,7 +532,7 @@ export const listLoyaltyRules = query({
             ? Math.round(ordersRewarded / sortedDays.length)
             : 0;
 
-        const recentEarns = ruleEarns.slice(0, 25);
+        const recentEarns = ruleEarns.slice(0, 500);
         const activities = await Promise.all(
           recentEarns.map(async (entry) => {
             let orderDoc: any = null;
@@ -531,17 +552,23 @@ export const listLoyaltyRules = query({
             const billAmountPaise =
               entry.currencyValue ?? orderDoc?.totalAmount ?? 0;
 
+            const rawPhone = orderDoc?.customerPhone || entry.phone;
+            const formattedPhone = rawPhone
+              ? formatPhoneNumberWithCountryCode(rawPhone, orgCountry)
+              : "";
+
             return {
               id: entry._id,
               customerName,
               initials: getInitials(customerName),
-              phone: orderDoc?.customerPhone || entry.phone,
+              phone: formattedPhone || rawPhone,
               orderNumber: orderDoc?.orderNumber
                 ? `#${orderDoc.orderNumber}`
                 : "#POS",
               billAmount: Math.round((billAmountPaise / 100) * 100) / 100,
               rewardPoints: entry.points,
-              dateTime: formatShortDateTime(entry.createdAt),
+              dateTime: formatShortDateTime(entry.createdAt, orgTz, orgLocale),
+              createdAt: entry.createdAt,
               branch: org.name,
             };
           }),
@@ -655,11 +682,124 @@ export const archiveLoyaltyRule = mutation({
   },
 });
 
+function resolveDashboardDateWindow(params: {
+  period: string;
+  nowMs: number;
+  orgTz: string;
+  customDays?: number;
+  customStartDate?: string;
+  customEndDate?: string;
+}) {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const { period, nowMs, orgTz } = params;
+  const zonedNow = getZonedDateParts(nowMs, orgTz);
+
+  let windowStartMs = nowMs - 30 * DAY_MS;
+  let windowEndMs = nowMs;
+  let windowDurationMs = 30 * DAY_MS;
+  let windowDays = 30;
+
+  const parseYmd = (raw?: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((raw || "").trim());
+    if (!m) return null;
+    return {
+      year: Number(m[1]),
+      month: Number(m[2]),
+      day: Number(m[3]),
+    };
+  };
+
+  if (period === "today") {
+    windowStartMs = resolveZonedMidnightMs(
+      zonedNow.year,
+      zonedNow.month,
+      zonedNow.day,
+      orgTz,
+    );
+    windowEndMs = nowMs;
+    windowDurationMs = DAY_MS;
+    windowDays = 1;
+  } else if (period === "7d") {
+    windowDurationMs = 7 * DAY_MS;
+    windowStartMs = nowMs - windowDurationMs;
+    windowEndMs = nowMs;
+    windowDays = 7;
+  } else if (period === "month") {
+    windowStartMs = resolveZonedMidnightMs(
+      zonedNow.year,
+      zonedNow.month,
+      1,
+      orgTz,
+    );
+    windowEndMs = nowMs;
+    windowDurationMs = Math.max(DAY_MS, nowMs - windowStartMs);
+    windowDays = Math.max(1, Math.ceil((nowMs - windowStartMs) / DAY_MS));
+  } else if (period === "custom") {
+    const startParts = parseYmd(params.customStartDate);
+    const endParts = parseYmd(params.customEndDate);
+    if (startParts && endParts) {
+      const sMs = resolveZonedMidnightMs(
+        startParts.year,
+        startParts.month,
+        startParts.day,
+        orgTz,
+      );
+      const eMs =
+        resolveZonedMidnightMs(
+          endParts.year,
+          endParts.month,
+          endParts.day,
+          orgTz,
+        ) +
+        DAY_MS -
+        1;
+      if (sMs <= eMs) {
+        windowStartMs = sMs;
+        windowEndMs = eMs;
+      } else {
+        windowStartMs = resolveZonedMidnightMs(
+          endParts.year,
+          endParts.month,
+          endParts.day,
+          orgTz,
+        );
+        windowEndMs =
+          resolveZonedMidnightMs(
+            startParts.year,
+            startParts.month,
+            startParts.day,
+            orgTz,
+          ) +
+          DAY_MS -
+          1;
+      }
+      windowDurationMs = Math.max(DAY_MS, windowEndMs - windowStartMs + 1);
+      windowDays = Math.max(1, Math.round(windowDurationMs / DAY_MS));
+    } else if (params.customDays) {
+      windowDays = Math.max(1, params.customDays);
+      windowDurationMs = windowDays * DAY_MS;
+      windowStartMs = nowMs - windowDurationMs;
+      windowEndMs = nowMs;
+    }
+  }
+
+  const prevWindowStartMs = windowStartMs - windowDurationMs;
+  return {
+    windowStartMs,
+    windowEndMs,
+    windowDurationMs,
+    windowDays,
+    prevWindowStartMs,
+  };
+}
+
 export const getLoyaltyDashboardMetrics = query({
   args: {
     explicitOrgId: v.optional(v.id("organizations")),
     period: v.optional(v.string()),
     customDays: v.optional(v.number()),
+    customStartDate: v.optional(v.string()),
+    customEndDate: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
@@ -672,34 +812,27 @@ export const getLoyaltyDashboardMetrics = query({
       .withIndex("by_org", (q) => q.eq("organizationId", org._id))
       .collect();
 
-    const orgTz = (org as any)?.organizationTimeZone;
+    const orgCountry =
+      (org as any)?.country || (org as any)?.billingAddress?.country || "";
+    const orgTz = resolveIanaTimeZone(
+      orgCountry ? getTimezoneForCountry(orgCountry) : undefined,
+      (org as any)?.organizationTimeZone,
+    );
     const activeRulesCount = rules.filter(
       (r) => resolveEffectiveRuleStatus(r, now, orgTz) === "active",
     ).length;
     const activeOffersCount = activeRulesCount;
 
-    // Resolve time window boundaries from real timestamps
-    let windowStartMs = now - 30 * 24 * 60 * 60 * 1000;
-    let windowDurationMs = 30 * 24 * 60 * 60 * 1000;
-    if (period === "today") {
-      const startOfDay = new Date(now);
-      startOfDay.setHours(0, 0, 0, 0);
-      windowStartMs = startOfDay.getTime();
-      windowDurationMs = 24 * 60 * 60 * 1000;
-    } else if (period === "7d") {
-      windowDurationMs = 7 * 24 * 60 * 60 * 1000;
-      windowStartMs = now - windowDurationMs;
-    } else if (period === "month") {
-      const startOfMonth = new Date(now);
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      windowStartMs = startOfMonth.getTime();
-      windowDurationMs = Math.max(24 * 60 * 60 * 1000, now - windowStartMs);
-    } else if (period === "custom" && args.customDays) {
-      windowDurationMs = Math.max(1, args.customDays) * 24 * 60 * 60 * 1000;
-      windowStartMs = now - windowDurationMs;
-    }
-    const prevWindowStartMs = windowStartMs - windowDurationMs;
+    // Resolve time window boundaries from real timestamps in store timezone
+    const { windowStartMs, windowEndMs, prevWindowStartMs } =
+      resolveDashboardDateWindow({
+        period,
+        nowMs: now,
+        orgTz,
+        customDays: args.customDays,
+        customStartDate: args.customStartDate,
+        customEndDate: args.customEndDate,
+      });
 
     // Aggregate real totals from loyalty_ledger
     const ledgerEntries = await ctx.db
@@ -716,7 +849,7 @@ export const getLoyaltyDashboardMetrics = query({
     }
 
     const periodEntries = ledgerEntries.filter(
-      (e) => e.createdAt >= windowStartMs,
+      (e) => e.createdAt >= windowStartMs && e.createdAt <= windowEndMs,
     );
     const prevPeriodEntries = ledgerEntries.filter(
       (e) => e.createdAt >= prevWindowStartMs && e.createdAt < windowStartMs,
@@ -725,14 +858,17 @@ export const getLoyaltyDashboardMetrics = query({
     const periodEarns = periodEntries.filter(
       (e) => e.type === "earn" || e.type === "bonus",
     );
-    const periodReversed = periodEntries
-      .filter(
-        (e) =>
-          e.type === "adjustment" &&
-          e.orderId !== undefined &&
-          (e.points || 0) < 0,
-      )
-      .reduce((sum, e) => sum + Math.abs(e.points || 0), 0);
+    const periodReversed = Math.max(
+      0,
+      periodEntries
+        .filter(
+          (e) =>
+            e.type === "adjustment" &&
+            e.orderId !== undefined &&
+            ((e.points || 0) < 0 || Boolean(e.ruleId || e.ruleName)),
+        )
+        .reduce((sum, e) => sum - (e.points || 0), 0),
+    );
     const periodBurns = periodEntries.filter((e) => e.type === "burn");
 
     const totalPointsGiven = Math.max(
@@ -1301,16 +1437,21 @@ async function resolveCartItemsCategories(
     itemId: string;
     categoryName?: string;
     lineTotalPaise: number;
+    quantity?: number;
   }>,
 ) {
   if (!cartItems || cartItems.length === 0) return undefined;
   const resolved = [];
   for (const it of cartItems) {
     let categoryName = it.categoryName;
-    if (!categoryName && it.itemId) {
+    let unitPricePaise: number | undefined = undefined;
+    if (it.itemId) {
       try {
         const itemDoc: any = await ctx.db.get(it.itemId as any);
-        if (itemDoc?.categoryId) {
+        if (itemDoc?.price !== undefined && Number.isFinite(Number(itemDoc.price))) {
+          unitPricePaise = Math.max(0, Math.round(Number(itemDoc.price) * 100));
+        }
+        if (!categoryName && itemDoc?.categoryId) {
           const catDoc: any = await ctx.db.get(itemDoc.categoryId);
           if (catDoc?.name) categoryName = catDoc.name;
         }
@@ -1322,6 +1463,8 @@ async function resolveCartItemsCategories(
       itemId: it.itemId,
       categoryName,
       lineTotalPaise: it.lineTotalPaise,
+      quantity: it.quantity,
+      unitPricePaise,
     });
   }
   return resolved;
@@ -1663,6 +1806,8 @@ async function computeBurnRewardCartBenefit(
       itemId: string;
       categoryName?: string;
       lineTotalPaise: number;
+      quantity?: number;
+      unitPricePaise?: number;
     }>;
   },
 ): Promise<{
@@ -1766,9 +1911,25 @@ async function computeBurnRewardCartBenefit(
         reward.itemSelectionMode === "multi_choice_bundle"
           ? Math.max(1, Number(reward.bundlePickCount) || 1)
           : 1;
-      const sortedPaise = qualifying
-        .map((q) => Math.max(0, q.lineTotalPaise))
-        .sort((a, b) => b - a);
+      const unitPricesPaise: number[] = [];
+      for (const q of qualifying) {
+        const lineTotal = Math.max(0, q.lineTotalPaise || 0);
+        if (lineTotal <= 0) continue;
+        let unitPaise = lineTotal;
+        let qty = 1;
+        if (q.quantity && q.quantity > 0) {
+          qty = Math.max(1, Math.floor(q.quantity));
+          unitPaise = Math.round(lineTotal / qty);
+        } else if (q.unitPricePaise && q.unitPricePaise > 0) {
+          unitPaise = Math.min(lineTotal, q.unitPricePaise);
+          qty = Math.max(1, Math.round(lineTotal / unitPaise));
+        }
+        const pushCount = Math.min(qty, pickCount);
+        for (let i = 0; i < pushCount; i++) {
+          unitPricesPaise.push(unitPaise);
+        }
+      }
+      const sortedPaise = unitPricesPaise.sort((a, b) => b - a);
       const discPaise = sortedPaise
         .slice(0, pickCount)
         .reduce((sum, p) => sum + p, 0);
@@ -1960,6 +2121,8 @@ async function evaluateOrgBurnRewardsForMember(
       itemId: string;
       categoryName?: string;
       lineTotalPaise: number;
+      quantity?: number;
+      unitPricePaise?: number;
     }>;
     nowMs: number;
   },
@@ -2234,6 +2397,7 @@ export const getMemberLoyaltyCheckoutDetails = query({
           itemId: v.string(),
           categoryName: v.optional(v.string()),
           lineTotalPaise: v.number(),
+          quantity: v.optional(v.number()),
         }),
       ),
     ),
@@ -2862,7 +3026,12 @@ export const recordLoyaltyCheckoutTransaction = mutation({
           : [];
 
     const orderDoc: any = args.orderId ? await ctx.db.get(args.orderId) : null;
-    if (orderDoc?.isRejected) {
+    if (
+      orderDoc?.isRejected ||
+      orderDoc?.paymentStatus === "Failed" ||
+      orderDoc?.paymentStatus === "Refunded" ||
+      orderDoc?.orderStatusName === "Cancelled"
+    ) {
       const existingMember = await ctx.db
         .query("loyalty_members")
         .withIndex("by_org_and_phone", (q) =>
@@ -3503,19 +3672,71 @@ export async function settlePendingLoyaltyEarnForOrderInternal(
     return { settled: false, pointsEarned: 0 };
   }
 
+  const existingOrderLedger = await ctx.db
+    .query("loyalty_ledger")
+    .withIndex("by_order", (q) => q.eq("orderId", orderId))
+    .collect();
+
   const pending = orderDoc.pendingLoyaltyEarn;
   if (
     !pending ||
     !Array.isArray(pending.entries) ||
     pending.entries.length === 0
   ) {
-    return { settled: false, pointsEarned: 0 };
+    const summary = summarizeOrderLoyaltyLedger(existingOrderLedger);
+    const restoreBuckets = summary.buckets.filter(
+      (b) => b.grossEarned > 0 && b.alreadyReversed > 0,
+    );
+    const cleanRestorePhone = normalizePhoneKey(
+      orderDoc.customerPhone || summary.phone || "",
+    );
+    if (restoreBuckets.length === 0 || !cleanRestorePhone) {
+      return { settled: false, pointsEarned: 0 };
+    }
+    const totalRestore = restoreBuckets.reduce(
+      (sum, b) => sum + b.alreadyReversed,
+      0,
+    );
+    const member = await ctx.db
+      .query("loyalty_members")
+      .withIndex("by_org_and_phone", (q) =>
+        q
+          .eq("organizationId", orderDoc.organizationId)
+          .eq("phone", cleanRestorePhone),
+      )
+      .first();
+    if (!member || totalRestore <= 0) {
+      return { settled: false, pointsEarned: 0 };
+    }
+    const now = Date.now();
+    let runningBal = member.currentBalance || 0;
+    for (let idx = 0; idx < restoreBuckets.length; idx++) {
+      const b = restoreBuckets[idx];
+      runningBal += b.alreadyReversed;
+      await ctx.db.insert("loyalty_ledger", {
+        organizationId: orderDoc.organizationId,
+        orderId,
+        phone: cleanRestorePhone,
+        type: "adjustment",
+        points: b.alreadyReversed,
+        ruleId: b.ruleId,
+        ruleName: b.ruleName,
+        balanceAfter: runningBal,
+        notes: `Re-awarded ${b.alreadyReversed} pts${b.ruleName ? ` (${b.ruleName})` : ""} after order ${orderDoc.orderNumber || ""} was re-paid`,
+        createdAt: now + idx,
+      });
+    }
+    await ctx.db.patch(member._id, {
+      currentBalance: runningBal,
+      totalEarned: (member.totalEarned || 0) + totalRestore,
+      updatedAt: now,
+    });
+    return {
+      settled: true,
+      pointsEarned: totalRestore,
+      newBalance: runningBal,
+    };
   }
-
-  const existingOrderLedger = await ctx.db
-    .query("loyalty_ledger")
-    .withIndex("by_order", (q) => q.eq("orderId", orderId))
-    .collect();
 
   const alreadyEarnedRuleKeys = new Set(
     existingOrderLedger
@@ -3663,7 +3884,15 @@ function summarizeOrderLoyaltyLedger(orderLedger: any[]) {
         prev.alreadyReversed += Math.abs(pts);
         buckets.set(key, prev);
       } else if (pts > 0) {
-        alreadyRestoredBurn += pts;
+        if (entry.ruleId || entry.ruleName) {
+          const key = `${entry.ruleId ? String(entry.ruleId) : "none"}::${entry.ruleName || ""}`;
+          const prev = buckets.get(key);
+          if (prev) {
+            prev.alreadyReversed = Math.max(0, prev.alreadyReversed - pts);
+          }
+        } else {
+          alreadyRestoredBurn += pts;
+        }
       }
     } else if (entry.type === "burn") {
       grossBurned += Math.max(0, entry.points || 0);
@@ -4023,9 +4252,16 @@ export async function reconcileOrderLoyaltyOnRefundInternal(
   );
   if (!cleanPhone) return { reversed: 0, restored: 0 };
 
+  const netPaid = Math.max(0, params.totalCredit - params.totalDebit);
+  const orderTotal = Math.max(0, orderDoc.totalAmount || 0);
   const refundRatio = isFullRefund
     ? 1
-    : Math.min(1, Math.max(0, params.totalDebit / params.totalCredit));
+    : orderTotal > 0
+      ? Math.min(1, Math.max(0, (orderTotal - netPaid) / orderTotal))
+      : Math.min(1, Math.max(0, params.totalDebit / params.totalCredit));
+  const paidRatio = Math.max(0, 1 - refundRatio);
+  const org = paidRatio > 0 && paidRatio < 1 ? await ctx.db.get(orderDoc.organizationId) : null;
+  let cachedScaledCartItems: any[] | undefined = undefined;
 
   const deductions: Array<{ ruleId?: any; ruleName?: string; points: number }> =
     [];
@@ -4034,10 +4270,56 @@ export async function reconcileOrderLoyaltyOnRefundInternal(
     const ruleDoc: any = bucket.ruleId ? await ctx.db.get(bucket.ruleId) : null;
     if (ruleDoc?.conditions?.refundDeduction === false) continue;
 
-    const targetTotalClawback =
-      refundRatio >= 1
-        ? bucket.grossEarned
-        : Math.floor(bucket.grossEarned * refundRatio);
+    const isTieredOrThresholdRule = Boolean(
+      ruleDoc &&
+        (ruleDoc.actionType === "first-order" ||
+          ruleDoc.actionType === "special-days" ||
+          (ruleDoc.actionType === "amount" &&
+            ruleDoc.actionConfig?.spendingMode !== "single")),
+    );
+
+    let targetTotalClawback: number;
+    if (refundRatio >= 1) {
+      targetTotalClawback = bucket.grossEarned;
+    } else if (isTieredOrThresholdRule) {
+      if (
+        cachedScaledCartItems === undefined &&
+        ruleDoc.orderScope?.menuScopeMode &&
+        ruleDoc.orderScope.menuScopeMode !== "all"
+      ) {
+        const orderItems = await ctx.db
+          .query("orderItems")
+          .withIndex("by_order", (q) => q.eq("orderId", orderDoc._id))
+          .collect();
+        cachedScaledCartItems = await resolveCartItemsCategories(
+          ctx,
+          orderItems.map((it: any) => ({
+            itemId: String(it.itemId),
+            lineTotalPaise: Math.round((it.totalPrice || 0) * paidRatio),
+          })),
+        );
+      }
+      const recalculatedPts = evaluateLoyaltyRulePoints(ruleDoc, {
+        subtotalRupees: ((orderDoc.subTotal || 0) / 100) * paidRatio,
+        billTotalRupees: netPaid / 100,
+        discountRupees: 0,
+        taxRupees: ((orderDoc.taxTotal || 0) / 100) * paidRatio,
+        hasExistingMember: true,
+        hasPriorEarnedOrders:
+          ruleDoc.customerSegment === "first_time" ? false : true,
+        customerPhone: cleanPhone,
+        orderType: orderDoc.orderType,
+        channel: orderDoc.orderSource === "qr" ? "qr" : "cashier",
+        hasDiscountApplied: (orderDoc.discountAmount || 0) > 0,
+        cartItems: cachedScaledCartItems,
+        nowMs: orderDoc.createdAt || Date.now(),
+        orgTimeZone: (org as any)?.organizationTimeZone,
+      });
+      const keptPts = Math.min(bucket.grossEarned, Math.max(0, recalculatedPts));
+      targetTotalClawback = Math.max(0, bucket.grossEarned - keptPts);
+    } else {
+      targetTotalClawback = Math.floor(bucket.grossEarned * refundRatio);
+    }
     const additionalDeduct = Math.max(
       0,
       targetTotalClawback - bucket.alreadyReversed,
@@ -5320,8 +5602,11 @@ export const getBurnDashboardMetrics = query({
         v.literal("7d"),
         v.literal("30d"),
         v.literal("month"),
+        v.literal("custom"),
       ),
     ),
+    customStartDate: v.optional(v.string()),
+    customEndDate: v.optional(v.string()),
     nowMs: v.optional(v.number()),
   },
   returns: v.object({
@@ -5371,39 +5656,20 @@ export const getBurnDashboardMetrics = query({
     const org = await resolveStoreOrganization(ctx, args.explicitOrgId);
     const nowMs = args.nowMs ?? Date.now();
     const range = args.range ?? "30d";
-    const orgTz = resolveIanaTimeZone(undefined, org.organizationTimeZone);
-    const DAY_MS = 24 * 60 * 60 * 1000;
-
-    const zonedNow = getZonedDateParts(nowMs, orgTz);
-    let windowStartMs = nowMs - 30 * DAY_MS;
-    let windowDurationMs = 30 * DAY_MS;
-    let windowDays = 30;
-
-    if (range === "today") {
-      windowStartMs = resolveZonedMidnightMs(
-        zonedNow.year,
-        zonedNow.month,
-        zonedNow.day,
+    const orgCountry =
+      (org as any)?.country || (org as any)?.billingAddress?.country || "";
+    const orgTz = resolveIanaTimeZone(
+      orgCountry ? getTimezoneForCountry(orgCountry) : undefined,
+      org.organizationTimeZone,
+    );
+    const { windowStartMs, windowEndMs, windowDays, prevWindowStartMs } =
+      resolveDashboardDateWindow({
+        period: range,
+        nowMs,
         orgTz,
-      );
-      windowDurationMs = DAY_MS;
-      windowDays = 1;
-    } else if (range === "7d") {
-      windowDurationMs = 7 * DAY_MS;
-      windowStartMs = nowMs - windowDurationMs;
-      windowDays = 7;
-    } else if (range === "month") {
-      windowStartMs = resolveZonedMidnightMs(
-        zonedNow.year,
-        zonedNow.month,
-        1,
-        orgTz,
-      );
-      windowDurationMs = Math.max(DAY_MS, nowMs - windowStartMs);
-      windowDays = Math.max(1, Math.ceil((nowMs - windowStartMs) / DAY_MS));
-    }
-
-    const prevWindowStartMs = windowStartMs - windowDurationMs;
+        customStartDate: args.customStartDate,
+        customEndDate: args.customEndDate,
+      });
 
     const [rewards, ledgerEntries, members, installation, program] =
       await Promise.all([
@@ -5462,7 +5728,8 @@ export const getBurnDashboardMetrics = query({
       orderCache,
     );
     const currentBurns = allNetBurns.filter(
-      (b) => b.entry.createdAt >= windowStartMs && b.entry.createdAt <= nowMs,
+      (b) =>
+        b.entry.createdAt >= windowStartMs && b.entry.createdAt <= windowEndMs,
     );
     const prevBurns = allNetBurns.filter(
       (b) =>
@@ -5680,7 +5947,12 @@ export const getBurnRewardPerformance = query({
 
     const nowMs = args.nowMs ?? Date.now();
     const range = args.range ?? "30d";
-    const orgTz = resolveIanaTimeZone(undefined, org.organizationTimeZone);
+    const orgCountry =
+      (org as any)?.country || (org as any)?.billingAddress?.country || "";
+    const orgTz = resolveIanaTimeZone(
+      orgCountry ? getTimezoneForCountry(orgCountry) : undefined,
+      org.organizationTimeZone,
+    );
     const DAY_MS = 24 * 60 * 60 * 1000;
     const zonedNow = getZonedDateParts(nowMs, orgTz);
 
@@ -5888,14 +6160,16 @@ export const getBurnRewardPerformance = query({
       },
       channelBreakdown,
       dailySeries,
-      redemptions: enriched.slice(0, 50).map((r) => ({
+      redemptions: enriched.slice(0, 500).map((r) => ({
         id: r.id,
         rewardTitle: r.rewardTitle,
         categoryLabel: r.categoryLabel,
         pointsBurned: r.pointsBurned,
         currencyValue: r.currencyValue,
         customerLabel: r.customerLabel,
-        customerPhone: r.customerPhone,
+        customerPhone: r.customerPhone
+          ? formatPhoneNumberWithCountryCode(r.customerPhone, orgCountry)
+          : "",
         sourceLabel: r.sourceLabel,
         channelKey: r.channelKey,
         orderNumber: r.orderNumber,

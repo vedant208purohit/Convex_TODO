@@ -5,7 +5,14 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { resolveOrganizationCurrency } from "@/lib/constants/countries";
+import {
+  formatPhoneNumberWithCountryCode,
+  formatStoreDate,
+  formatStoreTime,
+  getLocaleForCountry,
+  getTimezoneForCountry,
+  resolveOrganizationCurrency,
+} from "@/lib/constants/countries";
 import { formatOfferDate } from "./LoyaltyDashboardView";
 import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 
@@ -18,6 +25,7 @@ interface ActivityItem {
   billAmount: number;
   rewardPoints: number;
   dateTime: string;
+  createdAt?: number;
   branch: string;
 }
 
@@ -39,7 +47,13 @@ export function LoyaltyOfferPerformanceView({
   const activeOrg = organizations?.[0];
   const orgName = activeOrg?.name || "Spice Garden";
 
-  // Dynamic currency from countries.ts (read-only, never modify countries.ts)
+  // Dynamic currency, timezone, and locale from countries.ts
+  const orgCountry =
+    activeOrg?.country || activeOrg?.billingAddress?.country || "";
+  const orgTimezone =
+    (activeOrg as any)?.organizationTimeZone ||
+    getTimezoneForCountry(orgCountry);
+  const orgLocale = getLocaleForCountry(orgCountry);
   const currencyInfo = useMemo(
     () => resolveOrganizationCurrency(activeOrg),
     [activeOrg],
@@ -62,7 +76,8 @@ export function LoyaltyOfferPerformanceView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<"7d" | "30d" | "total">("7d");
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedBranch, setSelectedBranch] = useState("all");
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
 
   // Matched DB rule if found
   const matchedDbRule = useMemo(() => {
@@ -115,7 +130,12 @@ export function LoyaltyOfferPerformanceView({
       const startDateStr = matchedDbRule.limits?.startDate
         ? formatOfferDate(matchedDbRule.limits.startDate)
         : matchedDbRule.createdAt
-          ? formatOfferDate(matchedDbRule.createdAt)
+          ? formatStoreDate(
+              matchedDbRule.createdAt,
+              orgCountry,
+              orgTimezone,
+              { day: "2-digit", month: "short", year: "numeric" },
+            )
           : "Today";
       const endDateStr = matchedDbRule.limits?.endDate
         ? formatOfferDate(matchedDbRule.limits.endDate)
@@ -462,16 +482,71 @@ export function LoyaltyOfferPerformanceView({
   const filteredActivities = useMemo(() => {
     return rawActivities.filter((act) => {
       const q = searchQuery.toLowerCase().trim();
-      const matchesSearch =
+      return (
         !q ||
         act.customerName.toLowerCase().includes(q) ||
         act.phone.includes(q) ||
-        act.orderNumber.toLowerCase().includes(q);
-      const matchesBranch =
-        selectedBranch === "all" || act.branch === selectedBranch;
-      return matchesSearch && matchesBranch;
+        act.orderNumber.toLowerCase().includes(q)
+      );
     });
-  }, [rawActivities, searchQuery, selectedBranch]);
+  }, [rawActivities, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredActivities.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedActivities = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredActivities.slice(start, start + PAGE_SIZE);
+  }, [filteredActivities, safePage]);
+
+  const handleExportCsv = () => {
+    if (filteredActivities.length === 0) return;
+    const escapeCsv = (val: string | number) => {
+      const s = String(val ?? "");
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      "Customer Name",
+      "Phone",
+      "Order #",
+      `Order Bill (${currencySymbol})`,
+      "Reward Points",
+      "Date & Time",
+      "Branch",
+    ];
+    const rows = filteredActivities.map((act) => {
+      const formattedPhone = act.phone
+        ? formatPhoneNumberWithCountryCode(act.phone, orgCountry) || act.phone
+        : "";
+      const formattedDate = act.createdAt
+        ? `${formatStoreDate(act.createdAt, orgCountry, orgTimezone, { day: "2-digit", month: "short", year: "numeric" })}, ${formatStoreTime(act.createdAt, orgTimezone, orgCountry)}`
+        : act.dateTime;
+      return [
+        act.customerName,
+        formattedPhone,
+        act.orderNumber,
+        act.billAmount.toFixed(2),
+        `+${act.rewardPoints} PTS`,
+        formattedDate,
+        act.branch,
+      ]
+        .map(escapeCsv)
+        .join(",");
+    });
+    const csvContent = "\uFEFF" + [headers.map(escapeCsv).join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const slug = (offer.name || "loyalty-offer")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    link.href = url;
+    link.setAttribute("download", `${slug}-qualifying-orders.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="flex flex-col w-full pb-16 font-sans px-6 lg:px-8 space-y-6">
@@ -1336,33 +1411,21 @@ export function LoyaltyOfferPerformanceView({
                 <input
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
                   placeholder="Search customer or bill..."
                   className="h-8 pl-8 pr-3 text-xs bg-[#faf2ee] border border-[#e7e5e4] rounded-lg text-[#0c0a09] focus:outline-none focus:border-[#0c0a09] focus:bg-white w-44 sm:w-52"
                 />
               </div>
 
-              {/* Branch Filter */}
-              <select
-                value={selectedBranch}
-                onChange={(e) => setSelectedBranch(e.target.value)}
-                className="h-8 px-2.5 text-xs bg-[#faf2ee] border border-[#e7e5e4] rounded-lg text-[#0c0a09] font-medium outline-none focus:border-[#0c0a09]"
-              >
-                <option value="all">All Branches</option>
-                <option value="Ahmedabad Flagship">Ahmedabad Flagship</option>
-                <option value="SG Highway Flagship">SG Highway Flagship</option>
-                <option value="GTS Dine (City Centre)">
-                  GTS Dine (City Centre)
-                </option>
-              </select>
-
               {/* Export Button */}
               <button
                 type="button"
-                onClick={() => {
-                  alert("Exporting qualifying orders CSV...");
-                }}
-                className="h-8 w-8 rounded-lg bg-[#faf2ee] border border-[#e7e5e4] text-[#0c0a09] flex items-center justify-center hover:bg-[#e7e5e4] transition-colors cursor-pointer"
+                onClick={handleExportCsv}
+                disabled={filteredActivities.length === 0}
+                className="h-8 w-8 rounded-lg bg-[#faf2ee] border border-[#e7e5e4] text-[#0c0a09] flex items-center justify-center hover:bg-[#e7e5e4] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Export CSV"
               >
                 <span className="material-symbols-outlined text-[16px]">
@@ -1407,7 +1470,7 @@ export function LoyaltyOfferPerformanceView({
                     </td>
                   </tr>
                 ) : (
-                  filteredActivities.map((act) => (
+                  paginatedActivities.map((act) => (
                     <tr
                       key={act.id}
                       className="hover:bg-[#faf2ee]/40 transition-colors"
@@ -1422,7 +1485,12 @@ export function LoyaltyOfferPerformanceView({
                               {act.customerName}
                             </span>
                             <span className="text-[11px] text-[#7a716b] font-mono">
-                              {act.phone}
+                              {act.phone
+                                ? formatPhoneNumberWithCountryCode(
+                                    act.phone,
+                                    orgCountry,
+                                  ) || act.phone
+                                : "—"}
                             </span>
                           </div>
                         </div>
@@ -1432,7 +1500,7 @@ export function LoyaltyOfferPerformanceView({
                       </td>
                       <td className="py-3 px-3 text-right font-serif font-bold text-[#0c0a09]">
                         {currencySymbol}
-                        {act.billAmount.toLocaleString(undefined, {
+                        {act.billAmount.toLocaleString(orgLocale, {
                           minimumFractionDigits: 2,
                           maximumFractionDigits: 2,
                         })}
@@ -1443,7 +1511,9 @@ export function LoyaltyOfferPerformanceView({
                         </span>
                       </td>
                       <td className="py-3 px-3 text-[#7a716b] whitespace-nowrap">
-                        {act.dateTime}
+                        {act.createdAt
+                          ? `${formatStoreDate(act.createdAt, orgCountry, orgTimezone, { day: "2-digit", month: "short" })}, ${formatStoreTime(act.createdAt, orgTimezone, orgCountry)}`
+                          : act.dateTime}
                       </td>
                       <td className="py-3 px-3 text-[#7a716b] whitespace-nowrap">
                         {act.branch}
@@ -1460,39 +1530,58 @@ export function LoyaltyOfferPerformanceView({
             <span>
               {filteredActivities.length === 0
                 ? "Showing 0 of 0 qualified orders"
-                : `Showing 1–${filteredActivities.length} of ${stats.ordersRewarded} qualified orders`}
+                : `Showing ${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(safePage * PAGE_SIZE, filteredActivities.length)} of ${filteredActivities.length} qualified orders`}
             </span>
             {filteredActivities.length > 0 && (
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  disabled
-                  className="h-7 w-7 rounded bg-[#faf2ee] border border-[#e7e5e4] flex items-center justify-center text-[#7a716b] opacity-40 cursor-not-allowed"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="h-7 w-7 rounded bg-[#faf2ee] border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] hover:bg-[#e7e5e4] transition-colors disabled:text-[#7a716b] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  aria-label="Previous page"
                 >
                   <span className="material-symbols-outlined text-[14px]">
                     chevron_left
                   </span>
                 </button>
+                {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                  .filter(
+                    (p) =>
+                      p === 1 ||
+                      p === totalPages ||
+                      Math.abs(p - safePage) <= 1,
+                  )
+                  .map((p, idx, arr) => {
+                    const prev = arr[idx - 1];
+                    const showEllipsis = prev !== undefined && p - prev > 1;
+                    return (
+                      <React.Fragment key={p}>
+                        {showEllipsis && (
+                          <span className="px-1 text-[#7a716b]">…</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCurrentPage(p)}
+                          className={`h-7 w-7 rounded text-center text-xs transition-colors cursor-pointer ${
+                            p === safePage
+                              ? "bg-[#0c0a09] text-white font-semibold"
+                              : "bg-[#faf2ee] border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#e7e5e4] font-medium"
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
                 <button
                   type="button"
-                  className="h-7 w-7 rounded bg-[#0c0a09] text-white font-semibold text-center text-xs"
-                >
-                  1
-                </button>
-                {filteredActivities.length > 4 && (
-                  <>
-                    <button
-                      type="button"
-                      className="h-7 w-7 rounded bg-[#faf2ee] border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#e7e5e4] transition-colors font-medium text-center text-xs"
-                    >
-                      2
-                    </button>
-                    <span className="px-1 text-[#7a716b]">…</span>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="h-7 w-7 rounded bg-[#faf2ee] border border-[#e7e5e4] text-[#0c0a09] hover:bg-[#e7e5e4] transition-colors flex items-center justify-center"
+                  disabled={safePage >= totalPages}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
+                  className="h-7 w-7 rounded bg-[#faf2ee] border border-[#e7e5e4] flex items-center justify-center text-[#0c0a09] hover:bg-[#e7e5e4] transition-colors disabled:text-[#7a716b] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  aria-label="Next page"
                 >
                   <span className="material-symbols-outlined text-[14px]">
                     chevron_right

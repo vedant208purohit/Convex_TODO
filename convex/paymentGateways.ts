@@ -6,6 +6,7 @@ import { requireAuth, resolveStoreOrganization } from "./organizationUsers";
 import { encryptCredentials, decryptCredentials, maskKeyIdentifier } from "./paymentGatewayCrypto";
 import { resolveOrganizationCurrency, formatCurrencyMinor, validateGatewayCurrencySupport } from "../lib/constants/countries";
 import { normalizeProviderPaymentMethod, isDiagnosticPaymentRecord } from "./paymentMethodNormalizer";
+import { reconcileOrderLoyaltyOnRefundInternal } from "./loyalty";
 import {
   PublicGatewayConnection,
   PaymentConnectionType,
@@ -1250,6 +1251,18 @@ export const recordRefund = mutation({
             status: isFullyRefunded ? "refunded" : "partially_refunded",
             updatedAt: now,
           });
+          if (currentTxn.internalOrderId) {
+            try {
+              await reconcileOrderLoyaltyOnRefundInternal(ctx, {
+                orderId: currentTxn.internalOrderId,
+                totalCredit: currentTxn.amountMinor,
+                totalDebit: totalRefunded,
+                nextPaymentStatus: isFullyRefunded ? "Refunded" : "Partially Refunded",
+              });
+            } catch (err) {
+              console.error("Failed to reconcile loyalty on gateway refund:", err);
+            }
+          }
         }
       }
 
@@ -1297,6 +1310,18 @@ export const recordRefund = mutation({
           status: isFullyRefunded ? "refunded" : "partially_refunded",
           updatedAt: now,
         });
+        if (currentTxn.internalOrderId) {
+          try {
+            await reconcileOrderLoyaltyOnRefundInternal(ctx, {
+              orderId: currentTxn.internalOrderId,
+              totalCredit: currentTxn.amountMinor,
+              totalDebit: totalRefunded,
+              nextPaymentStatus: isFullyRefunded ? "Refunded" : "Partially Refunded",
+            });
+          } catch (err) {
+            console.error("Failed to reconcile loyalty on gateway refund:", err);
+          }
+        }
       }
     }
 

@@ -7,7 +7,7 @@ import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 import { useLoyaltyMasterSettings } from "./useLoyaltyMasterSettings";
 
-export type BurnRangePeriod = "today" | "7d" | "30d" | "month";
+export type BurnRangePeriod = "today" | "7d" | "30d" | "month" | "custom";
 export type BurnRewardStatusFilter =
   | "all"
   | "active"
@@ -84,6 +84,22 @@ export function LoyaltyBurnDashboardView({
   const master = useLoyaltyMasterSettings(orgId);
 
   const [rangePeriod, setRangePeriod] = useState<BurnRangePeriod>("30d");
+  const [customStartDate, setCustomStartDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return d.toISOString().slice(0, 10);
+  });
+  const [customEndDate, setCustomEndDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const customDays = useMemo(() => {
+    const s = new Date(customStartDate).getTime();
+    const e = new Date(customEndDate).getTime();
+    if (!isNaN(s) && !isNaN(e) && e >= s) {
+      return Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24)));
+    }
+    return 7;
+  }, [customStartDate, customEndDate]);
   const [statusTab, setStatusTab] = useState<BurnRewardStatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<BurnCategoryFilter>("all");
@@ -123,7 +139,20 @@ export function LoyaltyBurnDashboardView({
   );
   const metricsRaw = useQuery(
     (api.loyalty as any).getBurnDashboardMetrics,
-    orgId ? { explicitOrgId: orgId, range: rangePeriod } : { range: rangePeriod },
+    orgId
+      ? {
+          explicitOrgId: orgId,
+          range: rangePeriod,
+          ...(rangePeriod === "custom"
+            ? { customStartDate, customEndDate }
+            : {}),
+        }
+      : {
+          range: rangePeriod,
+          ...(rangePeriod === "custom"
+            ? { customStartDate, customEndDate }
+            : {}),
+        },
   );
 
   const toggleBurnStatusMutation = useMutation((api.loyalty as any).toggleBurnRewardStatus);
@@ -418,31 +447,55 @@ export function LoyaltyBurnDashboardView({
           </span>
         </div>
 
-        <div className="inline-flex rounded-lg bg-[#faf2ee] p-0.5 border border-[#e7e5e4]" role="group">
-          {(
-            [
-              { id: "today", label: "Today" },
-              { id: "7d", label: "Last 7 Days" },
-              { id: "30d", label: "Last 30 Days" },
-              { id: "month", label: "This Month" },
-            ] as const
-          ).map((tab) => {
-            const isActive = rangePeriod === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setRangePeriod(tab.id)}
-                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-                  isActive
-                    ? "bg-white text-[#0c0a09] shadow-2xs border border-[#e7e5e4]"
-                    : "text-[#7a716b] hover:text-[#0c0a09]"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+        <div className="flex flex-col items-end gap-2">
+          <div className="inline-flex rounded-lg bg-[#faf2ee] p-0.5 border border-[#e7e5e4]" role="group">
+            {(
+              [
+                { id: "today", label: "Today" },
+                { id: "7d", label: "Last 7 Days" },
+                { id: "30d", label: "Last 30 Days" },
+                { id: "month", label: "This Month" },
+                { id: "custom", label: "Custom" },
+              ] as const
+            ).map((tab) => {
+              const isActive = rangePeriod === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setRangePeriod(tab.id)}
+                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                    isActive
+                      ? "bg-white text-[#0c0a09] shadow-2xs border border-[#e7e5e4]"
+                      : "text-[#7a716b] hover:text-[#0c0a09]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          {rangePeriod === "custom" && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-[#0c0a09]">Custom Range:</span>
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                className="bg-[#faf2ee] border border-[#e7e5e4] rounded px-2.5 py-1 text-xs font-medium text-[#0c0a09] outline-none"
+              />
+              <span className="text-xs text-[#7a716b]">to</span>
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                className="bg-[#faf2ee] border border-[#e7e5e4] rounded px-2.5 py-1 text-xs font-medium text-[#0c0a09] outline-none"
+              />
+              <span className="text-[11px] text-[#7a716b]">
+                ({customDays} {customDays === 1 ? "day" : "days"} selected)
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

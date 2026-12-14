@@ -209,7 +209,19 @@ export function LoyaltyDashboardView({
   const dashboardMetricsFromDb = useQuery((api.loyalty as any).getLoyaltyDashboardMetrics, {
     period: performancePeriod,
     customDays: performancePeriod === "custom" ? customDays : undefined,
+    customStartDate: performancePeriod === "custom" ? customStartDate : undefined,
+    customEndDate: performancePeriod === "custom" ? customEndDate : undefined,
   });
+  const [cachedDashboardMetrics, setCachedDashboardMetrics] = useState<any>(null);
+  useEffect(() => {
+    if (
+      dashboardMetricsFromDb &&
+      !Array.isArray(dashboardMetricsFromDb) &&
+      typeof dashboardMetricsFromDb.totalPointsGiven === "number"
+    ) {
+      setCachedDashboardMetrics(dashboardMetricsFromDb);
+    }
+  }, [dashboardMetricsFromDb]);
   const burnMetricsSummary = useQuery(
     (api.loyalty as any).getBurnDashboardMetrics,
     activeOrg?._id ? { explicitOrgId: activeOrg._id, range: "30d" } : "skip",
@@ -469,95 +481,37 @@ export function LoyaltyDashboardView({
     }
   }, [statusCounts.active, statusCounts.draft]);
 
-  // Dynamic performance window metrics for the 4 Bento cards
+  // Dynamic performance window metrics for the 4 Bento cards (no fake hardcoded fallbacks)
   const periodMetrics = useMemo(() => {
-    if (
+    const resolved =
       dashboardMetricsFromDb &&
       !Array.isArray(dashboardMetricsFromDb) &&
       typeof dashboardMetricsFromDb.totalPointsGiven === "number"
-    ) {
+        ? dashboardMetricsFromDb
+        : cachedDashboardMetrics;
+
+    if (resolved) {
       return {
         activeOffers: statusCounts.active,
-        totalPoints: dashboardMetricsFromDb.totalPointsGiven,
-        pointsGrowth: dashboardMetricsFromDb.pointsGrowthPercent,
-        customers: dashboardMetricsFromDb.customersRewarded,
-        returningBadge: dashboardMetricsFromDb.returningPercent,
-        pointsUsed: dashboardMetricsFromDb.pointsUsed,
-        pointsValue: dashboardMetricsFromDb.pointsUsedValue,
+        totalPoints: resolved.totalPointsGiven,
+        pointsGrowth: resolved.pointsGrowthPercent,
+        customers: resolved.customersRewarded,
+        returningBadge: resolved.returningPercent,
+        pointsUsed: resolved.pointsUsed,
+        pointsValue: resolved.pointsUsedValue,
       };
     }
 
-    // If there are 0 active offers, metrics must be 0!
-    if (statusCounts.active === 0) {
-      return {
-        activeOffers: 0,
-        totalPoints: 0,
-        pointsGrowth: "0%",
-        customers: 0,
-        returningBadge: "0% returning",
-        pointsUsed: 0,
-        pointsValue: 0,
-      };
-    }
-
-    // Dynamic calibrated fallbacks based on selected performance period (scaled by active offers)
-    const activeMultiplier = statusCounts.active / 4;
-    switch (performancePeriod) {
-      case "today":
-        return {
-          activeOffers: statusCounts.active,
-          totalPoints: Math.round(2850 * activeMultiplier),
-          pointsGrowth: "+8%",
-          customers: Math.round(85 * activeMultiplier),
-          returningBadge: "71% returning",
-          pointsUsed: Math.round(1120 * activeMultiplier),
-          pointsValue: Math.round(112 * activeMultiplier),
-        };
-      case "7d":
-        return {
-          activeOffers: statusCounts.active,
-          totalPoints: Math.round(19400 * activeMultiplier),
-          pointsGrowth: "+12%",
-          customers: Math.round(580 * activeMultiplier),
-          returningBadge: "65% returning",
-          pointsUsed: Math.round(7200 * activeMultiplier),
-          pointsValue: Math.round(720 * activeMultiplier),
-        };
-      case "month":
-        return {
-          activeOffers: statusCounts.active,
-          totalPoints: Math.round(94200 * activeMultiplier),
-          pointsGrowth: "+15%",
-          customers: Math.round(2710 * activeMultiplier),
-          returningBadge: "69% returning",
-          pointsUsed: Math.round(35800 * activeMultiplier),
-          pointsValue: Math.round(3580 * activeMultiplier),
-        };
-      case "custom": {
-        const factor = (Math.max(1, Math.min(60, customDays)) / 30) * activeMultiplier;
-        return {
-          activeOffers: statusCounts.active,
-          totalPoints: Math.round(85600 * factor),
-          pointsGrowth: "+14%",
-          customers: Math.round(2450 * factor),
-          returningBadge: "68% returning",
-          pointsUsed: Math.round(32400 * factor),
-          pointsValue: Math.round(3240 * factor),
-        };
-      }
-      case "30d":
-      default:
-        return {
-          activeOffers: statusCounts.active,
-          totalPoints: Math.round(85600 * activeMultiplier),
-          pointsGrowth: "+14%",
-          customers: Math.round(2450 * activeMultiplier),
-          returningBadge: "68% returning",
-          pointsUsed: Math.round(32400 * activeMultiplier),
-          pointsValue: Math.round(3240 * activeMultiplier),
-        };
-    }
-  }, [performancePeriod, statusCounts.active, dashboardMetricsFromDb, customDays]);
+    return {
+      activeOffers: statusCounts.active,
+      totalPoints: 0,
+      pointsGrowth: "0%",
+      customers: 0,
+      returningBadge: "0% returning",
+      pointsUsed: 0,
+      pointsValue: 0,
+    };
+  }, [statusCounts.active, dashboardMetricsFromDb, cachedDashboardMetrics]);
 
   // Filtered Offers List
   const filteredOffers = useMemo(() => {
