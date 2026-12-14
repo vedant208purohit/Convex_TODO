@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "pos-default-dev",
+  "name": "pos-default",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-11-17",
   "compatibility_flags": [

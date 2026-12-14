@@ -10,9 +10,9 @@
     "test": "vitest run",
     "pos-api:build": "node scripts/build-pos-api.mjs",
     "pos-api:publish": "node scripts/build-pos-api.mjs && npm publish ./packages/pos-api",
-    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload"
+    "preview": "opennextjs-cloudflare build && node scripts/cf-run.mjs preview",
+    "deploy": "opennextjs-cloudflare build && node scripts/cf-run.mjs deploy",
+    "upload": "opennextjs-cloudflare build && node scripts/cf-run.mjs upload"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1127.0",
