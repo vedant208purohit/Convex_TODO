@@ -17,6 +17,8 @@ NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/
 CLERK_JWT_ISSUER_DOMAIN=
 
 # Master Bridge & Provisioning Integration
+# NEXT_PUBLIC_APP_URL=https://dev-app.get-prest.com
+# NEXT_PUBLIC_MASTER_APP_URL=https://dev.get-prest.com
 MASTER_POS_URL=http://localhost:3001
 BRIDGE_SECRET=
 PROVISIONING_SECRET=
