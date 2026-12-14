@@ -40,7 +40,7 @@ export const REVIEWER_ACCOUNTS = {
 
 export type ReviewerPlatform = keyof typeof REVIEWER_ACCOUNTS;
 
-export const DEFAULT_REVIEWER_ORG_SLUG = "vedant-test";
+export const DEFAULT_REVIEWER_ORG_SLUG = "nishith-s-cafe";
 export const REVIEWER_PRIMARY_DESIGNATION = "cashier";
 export const REVIEWER_ENABLED_MODULES = ["menu", "orders", "dashboard"];
 export const REVIEWER_USER_TYPES = ["cashier", "menu", "orders", "dashboard"];
