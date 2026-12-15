@@ -29,12 +29,16 @@ export const REVIEWER_ACCOUNTS = {
     userId: "reviewer_apple",
     firstName: "Apple",
     lastName: "Reviewer",
+    phone: "+910000000001",
+    countryCode: "+91",
   },
   google: {
     email: "hello+reviewer@defx.in",
     userId: "reviewer_google",
     firstName: "Google",
     lastName: "Reviewer",
+    phone: "+910000000002",
+    countryCode: "+91",
   },
 } as const;
 
@@ -207,15 +211,61 @@ async function upsertReviewerMembership(
   });
 }
 
+async function upsertReviewerCustomer(
+  ctx: { db: any },
+  cfg: (typeof REVIEWER_ACCOUNTS)[ReviewerPlatform],
+  now: number,
+  customPhone?: string
+) {
+  const phone = customPhone?.trim() || cfg.phone;
+  const existingByClerk = await ctx.db
+    .query("customers")
+    .withIndex("by_clerk_user_id", (q: any) => q.eq("clerkUserId", cfg.userId))
+    .first();
+
+  const existingByPhone = existingByClerk
+    ? null
+    : await ctx.db
+        .query("customers")
+        .withIndex("by_phone", (q: any) => q.eq("phone", phone))
+        .first();
+
+  const existing = existingByClerk ?? existingByPhone;
+  const patch = {
+    firstName: cfg.firstName,
+    lastName: cfg.lastName,
+    phone,
+    countryCode: cfg.countryCode,
+    email: cfg.email,
+    clerkUserId: cfg.userId,
+    isPhoneVerified: true,
+    phoneVerifiedAt: existing?.phoneVerifiedAt ?? now,
+    deletedAt: undefined,
+    updatedAt: now,
+  };
+
+  if (existing) {
+    await ctx.db.patch("customers", existing._id, patch);
+    return existing._id;
+  }
+
+  return await ctx.db.insert("customers", {
+    ...patch,
+    createdAt: now,
+  });
+}
+
 /**
  * One-time (and idempotent) setup for a reviewer account.
- * Creates/updates the restricted organizationUsers row and initializes a
- * disabled reviewerAccesses record.
+ * Creates/updates the restricted organizationUsers row, a pre-verified
+ * customers row (so getCurrentCustomer returns isPhoneVerified: true for
+ * order history), and initializes a disabled reviewerAccesses record.
  */
 export const setup = internalMutation({
   args: {
     platform: platformValidator,
     orgSlug: v.optional(v.string()),
+    phone: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const cfg = REVIEWER_ACCOUNTS[args.platform];
@@ -224,6 +274,7 @@ export const setup = internalMutation({
     const now = Date.now();
 
     const membershipId = await upsertReviewerMembership(ctx, org._id, cfg, now);
+    const customerId = await upsertReviewerCustomer(ctx, cfg, now, args.phone);
 
     const existing = await ctx.db
       .query("reviewerAccesses")
@@ -243,6 +294,7 @@ export const setup = internalMutation({
         organizationId: org._id,
         orgSlug: org.slug,
         membershipId,
+        customerId,
         enabled: existing.expiresAt > now,
       };
     }
@@ -266,6 +318,7 @@ export const setup = internalMutation({
       organizationId: org._id,
       orgSlug: org.slug,
       membershipId,
+      customerId,
       enabled: false,
     };
   },
