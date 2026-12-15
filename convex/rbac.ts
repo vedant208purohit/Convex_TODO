@@ -11,6 +11,12 @@ import {
   normalizeUserTypesList,
 } from "../lib/rbac";
 
+function getReviewerIssuer(): string | null {
+  const raw = process.env.CONVEX_SITE_URL?.trim();
+  if (!raw) return null;
+  return raw.replace(/\/+$/, "");
+}
+
 export async function requireAuthIdentity(ctx: QueryCtx | MutationCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) {
@@ -18,6 +24,21 @@ export async function requireAuthIdentity(ctx: QueryCtx | MutationCtx) {
       "Unauthenticated. Please provide a valid authentication token."
     );
   }
+
+  // If this token was minted by our reviewer issuer, verify the account is
+  // still enabled so `reviewerAccess:disable` revokes active tokens immediately.
+  const reviewerIssuer = getReviewerIssuer();
+  if (reviewerIssuer && identity.issuer === reviewerIssuer) {
+    const access = await ctx.db
+      .query("reviewerAccesses")
+      .withIndex("by_user_id", (q) => q.eq("userId", identity.subject))
+      .first();
+
+    if (!access || access.expiresAt <= Date.now()) {
+      throw new Error("Unauthenticated. Reviewer access has been disabled or expired.");
+    }
+  }
+
   return identity;
 }
 

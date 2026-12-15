@@ -11,6 +11,9 @@ const isPublicRoute = createRouteMatcher([
   // Authenticates itself (cookie or Bearer) and returns JSON 401s for native clients.
   "/api/auth/resolve-store(.*)",
   "/api/store/provision(.*)",
+  "/api/auth/mobile-sign-in-token(.*)",
+  // Signs the in-app browser in with a single-use ticket from the mobile app.
+  "/mobile-auth(.*)",
   "/api/payments/razorpay/webhook(.*)",
   "/api/marketplace/razorpay/webhook(.*)",
 ]);

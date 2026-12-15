@@ -8,7 +8,7 @@
 
 import { PostHog } from 'posthog-node';
 import { redactSensitiveData } from './redact';
-import { flushLogs } from './logger';
+import { flushLogs, getDeploymentEnvironment } from './logger';
 
 let posthogServerInstance: PostHog | null = null;
 let hasWarnedMissingToken = false;
@@ -206,7 +206,8 @@ export async function captureServerException(
     ...options?.properties,
     service: 'pos-default',
     runtime: process.env.NEXT_RUNTIME || 'nodejs',
-    environment: process.env.VERCEL_ENV || process.env.NODE_ENV || 'development',
+    environment: getDeploymentEnvironment(),
+    surface: 'backend',
     path: options?.request?.path,
     method: options?.request?.method,
   });

@@ -117,9 +117,17 @@ describe("Convex Telemetry Engine - pos-default", () => {
   });
 
   describe("resolveDeploymentEnvironment", () => {
-    it("prefers VERCEL_ENV when present", () => {
+    it("prefers DEFX_ENVIRONMENT when present", () => {
+      process.env.DEFX_ENVIRONMENT = "production";
+      process.env.CONVEX_DEPLOYMENT = "dev:agreeable-turtle-697";
+      expect(resolveDeploymentEnvironment()).toBe("production");
+      delete process.env.DEFX_ENVIRONMENT;
+      delete process.env.CONVEX_DEPLOYMENT;
+    });
+
+    it("treats a non-production VERCEL_ENV as development", () => {
       process.env.VERCEL_ENV = "preview";
-      expect(resolveDeploymentEnvironment()).toBe("preview");
+      expect(resolveDeploymentEnvironment()).toBe("development");
     });
 
     it("infers production from CONVEX_DEPLOYMENT", () => {

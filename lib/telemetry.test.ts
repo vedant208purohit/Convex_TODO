@@ -131,21 +131,36 @@ describe("Telemetry & Observability Suite", () => {
   });
 
   describe("Deployment Environment Identification", () => {
-    it("prioritizes VERCEL_ENV", () => {
+    afterEach(() => {
+      delete process.env.DEFX_ENVIRONMENT;
+      delete process.env.NEXT_PUBLIC_DEFX_ENVIRONMENT;
+      delete process.env.VERCEL_ENV;
+    });
+
+    it("uses DEFX_ENVIRONMENT over NODE_ENV", () => {
+      process.env.DEFX_ENVIRONMENT = "development";
+      (process.env as any).NODE_ENV = "production";
+      expect(getDeploymentEnvironment()).toBe("development");
+    });
+
+    it("accepts NEXT_PUBLIC_DEFX_ENVIRONMENT and normalises prod", () => {
+      process.env.NEXT_PUBLIC_DEFX_ENVIRONMENT = "PROD";
+      expect(getDeploymentEnvironment()).toBe("production");
+    });
+
+    it("treats a non-production VERCEL_ENV as development", () => {
       process.env.VERCEL_ENV = "preview";
       (process.env as any).NODE_ENV = "production";
-      expect(getDeploymentEnvironment()).toBe("preview");
+      expect(getDeploymentEnvironment()).toBe("development");
     });
 
-    it("falls back to NODE_ENV when VERCEL_ENV is undefined", () => {
-      delete process.env.VERCEL_ENV;
+    it("falls back to production for an unlabelled production build", () => {
+      (process.env as any).NODE_ENV = "production";
+      expect(getDeploymentEnvironment()).toBe("production");
+    });
+
+    it("falls back to development otherwise", () => {
       (process.env as any).NODE_ENV = "test";
-      expect(getDeploymentEnvironment()).toBe("test");
-    });
-
-    it("falls back to development when neither is set", () => {
-      delete process.env.VERCEL_ENV;
-      (process.env as any).NODE_ENV = "";
       expect(getDeploymentEnvironment()).toBe("development");
     });
   });

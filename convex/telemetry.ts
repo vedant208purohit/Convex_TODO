@@ -150,8 +150,11 @@ export function getPostHogCaptureUrl(rawHost?: string): string {
  * Resolves deployment environment for Convex.
  */
 export function resolveDeploymentEnvironment(): string {
-  if (process.env.VERCEL_ENV) {
-    return process.env.VERCEL_ENV;
+  // DEFX_ENVIRONMENT is set on each Convex deployment (npx convex env set) and
+  // decides whether errors alert the dev or prod Slack channel.
+  const explicit = (process.env.DEFX_ENVIRONMENT || process.env.VERCEL_ENV || "").trim().toLowerCase();
+  if (explicit) {
+    return explicit === "production" || explicit === "prod" ? "production" : "development";
   }
   const deployment = process.env.CONVEX_DEPLOYMENT || "";
   if (deployment.startsWith("prod:") || deployment.includes("-prod")) {
@@ -398,6 +401,7 @@ export async function sendPostHogException(options: BackendExceptionOptions): Pr
           application,
           "deployment.environment": environment,
           environment,
+          surface: "backend",
           deployment_type: deploymentType,
           function_name: options.functionName,
           function_type: options.functionType,

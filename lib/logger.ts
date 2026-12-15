@@ -49,11 +49,21 @@ export function getPostHogLogsEndpoint(rawHost?: string): string {
  * Resolves the deployment environment string using VERCEL_ENV with safe fallbacks.
  */
 export function getDeploymentEnvironment(): string {
-  return (
+  // DEFX_ENVIRONMENT is set per deploy (Jenkins / Cloudflare vars) and is the
+  // source of truth for routing error alerts to the dev or prod Slack channel.
+  // NODE_ENV is "production" for every Cloudflare build, so it can't tell a dev
+  // deploy from a prod one; it is only a fallback, and an unlabelled production
+  // build is reported as production so real outages are never missed.
+  const explicit = (
+    process.env.DEFX_ENVIRONMENT ||
+    process.env.NEXT_PUBLIC_DEFX_ENVIRONMENT ||
     process.env.VERCEL_ENV ||
-    process.env.NODE_ENV ||
-    'development'
-  );
+    ''
+  ).trim().toLowerCase();
+  if (explicit) {
+    return explicit === 'production' || explicit === 'prod' ? 'production' : 'development';
+  }
+  return process.env.NODE_ENV === 'production' ? 'production' : 'development';
 }
 
 /**
