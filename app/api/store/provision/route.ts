@@ -161,7 +161,10 @@ export async function POST(req: Request) {
         },
       );
 
-      const projectData = (await createProjectRes.json()) as Record<string, any>;
+      const projectData = (await createProjectRes.json()) as Record<
+        string,
+        any
+      >;
       if (!createProjectRes.ok) {
         console.error("[Store Provisioning Error]", projectData);
         return NextResponse.json(
@@ -314,14 +317,6 @@ export async function POST(req: Request) {
               country: country || "",
               zipCode: zipCode || "",
               organizationTimeZone: organizationTimeZone || "",
-              posthogProjectToken:
-                process.env.POSTHOG_PROJECT_TOKEN ||
-                process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN ||
-                "",
-              posthogHost:
-                process.env.POSTHOG_HOST ||
-                process.env.NEXT_PUBLIC_POSTHOG_HOST ||
-                "https://us.i.posthog.com",
             },
           }),
         });
