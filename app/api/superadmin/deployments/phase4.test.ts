@@ -157,7 +157,7 @@ describe("Phase 4 — Superadmin Deployment Manager APIs", () => {
               created_at: "2026-12-15T08:00:00Z",
               run_started_at: "2026-12-15T08:00:05Z",
               updated_at: "2026-12-15T08:01:30Z",
-              html_url: "https://github.com/joshidhruv/pos-default/actions/runs/9001",
+              html_url: "https://github.com/joshidhruv/pos-master/actions/runs/9001",
               actor: { login: "superadmin" },
             },
           ],
@@ -168,6 +168,10 @@ describe("Phase 4 — Superadmin Deployment Manager APIs", () => {
 
     const res = await getRuns(new Request("http://localhost/api/superadmin/deployments/runs"));
     expect(res.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.github.com/repos/joshidhruv/pos-master/actions/workflows/deploy-child-store.yml/runs?per_page=25",
+      expect.any(Object)
+    );
     const data = await res.json();
     expect(data.runs[0].displayStatus).toBe("success");
     expect(data.runs[0].displayTitle).toBe("Deploy gts (prod) @ v1.2.0");

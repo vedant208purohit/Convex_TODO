@@ -62,18 +62,31 @@ export async function POST(req: Request) {
     );
   }
 
+  const masterRepo = (
+    process.env.POS_MASTER_GITHUB_REPOSITORY || "joshidhruv/pos-master"
+  ).trim();
+  const dispatchRef =
+    environment === "prod"
+      ? process.env.POS_MASTER_PROD_DISPATCH_REF?.trim() ||
+        process.env.POS_MASTER_DISPATCH_REF?.trim() ||
+        "main"
+      : process.env.POS_MASTER_DEV_DISPATCH_REF?.trim() ||
+        process.env.POS_MASTER_DISPATCH_REF?.trim() ||
+        "development";
+  const dispatchToken = process.env.POS_MASTER_DISPATCH_TOKEN?.trim() || githubToken;
+
   const dispatchRes = await fetch(
-    `https://api.github.com/repos/${verified.repository}/actions/workflows/deploy-child-store.yml/dispatches`,
+    `https://api.github.com/repos/${masterRepo}/actions/workflows/deploy-child-store.yml/dispatches`,
     {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${githubToken}`,
+        Authorization: `Bearer ${dispatchToken}`,
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
         "User-Agent": "pos-default-superadmin",
       },
       body: JSON.stringify({
-        ref: verified.releaseTag,
+        ref: dispatchRef,
         inputs: {
           storeSlug,
           environment,

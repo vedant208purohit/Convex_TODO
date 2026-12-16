@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/superadmin";
-import { EXPECTED_POS_DEFAULT_REPOSITORY } from "@/lib/release-verification";
 
 export type WorkflowDisplayStatus =
   | "queued"
@@ -45,7 +44,9 @@ export async function GET(req: Request) {
   }
 
   const githubToken = (
-    process.env.GITHUB_TOKEN || process.env.GITHUB_DISPATCH_TOKEN
+    process.env.POS_MASTER_DISPATCH_TOKEN ||
+    process.env.GITHUB_TOKEN ||
+    process.env.GITHUB_DISPATCH_TOKEN
   )?.trim();
   if (!githubToken) {
     return NextResponse.json(
@@ -55,7 +56,7 @@ export async function GET(req: Request) {
   }
 
   const repo = (
-    process.env.POS_DEFAULT_GITHUB_REPOSITORY || EXPECTED_POS_DEFAULT_REPOSITORY
+    process.env.POS_MASTER_GITHUB_REPOSITORY || "joshidhruv/pos-master"
   ).trim();
 
   try {
