@@ -156,7 +156,13 @@ export async function POST(req: Request) {
           },
           body: JSON.stringify({
             projectName: slug,
-            deploymentType: "dev",
+            deploymentType:
+              process.env.CONVEX_STORE_DEPLOYMENT_TYPE?.trim() === "dev"
+                ? "dev"
+                : process.env.CONVEX_STORE_DEPLOYMENT_TYPE?.trim() === "prod" ||
+                    process.env.GITHUB_DISPATCH_REF?.trim() === "main"
+                  ? "prod"
+                  : "dev",
           }),
         },
       );

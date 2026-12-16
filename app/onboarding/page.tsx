@@ -30,7 +30,13 @@ export default function OnboardingPage() {
   const { user } = useUser();
   const { signOut } = useClerk();
 
-  const { activeOrganization } = useStoreResolution();
+  const { activeOrganization, availableStores } = useStoreResolution();
+  const isOwnerInMaster = Boolean(
+    activeOrganization?.slug &&
+      availableStores?.some(
+        (s) => s.slug === activeOrganization.slug && s.role === "owner"
+      )
+  );
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   const organizations = useQuery(
     api.organizations.list,
@@ -129,7 +135,8 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (activeOrg) {
       const isOwner = Boolean(
-        activeOrg.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id
+        (activeOrg.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id) ||
+          isOwnerInMaster
       );
 
       // If store is already provisioned and the user is NOT the store owner (e.g. invited staff or invited admin),
@@ -208,7 +215,7 @@ export default function OnboardingPage() {
       if (activeOrg.deliveryFleetType) setDeliveryFleetType(activeOrg.deliveryFleetType as any);
       if (activeOrg.operatingHoursTemplate) setOperatingHours(activeOrg.operatingHoursTemplate as any);
     }
-  }, [activeOrg, currentMembership, user?.id, router]);
+  }, [activeOrg, currentMembership, user?.id, router, isOwnerInMaster]);
 
   // Real Google Places Autocomplete Query
   const fetchPlacesPredictions = async (query: string) => {
@@ -671,7 +678,8 @@ export default function OnboardingPage() {
   const userInitials = (user?.firstName ? user.firstName[0] : "P") + (user?.lastName ? user.lastName[0] : "S");
 
   const isOwnerForActiveOrg = Boolean(
-    activeOrg?.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id
+    (activeOrg?.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id) ||
+      isOwnerInMaster
   );
   const areAllChecklistStepsDone = Boolean(
     activeOrg?.onboardingCompleted === true ||
