@@ -53,11 +53,12 @@ export async function requireStoreAdminContext(req?: Request): Promise<Authentic
     throw err;
   }
 
-  // 2. Resolve store Convex URL
-  let storeConvexUrl =
+  // 2. Resolve store Convex URL (no hardcoded shared deployment fallback)
+  let storeConvexUrl = (
     process.env.NEXT_PUBLIC_CONVEX_URL ||
     process.env.CONVEX_URL ||
-    "https://gregarious-chicken-229.convex.cloud";
+    ""
+  ).trim();
 
   const bridgeSecret = process.env.BRIDGE_SECRET;
   const masterBaseUrl =
@@ -117,6 +118,10 @@ export async function requireStoreAdminContext(req?: Request): Promise<Authentic
     } catch {
       // Fallback to storeConvexUrl
     }
+  }
+
+  if (!storeConvexUrl) {
+    throw new Error("Store Convex deployment URL could not be resolved.");
   }
 
   const storeConvexClient = new ConvexHttpClient(storeConvexUrl);

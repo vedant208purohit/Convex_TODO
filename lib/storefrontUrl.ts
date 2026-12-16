@@ -69,19 +69,31 @@ export function getCanonicalStorefrontUrl(options: StorefrontUrlOptions): string
       base = port === "3002"
         ? `${window.location.protocol}//${host}:3002`
         : `http://localhost:3002`;
+    } else if (
+      host.endsWith(".pages.dev") ||
+      host.endsWith(".workers.dev") ||
+      host.endsWith(".vercel.app")
+    ) {
+      base = cleanSlug
+        ? `https://${cleanSlug}.dev-pos-user.get-prest.com`
+        : `https://dev-pos-user.get-prest.com`;
     } else if (host.endsWith("get-prest.com")) {
       if (host === "dev.get-prest.com" || host.endsWith(".dev.get-prest.com")) {
         base = cleanSlug
           ? `https://${cleanSlug}.dev.get-prest.com`
           : `https://dev.get-prest.com`;
-      } else if (host.endsWith(".dev-pos-user.get-prest.com")) {
+      } else if (
+        host === "dev-pos-user.get-prest.com" ||
+        host.endsWith(".dev-pos-user.get-prest.com") ||
+        host.startsWith("dev-")
+      ) {
         base = cleanSlug
           ? `https://${cleanSlug}.dev-pos-user.get-prest.com`
           : `https://dev-pos-user.get-prest.com`;
-      } else if (host === "dev-pos-user.get-prest.com" || host.startsWith("dev-")) {
-        base = `https://dev-pos-user.get-prest.com`;
       } else if (host.startsWith("staging-") || host.endsWith(".staging.get-prest.com")) {
-        base = `https://staging-pos-user.get-prest.com`;
+        base = cleanSlug
+          ? `https://${cleanSlug}.staging-pos-user.get-prest.com`
+          : `https://staging-pos-user.get-prest.com`;
       } else if (cleanSlug) {
         base = `https://${cleanSlug}.ui.get-prest.com`;
       } else {
@@ -93,8 +105,14 @@ export function getCanonicalStorefrontUrl(options: StorefrontUrlOptions): string
       base = `${window.location.protocol}//${window.location.host}`;
     }
   } else {
-    // Server-side default
-    base = cleanSlug ? `https://${cleanSlug}.ui.get-prest.com` : "https://ui.get-prest.com";
+    // Server-side default: respect explicit env when provided
+    if (env === "staging") {
+      base = cleanSlug
+        ? `https://${cleanSlug}.staging-pos-user.get-prest.com`
+        : "https://staging-pos-user.get-prest.com";
+    } else {
+      base = cleanSlug ? `https://${cleanSlug}.ui.get-prest.com` : "https://ui.get-prest.com";
+    }
   }
 
   // 2. Query Parameters

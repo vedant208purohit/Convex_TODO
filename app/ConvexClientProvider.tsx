@@ -78,6 +78,8 @@ function StoreSessionGuard({
     currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
 
   const isAuthPage =
+    currentPath === "/superadmin" ||
+    currentPath.startsWith("/superadmin/") ||
     currentPath === "/sign-in" ||
     currentPath.startsWith("/sign-in/") ||
     currentPath === "/sign-up" ||
@@ -865,11 +867,9 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
   }, [isLoaded, isSignedIn, userId]);
 
   const resolvedUrl = resolutionState.data?.deploymentUrl;
-  const staticFallbackUrl =
-    process.env.NEXT_PUBLIC_CONVEX_URL ||
-    "https://gregarious-chicken-229.convex.cloud";
+  const staticFallbackUrl = process.env.NEXT_PUBLIC_CONVEX_URL || null;
 
-  // Fallback to static Convex URL if resolution fails or if user is on onboarding/setting up their store
+  // Use resolved child deployment URL (or explicit env NEXT_PUBLIC_CONVEX_URL for local/onboarding)
   const activeConvexUrl =
     resolvedUrl || staticFallbackUrl;
 
@@ -902,6 +902,8 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
   }, [activeConvexUrl]);
 
   const isPublicAuthPage =
+    pathname === "/superadmin" ||
+    pathname?.startsWith("/superadmin/") ||
     pathname === "/sign-in" ||
     pathname?.startsWith("/sign-in/") ||
     pathname === "/sign-up" ||
