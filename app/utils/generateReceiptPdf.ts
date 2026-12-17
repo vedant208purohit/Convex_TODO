@@ -1,6 +1,3 @@
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
-
 interface OrderReceiptData {
   order: any;
   org: any;
@@ -24,8 +21,13 @@ function parseAmount(val: any, fallbackPaise?: number): number {
   return 0;
 }
 
-export function openReceiptPdfInNewTab({ order, org }: OrderReceiptData) {
+export async function openReceiptPdfInNewTab({ order, org }: OrderReceiptData) {
   if (!order) return;
+
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+    import("jspdf"),
+    import("jspdf-autotable"),
+  ]);
 
   const doc = new jsPDF({
     orientation: "portrait",

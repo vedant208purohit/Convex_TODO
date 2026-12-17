@@ -1,5 +1,3 @@
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
 import {
   formatStoreDate,
   formatCurrencyAmount,
@@ -14,8 +12,13 @@ export interface PurchaseOrderPdfData {
   supplier?: any;
 }
 
-export function downloadPurchaseOrderPdf({ po, org, supplier }: PurchaseOrderPdfData) {
+export async function downloadPurchaseOrderPdf({ po, org, supplier }: PurchaseOrderPdfData) {
   if (!po) return;
+
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+    import("jspdf"),
+    import("jspdf-autotable"),
+  ]);
 
   const doc = new jsPDF({
     orientation: "portrait",

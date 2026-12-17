@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
-import jsQR from "jsqr";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
@@ -225,6 +224,9 @@ function CustomerQrScanDialog({
           await video.play().catch(() => {});
         }
         setCameraReady(true);
+
+        const { default: jsQR } = await import("jsqr");
+        if (cancelled) return;
 
         const canvas = document.createElement("canvas");
         const ctx2d = canvas.getContext("2d", { willReadFrequently: true });

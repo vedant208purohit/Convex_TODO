@@ -1,5 +1,3 @@
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
 import { Transaction } from "../components/marketplace/MarketplaceWalletView";
 
 interface GenerateWalletLedgerPdfParams {
@@ -14,13 +12,18 @@ interface GenerateWalletLedgerPdfParams {
   storeName?: string;
 }
 
-export function generateWalletLedgerPdf({
+export async function generateWalletLedgerPdf({
   transactions,
   balance,
   dateRange,
   escrowId = "PRST-WLT-88219",
   storeName = "Mahendra Suthar",
 }: GenerateWalletLedgerPdfParams) {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+    import("jspdf"),
+    import("jspdf-autotable"),
+  ]);
+
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
