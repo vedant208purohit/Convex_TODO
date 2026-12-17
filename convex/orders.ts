@@ -1192,6 +1192,15 @@ export const createOrder = mutation({
     }
 
     // 6. Insert Order Header
+    let resolvedDeliveryInstructions =
+      args.deliveryInstructions?.trim().slice(0, 500) || undefined;
+    if (!resolvedDeliveryInstructions && args.userAddressId) {
+      const userAddr = await ctx.db.get(args.userAddressId);
+      if (userAddr?.deliveryInstructions?.trim()) {
+        resolvedDeliveryInstructions = userAddr.deliveryInstructions.trim().slice(0, 500);
+      }
+    }
+
     const orderId = await ctx.db.insert("orders", {
       organizationId: args.organizationId,
       orderNumber,
@@ -1231,7 +1240,7 @@ export const createOrder = mutation({
       ...(voucherCodeApplied ? { voucherCode: voucherCodeApplied } : {}),
       ...(originalTotalAmount !== undefined ? { originalTotalAmount } : {}),
       deliveryCharge: resolvedDeliveryCharge,
-      deliveryInstructions: args.deliveryInstructions?.trim().slice(0, 500) || undefined,
+      deliveryInstructions: resolvedDeliveryInstructions,
       userAddressId: args.userAddressId,
       deliveryAddress: args.deliveryAddress,
       scheduledDeliveryDate:
