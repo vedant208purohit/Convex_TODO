@@ -51,7 +51,9 @@ export async function GET(req: Request) {
   }
 
   const githubToken = (
-    process.env.GITHUB_TOKEN || process.env.GITHUB_DISPATCH_TOKEN
+    process.env.POS_DEFAULT_REPO_PAT ||
+    process.env.GITHUB_TOKEN ||
+    process.env.GITHUB_DISPATCH_TOKEN
   )?.trim();
   if (!githubToken) {
     return NextResponse.json(

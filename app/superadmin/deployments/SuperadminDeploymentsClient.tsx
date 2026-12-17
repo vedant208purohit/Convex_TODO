@@ -37,7 +37,7 @@ function formatTimestamp(ms?: number | string | null): string {
 }
 
 function StatusBadge({ status }: { status?: string }) {
-  const s = (status || "unconfigured").toLowerCase();
+  const s = (status || "not_configured").toLowerCase();
   const styles: Record<string, string> = {
     active: "bg-emerald-50 text-emerald-700 border-emerald-200",
     success: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -46,18 +46,47 @@ function StatusBadge({ status }: { status?: string }) {
     queued: "bg-sky-50 text-sky-700 border-sky-200",
     provisioning: "bg-sky-50 text-sky-700 border-sky-200",
     failed: "bg-rose-50 text-rose-700 border-rose-200",
+    partially_deployed: "bg-amber-50 text-amber-800 border-amber-300",
     cancelled: "bg-stone-100 text-stone-600 border-stone-200",
+    reconciliation_needed: "bg-orange-50 text-orange-700 border-orange-200",
+    not_configured: "bg-stone-100 text-stone-500 border-stone-200",
     unconfigured: "bg-stone-100 text-stone-500 border-stone-200",
   };
   return (
     <span
       className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${
-        styles[s] || styles.unconfigured
+        styles[s] || styles.not_configured
       }`}
     >
-      {s.replace("_", " ")}
+      {s.replaceAll("_", " ")}
     </span>
   );
+}
+
+function resolveDisplayEnvStatus(
+  store: SuperadminStoreSummary,
+  env: "dev" | "prod",
+  runs: GitHubWorkflowRunItem[]
+): string {
+  const raw = env === "prod" ? store.prodStatus : store.devStatus;
+  const deploymentCompleted =
+    env === "prod" ? store.prodDeploymentCompleted : store.devDeploymentCompleted;
+  if (!raw) return "not_configured";
+  if (raw === "failed" && deploymentCompleted) {
+    return "partially_deployed";
+  }
+  if (raw === "deploying" && runs.length > 0) {
+    const targetPrefix = `deploy ${store.slug.toLowerCase()} (${env})`;
+    const hasActiveRun = runs.some(
+      (r) =>
+        (r.displayStatus === "in_progress" || r.displayStatus === "queued") &&
+        r.displayTitle.toLowerCase().includes(targetPrefix)
+    );
+    if (!hasActiveRun) {
+      return "reconciliation_needed";
+    }
+  }
+  return raw;
 }
 
 export default function SuperadminDeploymentsClient() {
@@ -495,7 +524,7 @@ export default function SuperadminDeploymentsClient() {
                     <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-1.5 text-xs">
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-[#141010]">Development</span>
-                        <StatusBadge status={selectedStore.devStatus} />
+                        <StatusBadge status={resolveDisplayEnvStatus(selectedStore, "dev", runs)} />
                       </div>
                       {selectedStore.devDeploymentId ? (
                         <>
@@ -515,9 +544,52 @@ export default function SuperadminDeploymentsClient() {
                             Deployed: {formatTimestamp(selectedStore.devLastDeployedAt)}
                           </div>
                           {selectedStore.devErrorMessage && (
-                            <p className="rounded bg-rose-50 p-1.5 text-[11px] text-rose-700">
-                              {selectedStore.devErrorMessage}
-                            </p>
+                            <div className="rounded bg-rose-50 p-2 text-[11px] text-rose-800 space-y-0.5">
+                              <div className="font-semibold">
+                                Overall status:{" "}
+                                {selectedStore.devDeploymentCompleted
+                                  ? "Failed / Partially deployed"
+                                  : "Failed"}
+                              </div>
+                              {selectedStore.devDeploymentCompleted !== undefined && (
+                                <div>
+                                  Code deployment:{" "}
+                                  <strong>
+                                    {selectedStore.devDeploymentCompleted
+                                      ? "Successful"
+                                      : "Not completed"}
+                                  </strong>
+                                </div>
+                              )}
+                              {selectedStore.devFailedStage === "migrations" && (
+                                <div>
+                                  Migration execution: <strong>Failed</strong>
+                                </div>
+                              )}
+                              {selectedStore.devFailedStage && (
+                                <div>
+                                  Failed stage: <code>{selectedStore.devFailedStage}</code>
+                                </div>
+                              )}
+                              <div>Failure message: {selectedStore.devErrorMessage}</div>
+                              {selectedStore.devFailedAt && (
+                                <div className="text-rose-600">
+                                  Failed: {formatTimestamp(selectedStore.devFailedAt)}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {selectedStore.devWorkflowRunUrl && (
+                            <div>
+                              <a
+                                href={selectedStore.devWorkflowRunUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[11px] font-medium text-stone-700 underline hover:text-stone-900"
+                              >
+                                View GitHub Actions Run →
+                              </a>
+                            </div>
                           )}
                           {selectedStore.devReleaseTag && (
                             <button
@@ -525,7 +597,9 @@ export default function SuperadminDeploymentsClient() {
                               onClick={() => handleOpenConfirm("dev", selectedStore.devReleaseTag)}
                               className="mt-1 w-full rounded-md border border-stone-300 bg-white py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
                             >
-                              Redeploy {selectedStore.devReleaseTag} (Dev)
+                              {selectedStore.devStatus === "failed"
+                                ? `Retry Failed Release (${selectedStore.devReleaseTag})`
+                                : `Redeploy ${selectedStore.devReleaseTag} (Dev)`}
                             </button>
                           )}
                         </>
@@ -538,7 +612,7 @@ export default function SuperadminDeploymentsClient() {
                     <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-1.5 text-xs">
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-[#141010]">Production</span>
-                        <StatusBadge status={selectedStore.prodStatus} />
+                        <StatusBadge status={resolveDisplayEnvStatus(selectedStore, "prod", runs)} />
                       </div>
                       {selectedStore.prodDeploymentId ? (
                         <>
@@ -558,9 +632,52 @@ export default function SuperadminDeploymentsClient() {
                             Deployed: {formatTimestamp(selectedStore.prodLastDeployedAt)}
                           </div>
                           {selectedStore.prodErrorMessage && (
-                            <p className="rounded bg-rose-50 p-1.5 text-[11px] text-rose-700">
-                              {selectedStore.prodErrorMessage}
-                            </p>
+                            <div className="rounded bg-rose-50 p-2 text-[11px] text-rose-800 space-y-0.5">
+                              <div className="font-semibold">
+                                Overall status:{" "}
+                                {selectedStore.prodDeploymentCompleted
+                                  ? "Failed / Partially deployed"
+                                  : "Failed"}
+                              </div>
+                              {selectedStore.prodDeploymentCompleted !== undefined && (
+                                <div>
+                                  Code deployment:{" "}
+                                  <strong>
+                                    {selectedStore.prodDeploymentCompleted
+                                      ? "Successful"
+                                      : "Not completed"}
+                                  </strong>
+                                </div>
+                              )}
+                              {selectedStore.prodFailedStage === "migrations" && (
+                                <div>
+                                  Migration execution: <strong>Failed</strong>
+                                </div>
+                              )}
+                              {selectedStore.prodFailedStage && (
+                                <div>
+                                  Failed stage: <code>{selectedStore.prodFailedStage}</code>
+                                </div>
+                              )}
+                              <div>Failure message: {selectedStore.prodErrorMessage}</div>
+                              {selectedStore.prodFailedAt && (
+                                <div className="text-rose-600">
+                                  Failed: {formatTimestamp(selectedStore.prodFailedAt)}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {selectedStore.prodWorkflowRunUrl && (
+                            <div>
+                              <a
+                                href={selectedStore.prodWorkflowRunUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[11px] font-medium text-stone-700 underline hover:text-stone-900"
+                              >
+                                View GitHub Actions Run →
+                              </a>
+                            </div>
                           )}
                           {selectedStore.prodReleaseTag && permissions?.canDeployProd && (
                             <button
@@ -568,7 +685,9 @@ export default function SuperadminDeploymentsClient() {
                               onClick={() => handleOpenConfirm("prod", selectedStore.prodReleaseTag)}
                               className="mt-1 w-full rounded-md border border-rose-300 bg-white py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50"
                             >
-                              Redeploy {selectedStore.prodReleaseTag} (Prod)
+                              {selectedStore.prodStatus === "failed"
+                                ? `Retry Failed Release (${selectedStore.prodReleaseTag})`
+                                : `Redeploy ${selectedStore.prodReleaseTag} (Prod)`}
                             </button>
                           )}
                         </>

@@ -37,6 +37,8 @@ export function mapWorkflowRunStatus(
   return "failed";
 }
 
+const EXPECTED_POS_MASTER_REPOSITORY = "joshidhruv/pos-master";
+
 export async function GET(req: Request) {
   const authCheck = await requireSuperadmin(req, "dev");
   if (!authCheck.ok) {
@@ -50,29 +52,48 @@ export async function GET(req: Request) {
   )?.trim();
   if (!githubToken) {
     return NextResponse.json(
-      { error: "Server configuration error: GITHUB_TOKEN is not configured." },
+      {
+        error:
+          "Server configuration error: POS_MASTER_DISPATCH_TOKEN is not configured.",
+      },
       { status: 500 }
     );
   }
 
   const repo = (
-    process.env.POS_MASTER_GITHUB_REPOSITORY || "joshidhruv/pos-master"
+    process.env.POS_MASTER_GITHUB_REPOSITORY || EXPECTED_POS_MASTER_REPOSITORY
   ).trim();
+  if (repo !== EXPECTED_POS_MASTER_REPOSITORY) {
+    return NextResponse.json(
+      {
+        error: `Invalid repository "${repo}": expected "${EXPECTED_POS_MASTER_REPOSITORY}".`,
+      },
+      { status: 400 }
+    );
+  }
+
+  const endpointPath = `/repos/${repo}/actions/runs?per_page=25`;
 
   try {
-    const res = await fetch(
-      `https://api.github.com/repos/${repo}/actions/workflows/deploy-child-store.yml/runs?per_page=25`,
-      {
-        headers: {
-          Authorization: `Bearer ${githubToken}`,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "pos-default-superadmin",
-        },
-        cache: "no-store",
-      }
-    );
+    const res = await fetch(`https://api.github.com${endpointPath}`, {
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "pos-default-superadmin",
+      },
+      cache: "no-store",
+    });
 
     if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        message?: string;
+      };
+      console.error("[superadmin/deployments/runs] GitHub Actions API error", {
+        repository: repo,
+        endpointPath,
+        status: res.status,
+        message: errBody.message || res.statusText || "Unknown GitHub API error",
+      });
       return NextResponse.json(
         { error: `GitHub Actions API returned HTTP ${res.status}.` },
         { status: 502 }
@@ -84,6 +105,7 @@ export async function GET(req: Request) {
         id: number;
         display_title?: string;
         name?: string;
+        path?: string;
         status: string;
         conclusion: string | null;
         head_sha: string;
@@ -95,7 +117,9 @@ export async function GET(req: Request) {
       }>;
     };
 
-    const runs: GitHubWorkflowRunItem[] = (data.workflow_runs || []).map((r) => ({
+    const runs: GitHubWorkflowRunItem[] = (data.workflow_runs || [])
+      .filter((r) => !r.path || r.path.endsWith("/deploy-child-store.yml"))
+      .map((r) => ({
       id: r.id,
       displayTitle: r.display_title || r.name || `Run #${r.id}`,
       status: r.status,

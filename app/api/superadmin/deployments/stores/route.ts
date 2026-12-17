@@ -14,6 +14,12 @@ export interface SuperadminStoreSummary {
   devCommitSha?: string;
   devLastDeployedAt?: number;
   devErrorMessage?: string;
+  devFailedStage?: string;
+  devFailedAt?: number;
+  devDeploymentStage?: string;
+  devDeploymentCompleted?: boolean;
+  devWorkflowRunId?: string;
+  devWorkflowRunUrl?: string;
   prodDeploymentId?: string;
   prodDeploymentUrl?: string;
   prodStatus?: string;
@@ -21,6 +27,12 @@ export interface SuperadminStoreSummary {
   prodCommitSha?: string;
   prodLastDeployedAt?: number;
   prodErrorMessage?: string;
+  prodFailedStage?: string;
+  prodFailedAt?: number;
+  prodDeploymentStage?: string;
+  prodDeploymentCompleted?: boolean;
+  prodWorkflowRunId?: string;
+  prodWorkflowRunUrl?: string;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -91,20 +103,46 @@ export async function GET(req: Request) {
         projectId: org.projectId ? String(org.projectId) : undefined,
         devDeploymentId: org.devDeploymentId ? String(org.devDeploymentId) : undefined,
         devDeploymentUrl: org.devDeploymentUrl ? String(org.devDeploymentUrl) : undefined,
-        devStatus: org.devStatus ? String(org.devStatus) : undefined,
+        devStatus: org.devStatus
+          ? String(org.devStatus)
+          : !org.devDeploymentId
+          ? "not_configured"
+          : undefined,
         devReleaseTag: org.devReleaseTag ? String(org.devReleaseTag) : undefined,
         devCommitSha: org.devCommitSha ? String(org.devCommitSha) : undefined,
         devLastDeployedAt:
           typeof org.devLastDeployedAt === "number" ? org.devLastDeployedAt : undefined,
         devErrorMessage: org.devErrorMessage ? String(org.devErrorMessage) : undefined,
+        devFailedStage: org.devFailedStage ? String(org.devFailedStage) : undefined,
+        devFailedAt: typeof org.devFailedAt === "number" ? org.devFailedAt : undefined,
+        devDeploymentStage: org.devDeploymentStage ? String(org.devDeploymentStage) : undefined,
+        devDeploymentCompleted:
+          typeof org.devDeploymentCompleted === "boolean"
+            ? org.devDeploymentCompleted
+            : undefined,
+        devWorkflowRunId: org.devWorkflowRunId ? String(org.devWorkflowRunId) : undefined,
+        devWorkflowRunUrl: org.devWorkflowRunUrl ? String(org.devWorkflowRunUrl) : undefined,
         prodDeploymentId: org.prodDeploymentId ? String(org.prodDeploymentId) : undefined,
         prodDeploymentUrl: org.prodDeploymentUrl ? String(org.prodDeploymentUrl) : undefined,
-        prodStatus: org.prodStatus ? String(org.prodStatus) : undefined,
+        prodStatus: org.prodStatus
+          ? String(org.prodStatus)
+          : !org.prodDeploymentId
+          ? "not_configured"
+          : undefined,
         prodReleaseTag: org.prodReleaseTag ? String(org.prodReleaseTag) : undefined,
         prodCommitSha: org.prodCommitSha ? String(org.prodCommitSha) : undefined,
         prodLastDeployedAt:
           typeof org.prodLastDeployedAt === "number" ? org.prodLastDeployedAt : undefined,
         prodErrorMessage: org.prodErrorMessage ? String(org.prodErrorMessage) : undefined,
+        prodFailedStage: org.prodFailedStage ? String(org.prodFailedStage) : undefined,
+        prodFailedAt: typeof org.prodFailedAt === "number" ? org.prodFailedAt : undefined,
+        prodDeploymentStage: org.prodDeploymentStage ? String(org.prodDeploymentStage) : undefined,
+        prodDeploymentCompleted:
+          typeof org.prodDeploymentCompleted === "boolean"
+            ? org.prodDeploymentCompleted
+            : undefined,
+        prodWorkflowRunId: org.prodWorkflowRunId ? String(org.prodWorkflowRunId) : undefined,
+        prodWorkflowRunUrl: org.prodWorkflowRunUrl ? String(org.prodWorkflowRunUrl) : undefined,
         createdAt: typeof org.createdAt === "number" ? org.createdAt : undefined,
         updatedAt: typeof org.updatedAt === "number" ? org.updatedAt : undefined,
       }));

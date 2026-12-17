@@ -144,6 +144,9 @@ describe("Phase 4 — Superadmin Deployment Manager APIs", () => {
       primaryEmailAddress: { emailAddress: "super@get-prest.com" },
     } as any);
 
+    process.env.POS_DEFAULT_REPO_PAT = "ghp_default_only_token";
+    process.env.POS_MASTER_DISPATCH_TOKEN = "ghp_master_runs_token";
+
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -151,6 +154,7 @@ describe("Phase 4 — Superadmin Deployment Manager APIs", () => {
             {
               id: 9001,
               display_title: "Deploy gts (prod) @ v1.2.0",
+              path: ".github/workflows/deploy-child-store.yml",
               status: "completed",
               conclusion: "success",
               head_sha: SHA_1,
@@ -159,6 +163,19 @@ describe("Phase 4 — Superadmin Deployment Manager APIs", () => {
               updated_at: "2026-12-15T08:01:30Z",
               html_url: "https://github.com/joshidhruv/pos-master/actions/runs/9001",
               actor: { login: "superadmin" },
+            },
+            {
+              id: 9002,
+              display_title: "Legacy onboarding",
+              path: ".github/workflows/deploy-store-backend.yml",
+              status: "completed",
+              conclusion: "success",
+              head_sha: SHA_1,
+              created_at: "2026-12-15T07:00:00Z",
+              run_started_at: "2026-12-15T07:00:05Z",
+              updated_at: "2026-12-15T07:01:30Z",
+              html_url: "https://github.com/joshidhruv/pos-master/actions/runs/9002",
+              actor: { login: "bot" },
             },
           ],
         }),
@@ -169,12 +186,64 @@ describe("Phase 4 — Superadmin Deployment Manager APIs", () => {
     const res = await getRuns(new Request("http://localhost/api/superadmin/deployments/runs"));
     expect(res.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledWith(
-      "https://api.github.com/repos/joshidhruv/pos-master/actions/workflows/deploy-child-store.yml/runs?per_page=25",
-      expect.any(Object)
+      "https://api.github.com/repos/joshidhruv/pos-master/actions/runs?per_page=25",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer ghp_master_runs_token",
+        }),
+      })
     );
     const data = await res.json();
+    expect(data.runs).toHaveLength(1);
+    expect(data.runs[0].id).toBe(9001);
     expect(data.runs[0].displayStatus).toBe("success");
     expect(data.runs[0].displayTitle).toBe("Deploy gts (prod) @ v1.2.0");
     fetchSpy.mockRestore();
+  });
+
+  it("5. Rejects incorrect repository, missing master token, and insufficient repo access without exposing tokens", async () => {
+    vi.mocked(getRequestAuth).mockResolvedValue({ userId: "super_1", source: "cookie" });
+    vi.mocked(getRequestUserProfile).mockResolvedValue({
+      primaryEmailAddress: { emailAddress: "super@get-prest.com" },
+    } as any);
+
+    // Incorrect repository
+    process.env.POS_MASTER_GITHUB_REPOSITORY = "evil/other-repo";
+    const badRepoRes = await getRuns(new Request("http://localhost/api/superadmin/deployments/runs"));
+    expect(badRepoRes.status).toBe(400);
+    delete process.env.POS_MASTER_GITHUB_REPOSITORY;
+
+    // Missing POS_MASTER_DISPATCH_TOKEN / GITHUB_TOKEN (even if POS_DEFAULT_REPO_PAT is set)
+    process.env.POS_DEFAULT_REPO_PAT = "ghp_default_only_token";
+    delete process.env.POS_MASTER_DISPATCH_TOKEN;
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.GITHUB_DISPATCH_TOKEN;
+    const missingTokenRes = await getRuns(new Request("http://localhost/api/superadmin/deployments/runs"));
+    expect(missingTokenRes.status).toBe(500);
+
+    // Insufficient repository access (403) logs safe diagnostics without token
+    process.env.POS_MASTER_DISPATCH_TOKEN = "ghp_secret_never_log";
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "Resource not accessible by personal access token" }), {
+        status: 403,
+      })
+    );
+
+    const forbiddenRes = await getRuns(new Request("http://localhost/api/superadmin/deployments/runs"));
+    expect(forbiddenRes.status).toBe(502);
+    expect(errSpy).toHaveBeenCalledWith(
+      "[superadmin/deployments/runs] GitHub Actions API error",
+      expect.objectContaining({
+        repository: "joshidhruv/pos-master",
+        endpointPath: "/repos/joshidhruv/pos-master/actions/runs?per_page=25",
+        status: 403,
+        message: "Resource not accessible by personal access token",
+      })
+    );
+    expect(JSON.stringify(errSpy.mock.calls)).not.toContain("ghp_secret_never_log");
+
+    fetchSpy.mockRestore();
+    errSpy.mockRestore();
   });
 });
