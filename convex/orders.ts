@@ -1655,6 +1655,7 @@ export const getOrderDetails = query({
       .first();
 
     let enrichedDeliveryAddress = order.deliveryAddress;
+    let enrichedDeliveryInstructions = order.deliveryInstructions;
     if (order.userAddressId) {
       const userAddr = await ctx.db.get(order.userAddressId);
       if (userAddr) {
@@ -1669,6 +1670,9 @@ export const getOrderDetails = query({
           zipCode: enrichedDeliveryAddress?.zipCode || userAddr.zipCode,
           addressType: enrichedDeliveryAddress?.addressType || userAddr.addressType,
         };
+        if (!enrichedDeliveryInstructions && userAddr.deliveryInstructions?.trim()) {
+          enrichedDeliveryInstructions = userAddr.deliveryInstructions.trim();
+        }
       }
     }
 
@@ -1751,6 +1755,7 @@ export const getOrderDetails = query({
     return {
       ...order,
       deliveryAddress: enrichedDeliveryAddress,
+      deliveryInstructions: enrichedDeliveryInstructions,
       restaurant: restaurantInfo,
       scheduledPickupDate: (order as any).scheduledPickupDate || order.scheduledDeliveryDate || null,
       scheduledPickupTime: (order as any).scheduledPickupTime || order.scheduledDeliveryTime || null,
