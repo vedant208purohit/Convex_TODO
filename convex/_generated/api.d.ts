@@ -9,6 +9,7 @@
  */
 
 import type * as assetResolver from "../assetResolver.js";
+import type * as authConfigHelper from "../authConfigHelper.js";
 import type * as chefPrepPreferences from "../chefPrepPreferences.js";
 import type * as crons from "../crons.js";
 import type * as customerQr from "../customerQr.js";
@@ -19,6 +20,7 @@ import type * as dashboardTypes from "../dashboardTypes.js";
 import type * as dashboards from "../dashboards.js";
 import type * as deliveryProvider from "../deliveryProvider.js";
 import type * as deliverySettings from "../deliverySettings.js";
+import type * as deploymentPilot from "../deploymentPilot.js";
 import type * as digitalStoreImages from "../digitalStoreImages.js";
 import type * as features from "../features.js";
 import type * as frontDisplay from "../frontDisplay.js";
@@ -116,6 +118,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   assetResolver: typeof assetResolver;
+  authConfigHelper: typeof authConfigHelper;
   chefPrepPreferences: typeof chefPrepPreferences;
   crons: typeof crons;
   customerQr: typeof customerQr;
@@ -126,6 +129,7 @@ declare const fullApi: ApiFromModules<{
   dashboards: typeof dashboards;
   deliveryProvider: typeof deliveryProvider;
   deliverySettings: typeof deliverySettings;
+  deploymentPilot: typeof deploymentPilot;
   digitalStoreImages: typeof digitalStoreImages;
   features: typeof features;
   frontDisplay: typeof frontDisplay;
