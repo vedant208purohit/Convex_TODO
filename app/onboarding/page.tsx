@@ -139,7 +139,7 @@ export default function OnboardingPage() {
           isOwnerInMaster
       );
 
-      // If store is already provisioned and the user is NOT the store owner (e.g. invited staff or invited admin),
+      // If store is already provisioned and the user is NOT the store owner or an admin,
       // they do not perform store setup onboarding. Redirect them straight into their permitted workspace!
       if (!isOwner && currentMembership) {
         const profile = buildEmployeePermissionProfile({
@@ -151,9 +151,11 @@ export default function OnboardingPage() {
           permissionVersion: (currentMembership as any).permissionVersion,
           isOwner: false,
         });
-        const landing = getEmployeeLandingPage(profile) ?? "/support";
-        router.replace(landing);
-        return;
+        if (!profile.isAdmin) {
+          const landing = getEmployeeLandingPage(profile) ?? "/support";
+          router.replace(landing);
+          return;
+        }
       }
 
       const areAllStepsCompleted = Boolean(
@@ -681,6 +683,19 @@ export default function OnboardingPage() {
     (activeOrg?.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id) ||
       isOwnerInMaster
   );
+  const isAdminForActiveOrg = Boolean(
+    currentMembership &&
+      buildEmployeePermissionProfile({
+        userType: currentMembership.userType,
+        primaryDesignation: (currentMembership as any).primaryDesignation,
+        enabledModules: (currentMembership as any).enabledModules,
+        userPermission: currentMembership.userPermission,
+        isUnrestrictedAdmin: (currentMembership as any).isUnrestrictedAdmin,
+        permissionVersion: (currentMembership as any).permissionVersion,
+        isOwner: false,
+      }).isAdmin
+  );
+  const canAccessChecklist = isOwnerForActiveOrg || isAdminForActiveOrg;
   const areAllChecklistStepsDone = Boolean(
     activeOrg?.onboardingCompleted === true ||
       (Array.isArray(activeOrg?.onboardingChecklist) &&
@@ -691,13 +706,13 @@ export default function OnboardingPage() {
 
   // Only show the loading spinner if the user already has a provisioned store
   // and we are waiting for Convex auth + membership + permissions, OR while
-  // non-owners / completed-onboarding users are being redirected to their workspace.
+  // non-owners/non-admins / completed-onboarding users are being redirected to their workspace.
   if (
     (Boolean(activeOrganization) &&
       (isAuthLoading || !isAuthenticated || organizations === undefined)) ||
     (Boolean(activeOrg) &&
       (currentMembership === undefined ||
-        !isOwnerForActiveOrg ||
+        !canAccessChecklist ||
         areAllChecklistStepsDone))
   ) {
     return (
