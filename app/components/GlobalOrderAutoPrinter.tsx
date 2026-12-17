@@ -19,6 +19,7 @@ export default function GlobalOrderAutoPrinter() {
   const isExcludedRoute =
     !pathname ||
     pathname.startsWith("/onboarding") ||
+    pathname.startsWith("/superadmin") ||
     pathname.startsWith("/sign-in") ||
     pathname.startsWith("/sign-up");
 

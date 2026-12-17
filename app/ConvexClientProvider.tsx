@@ -51,6 +51,12 @@ import {
 export type { AvailableStore, StoreResolutionContextValue };
 export { StoreResolutionContext, useStoreResolution };
 
+export const ConvexProviderAvailableContext = createContext<boolean>(false);
+
+export function useConvexProviderAvailable(): boolean {
+  return useContext(ConvexProviderAvailableContext);
+}
+
 interface StoreResolutionData {
   organization?: {
     id: string;
@@ -923,7 +929,9 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
       if (convex) {
         return (
           <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-            {children}
+            <ConvexProviderAvailableContext.Provider value={true}>
+              {children}
+            </ConvexProviderAvailableContext.Provider>
           </ConvexProviderWithClerk>
         );
       }
@@ -943,7 +951,29 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     if (convex) {
       return (
         <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-          {children}
+          <ConvexProviderAvailableContext.Provider value={true}>
+            {children}
+          </ConvexProviderAvailableContext.Provider>
+        </ConvexProviderWithClerk>
+      );
+    }
+    return <>{children}</>;
+  }
+
+  const currentPath =
+    pathname ||
+    (typeof window !== "undefined" ? window.location.pathname : "");
+  const isOnboardingPage =
+    currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
+  const isSuperadminPage = isSuperadminRoute(currentPath);
+
+  if (isSuperadminPage) {
+    if (convex) {
+      return (
+        <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+          <ConvexProviderAvailableContext.Provider value={true}>
+            {children}
+          </ConvexProviderAvailableContext.Provider>
         </ConvexProviderWithClerk>
       );
     }
@@ -959,24 +989,6 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
         </div>
       </div>
     );
-  }
-
-  const currentPath =
-    pathname ||
-    (typeof window !== "undefined" ? window.location.pathname : "");
-  const isOnboardingPage =
-    currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
-  const isSuperadminPage = isSuperadminRoute(currentPath);
-
-  if (isSuperadminPage) {
-    if (convex) {
-      return (
-        <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-          {children}
-        </ConvexProviderWithClerk>
-      );
-    }
-    return <>{children}</>;
   }
 
   if (
@@ -1208,12 +1220,14 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
       }}
     >
       <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-        <StoreSessionGuard
-          hasResolvedStore={Boolean(resolutionState.data?.organization)}
-          isPendingMasterInvite={resolutionState.data?.user?.status === "invited"}
-        >
-          {children}
-        </StoreSessionGuard>
+        <ConvexProviderAvailableContext.Provider value={true}>
+          <StoreSessionGuard
+            hasResolvedStore={Boolean(resolutionState.data?.organization)}
+            isPendingMasterInvite={resolutionState.data?.user?.status === "invited"}
+          >
+            {children}
+          </StoreSessionGuard>
+        </ConvexProviderAvailableContext.Provider>
       </ConvexProviderWithClerk>
     </StoreResolutionContext.Provider>
   );
