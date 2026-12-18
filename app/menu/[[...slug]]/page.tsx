@@ -6825,7 +6825,7 @@ export default function MenuPage() {
                 {/* ---------------------------------------------------- */}
                 {/* RIGHT PANEL (Items Table - Clean & Clickable)        */}
                 {/* ---------------------------------------------------- */}
-                <div className="flex-1 flex flex-col bg-[#fdf8f7] rounded-xl border border-[#e7e5e4] overflow-hidden min-h-[500px] shadow-xs">
+                <div className="flex-1 flex flex-col bg-[#fdf8f7] rounded-xl border border-[#e7e5e4] overflow-hidden min-h-[360px] max-h-[calc(100vh-230px)] shadow-xs">
                   {activeCategory ? (
                     <>
                       {/* Category Items Header */}
@@ -6888,7 +6888,7 @@ export default function MenuPage() {
                       </div>
 
                       {/* Clean Items Table Matching Mockup */}
-                      <div className="flex-1 overflow-y-auto">
+                      <div className="flex-1 min-h-0 overflow-y-auto">
                         <table className="w-full text-left border-collapse font-sans">
                           <thead className="bg-white sticky top-0 border-b border-[#e7e5e4] z-10 text-[11px] font-semibold text-[#5e5e5e] uppercase tracking-wider">
                             <tr>

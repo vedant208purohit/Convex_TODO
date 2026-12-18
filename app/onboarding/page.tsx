@@ -30,7 +30,13 @@ export default function OnboardingPage() {
   const { user } = useUser();
   const { signOut } = useClerk();
 
-  const { activeOrganization } = useStoreResolution();
+  const { activeOrganization, availableStores } = useStoreResolution();
+  const isOwnerInMaster = Boolean(
+    activeOrganization?.slug &&
+      availableStores?.some(
+        (s) => s.slug === activeOrganization.slug && s.role === "owner"
+      )
+  );
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   const organizations = useQuery(
     api.organizations.list,
@@ -113,6 +119,14 @@ export default function OnboardingPage() {
   });
 
   const [savingStep, setSavingStep] = useState(false);
+  const [provisioningState, setProvisioningState] = useState<{
+    active: boolean;
+    slug: string;
+    deploymentUrl: string;
+    status: "provisioning" | "deploying" | "failed" | "timeout";
+    error?: string;
+    elapsedSeconds: number;
+  } | null>(null);
 
   // Search input debounce ref
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -121,10 +135,11 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (activeOrg) {
       const isOwner = Boolean(
-        activeOrg.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id
+        (activeOrg.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id) ||
+          isOwnerInMaster
       );
 
-      // If store is already provisioned and the user is NOT the store owner (e.g. invited staff or invited admin),
+      // If store is already provisioned and the user is NOT the store owner or an admin,
       // they do not perform store setup onboarding. Redirect them straight into their permitted workspace!
       if (!isOwner && currentMembership) {
         const profile = buildEmployeePermissionProfile({
@@ -136,9 +151,11 @@ export default function OnboardingPage() {
           permissionVersion: (currentMembership as any).permissionVersion,
           isOwner: false,
         });
-        const landing = getEmployeeLandingPage(profile) ?? "/support";
-        router.replace(landing);
-        return;
+        if (!profile.isAdmin) {
+          const landing = getEmployeeLandingPage(profile) ?? "/support";
+          router.replace(landing);
+          return;
+        }
       }
 
       const areAllStepsCompleted = Boolean(
@@ -200,7 +217,7 @@ export default function OnboardingPage() {
       if (activeOrg.deliveryFleetType) setDeliveryFleetType(activeOrg.deliveryFleetType as any);
       if (activeOrg.operatingHoursTemplate) setOperatingHours(activeOrg.operatingHoursTemplate as any);
     }
-  }, [activeOrg, currentMembership, user?.id, router]);
+  }, [activeOrg, currentMembership, user?.id, router, isOwnerInMaster]);
 
   // Real Google Places Autocomplete Query
   const fetchPlacesPredictions = async (query: string) => {
@@ -529,6 +546,99 @@ export default function OnboardingPage() {
           throw new Error(data.error || "Failed to provision new store.");
         }
 
+        if (data.status === "provisioning" && data.deploymentUrl && data.slug) {
+          setSavingStep(false);
+          setProvisioningState({
+            active: true,
+            slug: data.slug,
+            deploymentUrl: data.deploymentUrl,
+            status: "provisioning",
+            elapsedSeconds: 0,
+          });
+          showToast(
+            "Setting Up Store",
+            "Deploying your database schema in the background. You'll be redirected automatically when ready."
+          );
+
+          const startTime = Date.now();
+          const maxWaitMs = 5 * 60 * 1000;
+          const poll = async () => {
+            try {
+              const statusRes = await fetch(
+                `/api/store/provision/status?slug=${encodeURIComponent(data.slug)}&deploymentUrl=${encodeURIComponent(data.deploymentUrl)}`,
+                { cache: "no-store" }
+              );
+              const statusData = await statusRes.json();
+
+              if (statusData.ready) {
+                showToast("Store Ready", "Dedicated backend provisioned! Opening Launch Checklist...");
+                if (typeof window !== "undefined" && user?.id) {
+                  sessionStorage.removeItem(`prest_session_store_chosen_${user.id}`);
+                  localStorage.removeItem(`prest_active_store_${user.id}`);
+                }
+                const targetOnboardingUrl = `/onboarding?slug=${encodeURIComponent(data.slug)}`;
+                window.location.href = targetOnboardingUrl;
+                return;
+              }
+
+              if (statusData.status === "failed") {
+                setProvisioningState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        status: "failed",
+                        error:
+                          statusData.error ||
+                          "Store backend deployment failed. Please check GitHub Actions.",
+                        elapsedSeconds: Math.floor((Date.now() - startTime) / 1000),
+                      }
+                    : null
+                );
+                return;
+              }
+
+              const elapsed = Date.now() - startTime;
+              if (elapsed >= maxWaitMs) {
+                setProvisioningState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        status: "timeout",
+                        elapsedSeconds: Math.floor(elapsed / 1000),
+                      }
+                    : null
+                );
+                return;
+              }
+
+              setProvisioningState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: "deploying",
+                      elapsedSeconds: Math.floor(elapsed / 1000),
+                    }
+                  : null
+              );
+              setTimeout(poll, 4000);
+            } catch {
+              const elapsed = Date.now() - startTime;
+              if (elapsed >= maxWaitMs) {
+                setProvisioningState((prev) =>
+                  prev
+                    ? { ...prev, status: "timeout", elapsedSeconds: Math.floor(elapsed / 1000) }
+                    : null
+                );
+                return;
+              }
+              setTimeout(poll, 4000);
+            }
+          };
+
+          setTimeout(poll, 3000);
+          return;
+        }
+
         showToast("Store Created", "Dedicated backend provisioned! Opening Launch Checklist...");
         if (typeof window !== "undefined" && user?.id) {
           sessionStorage.removeItem(`prest_session_store_chosen_${user.id}`);
@@ -570,8 +680,22 @@ export default function OnboardingPage() {
   const userInitials = (user?.firstName ? user.firstName[0] : "P") + (user?.lastName ? user.lastName[0] : "S");
 
   const isOwnerForActiveOrg = Boolean(
-    activeOrg?.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id
+    (activeOrg?.ownerClerkId && user?.id && activeOrg.ownerClerkId === user.id) ||
+      isOwnerInMaster
   );
+  const isAdminForActiveOrg = Boolean(
+    currentMembership &&
+      buildEmployeePermissionProfile({
+        userType: currentMembership.userType,
+        primaryDesignation: (currentMembership as any).primaryDesignation,
+        enabledModules: (currentMembership as any).enabledModules,
+        userPermission: currentMembership.userPermission,
+        isUnrestrictedAdmin: (currentMembership as any).isUnrestrictedAdmin,
+        permissionVersion: (currentMembership as any).permissionVersion,
+        isOwner: false,
+      }).isAdmin
+  );
+  const canAccessChecklist = isOwnerForActiveOrg || isAdminForActiveOrg;
   const areAllChecklistStepsDone = Boolean(
     activeOrg?.onboardingCompleted === true ||
       (Array.isArray(activeOrg?.onboardingChecklist) &&
@@ -582,13 +706,13 @@ export default function OnboardingPage() {
 
   // Only show the loading spinner if the user already has a provisioned store
   // and we are waiting for Convex auth + membership + permissions, OR while
-  // non-owners / completed-onboarding users are being redirected to their workspace.
+  // non-owners/non-admins / completed-onboarding users are being redirected to their workspace.
   if (
     (Boolean(activeOrganization) &&
       (isAuthLoading || !isAuthenticated || organizations === undefined)) ||
     (Boolean(activeOrg) &&
       (currentMembership === undefined ||
-        !isOwnerForActiveOrg ||
+        !canAccessChecklist ||
         areAllChecklistStepsDone))
   ) {
     return (
@@ -598,6 +722,65 @@ export default function OnboardingPage() {
           <p className="text-xs font-medium text-[#645d58] uppercase tracking-wider">
             Loading restaurant workspace...
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (provisioningState?.active) {
+    const isFailed = provisioningState.status === "failed";
+    const isTimeout = provisioningState.status === "timeout";
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-[#fbf7f4] px-4">
+        <div className="w-full max-w-md rounded-2xl border border-[#e6ddd6] bg-white p-8 shadow-sm text-center">
+          {!isFailed && !isTimeout ? (
+            <div className="mx-auto mb-5 h-10 w-10 animate-spin rounded-full border-2 border-[#1f1f1f] border-t-transparent" />
+          ) : (
+            <div className="mx-auto mb-5 flex h-10 w-10 items-center justify-center rounded-full bg-red-50 text-red-600">
+              <span className="material-symbols-outlined text-[22px]">
+                {isFailed ? "error" : "schedule"}
+              </span>
+            </div>
+          )}
+          <h2 className="text-lg font-semibold text-[#1d1b1a]">
+            {isFailed
+              ? "Store Setup Failed"
+              : isTimeout
+                ? "Still Setting Up Your Store"
+                : "Setting Up Your Store Backend"}
+          </h2>
+          <p className="mt-2 text-sm text-[#645d58]">
+            {isFailed
+              ? provisioningState.error || "Deployment failed during backend setup."
+              : isTimeout
+                ? "Your store deployment is taking longer than expected. Click below to check again."
+                : "Deploying your database schema, tables, and store defaults via GitHub Actions. You will be redirected to your Launch Checklist automatically as soon as it completes."}
+          </p>
+          {!isFailed && (
+            <p className="mt-4 text-xs font-medium uppercase tracking-wider text-[#8c837c]">
+              Elapsed: {provisioningState.elapsedSeconds}s • Usually takes 1–2 minutes
+            </p>
+          )}
+          {(isFailed || isTimeout) && (
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = `/onboarding?slug=${encodeURIComponent(provisioningState.slug)}`;
+                }}
+                className="rounded-lg bg-[#1f1f1f] px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+              >
+                Check Launch Checklist
+              </button>
+              <button
+                type="button"
+                onClick={() => setProvisioningState(null)}
+                className="rounded-lg border border-[#d6ccc5] px-4 py-2 text-sm font-medium text-[#1d1b1a] hover:bg-[#f5efeb]"
+              >
+                Back
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );

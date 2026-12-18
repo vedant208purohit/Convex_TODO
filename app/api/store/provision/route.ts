@@ -64,7 +64,10 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 // Helper: HMAC SHA-256 Signature Generator
-async function generateHmacSha256(secret: string, message: string): Promise<string> {
+async function generateHmacSha256(
+  secret: string,
+  message: string,
+): Promise<string> {
   const encoder = new TextEncoder();
   const keyData = encoder.encode(secret);
   const messageData = encoder.encode(message);
@@ -74,7 +77,7 @@ async function generateHmacSha256(secret: string, message: string): Promise<stri
     keyData,
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"]
+    ["sign"],
   );
 
   const signature = await crypto.subtle.sign("HMAC", cryptoKey, messageData);
@@ -87,13 +90,17 @@ export async function POST(req: Request) {
     // Web sends the Clerk session cookie; the mobile app sends a Bearer token.
     const requestAuth = await getRequestAuth(req);
     if (!requestAuth) {
-      return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
+      return NextResponse.json(
+        { error: "Unauthorized: Please sign in." },
+        { status: 401 },
+      );
     }
     const { userId } = requestAuth;
     const user = await getRequestUserProfile(requestAuth);
 
     const managementToken =
-      process.env.CONVEX_MANAGEMENT_TOKEN || process.env.CONVEX_MANAGEMENT_API_KEY;
+      process.env.CONVEX_MANAGEMENT_TOKEN ||
+      process.env.CONVEX_MANAGEMENT_API_KEY;
     const teamId = process.env.CONVEX_TEAM_ID;
     const provisioningSecret = process.env.PROVISIONING_SECRET?.trim();
     if (!provisioningSecret) {
@@ -103,7 +110,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
+    const body = (await req.json()) as Record<string, any>;
     const {
       organizationName,
       restaurantName,
@@ -127,7 +134,11 @@ export async function POST(req: Request) {
       operationTiming,
     } = body;
 
-    const targetName = (restaurantName || organizationName || "My Restaurant").trim();
+    const targetName = (
+      restaurantName ||
+      organizationName ||
+      "My Restaurant"
+    ).trim();
     const baseSlug = targetName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
@@ -136,7 +147,9 @@ export async function POST(req: Request) {
 
     // 1. If Convex Management Token & Team ID are configured, spin up real Convex project
     if (managementToken && teamId) {
-      console.log(`[Store Provisioning] Creating new Convex project for team ${teamId}, slug: ${slug}...`);
+      console.log(
+        `[Store Provisioning] Creating new Convex project for team ${teamId}, slug: ${slug}...`,
+      );
 
       const createProjectRes = await fetch(
         `https://api.convex.dev/v1/teams/${teamId}/create_project`,
@@ -148,17 +161,30 @@ export async function POST(req: Request) {
           },
           body: JSON.stringify({
             projectName: slug,
-            deploymentType: "dev",
+            deploymentType:
+              process.env.CONVEX_STORE_DEPLOYMENT_TYPE?.trim() === "dev"
+                ? "dev"
+                : process.env.CONVEX_STORE_DEPLOYMENT_TYPE?.trim() === "prod" ||
+                    process.env.GITHUB_DISPATCH_REF?.trim() === "main"
+                  ? "prod"
+                  : "dev",
           }),
-        }
+        },
       );
 
-      const projectData = await createProjectRes.json();
+      const projectData = (await createProjectRes.json()) as Record<
+        string,
+        any
+      >;
       if (!createProjectRes.ok) {
         console.error("[Store Provisioning Error]", projectData);
         return NextResponse.json(
-          { error: projectData.message || "Failed to create dedicated Convex backend project." },
-          { status: 500 }
+          {
+            error:
+              projectData.message ||
+              "Failed to create dedicated Convex backend project.",
+          },
+          { status: 500 },
         );
       }
 
@@ -192,32 +218,173 @@ export async function POST(req: Request) {
               "deployment:data:write",
             ],
           }),
-        }
+        },
       );
 
-      const keyData = await createKeyRes.json();
+      const keyData = (await createKeyRes.json()) as Record<string, any>;
       const deployKey = keyData.deployKey;
 
       if (!deployKey) {
-        console.error("[Store Provisioning Error] Failed to generate deployKey:", keyData);
+        console.error(
+          "[Store Provisioning Error] Failed to generate deployKey:",
+          keyData,
+        );
         return NextResponse.json(
-          { error: keyData.message || "Failed to create deployment access key." },
-          { status: 500 }
+          {
+            error: keyData.message || "Failed to create deployment access key.",
+          },
+          { status: 500 },
         );
       }
 
+      // On Cloudflare Workers (where child_process.exec is unavailable), dispatch
+      // schema deployment + store initialization via GitHub Actions when GITHUB_TOKEN is set.
+      const githubToken =
+        process.env.GITHUB_TOKEN || process.env.GITHUB_DISPATCH_TOKEN;
+      if (githubToken) {
+        const masterConvexUrl =
+          process.env.MASTER_CONVEX_URL ||
+          process.env.NEXT_PUBLIC_MASTER_CONVEX_URL ||
+          "https://majestic-fox-670.convex.cloud";
+
+        let masterOrgId: string | undefined;
+        try {
+          const masterClient = new ConvexHttpClient(masterConvexUrl);
+          masterOrgId = await masterClient.mutation(
+            "organizations:registerStoreForBridge" as any,
+            {
+              secret: provisioningSecret,
+              name: targetName,
+              slug,
+              deploymentUrl,
+              ownerClerkId: userId,
+              country: country || undefined,
+              state: state || undefined,
+              city: city || undefined,
+              phone: phone || undefined,
+            },
+          );
+
+          if (masterOrgId && userId) {
+            await masterClient.mutation("users:create" as any, {
+              organizationId: masterOrgId,
+              defaultClerkId: userId,
+              firstName: user?.firstName || "",
+              lastName: user?.lastName || "",
+              email: user?.primaryEmailAddress?.emailAddress || "",
+              role: "owner",
+              status: "active",
+              secret: provisioningSecret,
+            });
+            console.log(
+              `[Store Provisioning] Registered store and owner in Master POS (org: ${masterOrgId})`,
+            );
+          }
+        } catch (masterErr: any) {
+          console.warn(
+            "[Store Provisioning Warning] Master POS registration failed:",
+            masterErr?.message || masterErr,
+          );
+        }
+
+        const githubRepo =
+          process.env.GITHUB_REPOSITORY?.trim() || "joshidhruv/pos-master";
+        const targetRef =
+          process.env.GITHUB_DISPATCH_REF?.trim() ||
+          process.env.GITHUB_REF_NAME?.trim() ||
+          "development";
+        const posDefaultRef =
+          process.env.POS_DEFAULT_DISPATCH_REF?.trim() ||
+          (targetRef === "main" ? "main" : "development");
+        const clerkIssuer =
+          process.env.CLERK_JWT_ISSUER_DOMAIN ||
+          "https://modest-raptor-18.clerk.accounts.dev";
+        const projectId = String(
+          projectData.id || projectData.projectId || deploymentName,
+        );
+
+        const workflowUrl = `https://api.github.com/repos/${githubRepo}/actions/workflows/deploy-store-backend.yml/dispatches`;
+        const dispatchRes = await fetch(workflowUrl, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${githubToken}`,
+            Accept: "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "User-Agent": "pos-default-app",
+          },
+          body: JSON.stringify({
+            ref: targetRef,
+            inputs: {
+              masterOrgId: String(masterOrgId || slug),
+              name: targetName,
+              slug,
+              ownerClerkId: userId,
+              projectId,
+              deploymentId: deploymentName,
+              deploymentUrl,
+              deployKey,
+              posDefaultRef,
+              masterConvexUrl,
+              provisioningSecret,
+              defaultClerkSecretKey: process.env.CLERK_SECRET_KEY || "",
+              defaultClerkJwtIssuerDomain: clerkIssuer,
+              phone: phone || "",
+              addressLine1: addressLine1 || "",
+              city: city || "",
+              state: state || "",
+              country: country || "",
+              zipCode: zipCode || "",
+              organizationTimeZone: organizationTimeZone || "",
+            },
+          }),
+        });
+
+        if (!dispatchRes.ok) {
+          const errText = await dispatchRes.text();
+          console.error(
+            `[Store Provisioning Error] GitHub workflow_dispatch failed (${dispatchRes.status}): ${errText}`,
+          );
+          return NextResponse.json(
+            {
+              error: `GitHub workflow_dispatch returned HTTP ${dispatchRes.status}: ${errText}`,
+            },
+            { status: 500 },
+          );
+        }
+
+        console.log(
+          `[Store Provisioning] Dispatched deploy-store-backend.yml to ${githubRepo} (ref: ${targetRef}, posDefaultRef: ${posDefaultRef}) for ${deploymentName}.`,
+        );
+
+        return NextResponse.json({
+          success: true,
+          status: "provisioning",
+          deploymentUrl,
+          deploymentName,
+          slug,
+          organizationId: masterOrgId,
+          redirectUrl: `/?convexUrl=${encodeURIComponent(deploymentUrl)}`,
+        });
+      }
+
       // Deploy Convex backend schema and functions to the new project deployment
-      console.log(`[Store Provisioning] Deploying backend schema and functions to ${deploymentName}...`);
+      console.log(
+        `[Store Provisioning] Deploying backend schema and functions to ${deploymentName}...`,
+      );
       const defaultAppPath = process.cwd();
       const nodeBin = resolveConvexNodeBinary();
       const nodeBinDir = path.dirname(nodeBin);
-      const cliPath = path.resolve(defaultAppPath, "node_modules/convex/bin/main.js");
+      const cliPath = path.resolve(
+        defaultAppPath,
+        "node_modules/convex/bin/main.js",
+      );
       const convexCmd = fs.existsSync(cliPath)
         ? `"${nodeBin}" "${cliPath}"`
         : "npx convex";
 
       const clerkIssuer =
-        process.env.CLERK_JWT_ISSUER_DOMAIN || "https://modest-raptor-18.clerk.accounts.dev";
+        process.env.CLERK_JWT_ISSUER_DOMAIN ||
+        "https://modest-raptor-18.clerk.accounts.dev";
 
       // Pass deploy key via custom env object so it doesn't touch local .env.local
       const execOptions: any = {
@@ -239,33 +406,44 @@ export async function POST(req: Request) {
       try {
         await execPromise(
           `${convexCmd} env set CLERK_JWT_ISSUER_DOMAIN ${clerkIssuer}`,
-          execOptions
+          execOptions,
         );
       } catch (envErr: any) {
-        console.warn(`[Store Provisioning Warning] Could not set CLERK_JWT_ISSUER_DOMAIN: ${envErr.message}`);
+        console.warn(
+          `[Store Provisioning Warning] Could not set CLERK_JWT_ISSUER_DOMAIN: ${envErr.message}`,
+        );
       }
 
       try {
         await execPromise(
           `${convexCmd} env set PROVISIONING_SECRET ${provisioningSecret}`,
-          execOptions
+          execOptions,
         );
       } catch (envErr: any) {
-        console.warn(`[Store Provisioning Warning] Could not set PROVISIONING_SECRET: ${envErr.message}`);
+        console.warn(
+          `[Store Provisioning Warning] Could not set PROVISIONING_SECRET: ${envErr.message}`,
+        );
       }
 
       // 2. Deploy schema and functions
       try {
         await execPromise(
           `${convexCmd} deploy --typecheck=disable`,
-          execOptions
+          execOptions,
         );
-        console.log(`[Store Provisioning] Deployment push succeeded via 'convex deploy'.`);
+        console.log(
+          `[Store Provisioning] Deployment push succeeded via 'convex deploy'.`,
+        );
       } catch (deployErr: any) {
-        console.error("[Store Provisioning Error] Schema deployment failed:", deployErr.stderr || deployErr.message);
+        console.error(
+          "[Store Provisioning Error] Schema deployment failed:",
+          deployErr.stderr || deployErr.message,
+        );
         return NextResponse.json(
-          { error: `Database schema setup failed: ${deployErr.stderr || deployErr.message}` },
-          { status: 500 }
+          {
+            error: `Database schema setup failed: ${deployErr.stderr || deployErr.message}`,
+          },
+          { status: 500 },
         );
       }
 
@@ -273,24 +451,27 @@ export async function POST(req: Request) {
       const timestamp = Date.now();
       const provisioningToken = await generateHmacSha256(
         provisioningSecret,
-        `${slug}:${timestamp}`
+        `${slug}:${timestamp}`,
       );
 
       const storeClient = new ConvexHttpClient(deploymentUrl);
 
       // Create the organization record in the new deployment
-      const storeOrgId: any = await storeClient.mutation("organizations:create" as any, {
-        name: targetName,
-        slug,
-        legalEntityName: organizationName || targetName,
-        country: country || "US",
-        state: state || "",
-        city: city || "",
-        phone: phone || "",
-        ownerClerkId: userId,
-        provisioningToken,
-        timestamp,
-      });
+      const storeOrgId: any = await storeClient.mutation(
+        "organizations:create" as any,
+        {
+          name: targetName,
+          slug,
+          legalEntityName: organizationName || targetName,
+          country: country || "US",
+          state: state || "",
+          city: city || "",
+          phone: phone || "",
+          ownerClerkId: userId,
+          provisioningToken,
+          timestamp,
+        },
+      );
 
       // Save complete Onboarding details (step: 4, completed: false so they go to Step 4 Checklist)
       await storeClient.mutation("organizations:saveOnboarding" as any, {
@@ -333,7 +514,10 @@ export async function POST(req: Request) {
           timestamp,
         });
       } catch (userErr: any) {
-        console.warn("[Store Provisioning Warning] Owner creation warning:", userErr?.message || userErr);
+        console.warn(
+          "[Store Provisioning Warning] Owner creation warning:",
+          userErr?.message || userErr,
+        );
       }
 
       // Initialize store default tables, stations, payment modes, layouts and processes
@@ -351,7 +535,10 @@ export async function POST(req: Request) {
           timestamp,
         });
       } catch (initErr) {
-        console.warn("[Store Provisioning Warning] initializeStore warning:", initErr);
+        console.warn(
+          "[Store Provisioning Warning] initializeStore warning:",
+          initErr,
+        );
       }
 
       // Register store & owner in Master POS directory for cross-device resolution
@@ -382,7 +569,7 @@ export async function POST(req: Request) {
             state: state || undefined,
             city: city || undefined,
             phone: phone || undefined,
-          }
+          },
         );
 
         if (masterOrgId && userId) {
@@ -396,12 +583,14 @@ export async function POST(req: Request) {
             status: "active",
             secret: provisioningSecret,
           });
-          console.log(`[Store Provisioning] Registered store and owner in Master POS (org: ${masterOrgId})`);
+          console.log(
+            `[Store Provisioning] Registered store and owner in Master POS (org: ${masterOrgId})`,
+          );
         }
       } catch (masterErr: any) {
         console.warn(
           "[Store Provisioning Warning] Master POS registration failed:",
-          masterErr?.message || masterErr
+          masterErr?.message || masterErr,
         );
       }
 
@@ -420,7 +609,7 @@ export async function POST(req: Request) {
     if (!currentConvexUrl) {
       return NextResponse.json(
         { error: "No Convex deployment URL configured." },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -428,21 +617,24 @@ export async function POST(req: Request) {
     const timestamp = Date.now();
     const provisioningToken = await generateHmacSha256(
       provisioningSecret,
-      `${slug}:${timestamp}`
+      `${slug}:${timestamp}`,
     );
 
-    const storeOrgId: any = await storeClient.mutation("organizations:create" as any, {
-      name: targetName,
-      slug,
-      legalEntityName: organizationName || targetName,
-      country: country || "US",
-      state: state || "",
-      city: city || "",
-      phone: phone || "",
-      ownerClerkId: userId,
-      provisioningToken,
-      timestamp,
-    });
+    const storeOrgId: any = await storeClient.mutation(
+      "organizations:create" as any,
+      {
+        name: targetName,
+        slug,
+        legalEntityName: organizationName || targetName,
+        country: country || "US",
+        state: state || "",
+        city: city || "",
+        phone: phone || "",
+        ownerClerkId: userId,
+        provisioningToken,
+        timestamp,
+      },
+    );
 
     await storeClient.mutation("organizations:saveOnboarding" as any, {
       id: storeOrgId,
@@ -510,7 +702,7 @@ export async function POST(req: Request) {
           state: state || undefined,
           city: city || undefined,
           phone: phone || undefined,
-        }
+        },
       );
 
       if (masterOrgId && userId) {
@@ -524,12 +716,14 @@ export async function POST(req: Request) {
           status: "active",
           secret: provisioningSecret,
         });
-        console.log(`[Store Provisioning] Registered store and owner in Master POS (org: ${masterOrgId})`);
+        console.log(
+          `[Store Provisioning] Registered store and owner in Master POS (org: ${masterOrgId})`,
+        );
       }
     } catch (masterErr: any) {
       console.warn(
         "[Store Provisioning Warning] Master POS registration failed:",
-        masterErr?.message || masterErr
+        masterErr?.message || masterErr,
       );
     }
 
@@ -544,8 +738,7 @@ export async function POST(req: Request) {
     console.error("[Store Provisioning Route Error]:", error);
     return NextResponse.json(
       { error: error.message || "Failed to provision new store deployment." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
-

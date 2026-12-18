@@ -1192,6 +1192,15 @@ export const createOrder = mutation({
     }
 
     // 6. Insert Order Header
+    let resolvedDeliveryInstructions =
+      args.deliveryInstructions?.trim().slice(0, 500) || undefined;
+    if (!resolvedDeliveryInstructions && args.userAddressId) {
+      const userAddr = await ctx.db.get(args.userAddressId);
+      if (userAddr?.deliveryInstructions?.trim()) {
+        resolvedDeliveryInstructions = userAddr.deliveryInstructions.trim().slice(0, 500);
+      }
+    }
+
     const orderId = await ctx.db.insert("orders", {
       organizationId: args.organizationId,
       orderNumber,
@@ -1231,7 +1240,7 @@ export const createOrder = mutation({
       ...(voucherCodeApplied ? { voucherCode: voucherCodeApplied } : {}),
       ...(originalTotalAmount !== undefined ? { originalTotalAmount } : {}),
       deliveryCharge: resolvedDeliveryCharge,
-      deliveryInstructions: args.deliveryInstructions?.trim().slice(0, 500) || undefined,
+      deliveryInstructions: resolvedDeliveryInstructions,
       userAddressId: args.userAddressId,
       deliveryAddress: args.deliveryAddress,
       scheduledDeliveryDate:
@@ -1655,6 +1664,7 @@ export const getOrderDetails = query({
       .first();
 
     let enrichedDeliveryAddress = order.deliveryAddress;
+    let enrichedDeliveryInstructions = order.deliveryInstructions;
     if (order.userAddressId) {
       const userAddr = await ctx.db.get(order.userAddressId);
       if (userAddr) {
@@ -1669,6 +1679,9 @@ export const getOrderDetails = query({
           zipCode: enrichedDeliveryAddress?.zipCode || userAddr.zipCode,
           addressType: enrichedDeliveryAddress?.addressType || userAddr.addressType,
         };
+        if (!enrichedDeliveryInstructions && userAddr.deliveryInstructions?.trim()) {
+          enrichedDeliveryInstructions = userAddr.deliveryInstructions.trim();
+        }
       }
     }
 
@@ -1751,6 +1764,7 @@ export const getOrderDetails = query({
     return {
       ...order,
       deliveryAddress: enrichedDeliveryAddress,
+      deliveryInstructions: enrichedDeliveryInstructions,
       restaurant: restaurantInfo,
       scheduledPickupDate: (order as any).scheduledPickupDate || order.scheduledDeliveryDate || null,
       scheduledPickupTime: (order as any).scheduledPickupTime || order.scheduledDeliveryTime || null,

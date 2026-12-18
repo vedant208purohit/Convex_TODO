@@ -11,6 +11,7 @@ import { api } from "../../convex/_generated/api";
 import { OrderDeliveryPanel } from "../components/OrderDeliveryPanel";
 import { Id } from "../../convex/_generated/dataModel";
 import EditOrderDrawer from "../components/orders/EditOrderDrawer";
+import { OrderAddressDetailsFooter } from "../components/orders/OrderAddressDetailsFooter";
 import { openReceiptPdfInNewTab } from "../utils/generateReceiptPdf";
 import {
   generateDefxReceiptPlainString,
@@ -1744,26 +1745,13 @@ export default function OrdersPage() {
                         </p>
                       </div>
                     </div>
-                    <div className="mt-4 pt-3.5 border-t border-[#e7e5e4] flex items-center justify-between bg-[#fdf8f7]/60 -mx-6 -mb-6 px-6 py-3 rounded-b-xl">
-                      <div className="flex items-center gap-2 text-xs text-[#0c0a09]">
-                        <span className="font-semibold uppercase tracking-wider text-[10px] text-[#7a716b]">
-                          {order?.orderType === "Delivery"
-                            ? "Delivery Address:"
-                            : "Dine-In Note:"}
-                        </span>
-                        <span className="font-medium">
-                          {order?.deliveryAddress
-                            ? `${order.deliveryAddress.addressLine1}, ${order.deliveryAddress.city || ""}`
-                            : getOrderTableDisplay(order)}
-                        </span>
-                      </div>
-                      <div className="text-xs text-[#7a716b]">
-                        Assigned Captain:{" "}
-                        <span className="font-semibold text-[#0c0a09]">
-                          {getOrderWaiterDisplay(order)}
-                        </span>
-                      </div>
-                    </div>
+                    <OrderAddressDetailsFooter
+                      orderType={order?.orderType}
+                      deliveryAddress={order?.deliveryAddress}
+                      deliveryInstructions={order?.deliveryInstructions}
+                      tableDisplay={getOrderTableDisplay(order)}
+                      waiterDisplay={getOrderWaiterDisplay(order)}
+                    />
                   </section>
 
                   {/* Card 1b: Delivery rider / platform details (delivery orders only) */}
