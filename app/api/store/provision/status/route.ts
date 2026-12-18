@@ -125,6 +125,73 @@ export async function GET(req: Request) {
           });
         }
 
+        // Also ensure Master POS has the organization + owner membership registered (idempotent)
+        try {
+          const masterClient = new ConvexHttpClient(masterConvexUrl);
+          const user = await getRequestUserProfile(requestAuth);
+          let resolvedMasterOrg: any = await masterClient.query(
+            "organizations:getBySlugForBridge" as any,
+            { slug }
+          );
+
+          if (!resolvedMasterOrg?._id) {
+            let derivedDeploymentId = "";
+            try {
+              derivedDeploymentId = new URL(deploymentUrl).hostname.split(".")[0] || "";
+            } catch {
+              derivedDeploymentId = "";
+            }
+            const regProjectId =
+              url.searchParams.get("projectId")?.trim() || derivedDeploymentId;
+            if (regProjectId && derivedDeploymentId) {
+              const createdMasterOrgId = await masterClient.mutation(
+                "organizations:registerStoreForBridge" as any,
+                {
+                  secret: provisioningSecret,
+                  name: storeOrg.name || slug,
+                  slug,
+                  projectId: regProjectId,
+                  deploymentId: derivedDeploymentId,
+                  deploymentUrl,
+                  ownerClerkId: requestAuth.userId,
+                  country: storeOrg.country || undefined,
+                  state: storeOrg.state || undefined,
+                  city: storeOrg.city || undefined,
+                  phone: storeOrg.phone || undefined,
+                }
+              );
+              resolvedMasterOrg = { _id: createdMasterOrgId };
+            }
+          }
+
+          if (resolvedMasterOrg?._id) {
+            await masterClient.mutation("users:create" as any, {
+              organizationId: resolvedMasterOrg._id,
+              defaultClerkId: requestAuth.userId,
+              firstName: user?.firstName || "",
+              lastName: user?.lastName || "",
+              email: user?.primaryEmailAddress?.emailAddress || "",
+              role: "owner",
+              status: "active",
+              secret: provisioningSecret,
+            });
+          } else {
+            return NextResponse.json({
+              ready: false,
+              status: masterStatus || "deploying",
+            });
+          }
+        } catch (masterSyncErr: any) {
+          console.warn(
+            "[Store Provision Status] Master POS sync failed:",
+            masterSyncErr?.message || masterSyncErr
+          );
+          return NextResponse.json({
+            ready: false,
+            status: masterStatus || "deploying",
+          });
+        }
+
         return NextResponse.json({
           ready: true,
           status: "active",

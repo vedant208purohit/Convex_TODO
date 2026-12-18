@@ -251,13 +251,31 @@ export async function POST(req: Request) {
         let masterOrgId: string | undefined;
         try {
           const masterClient = new ConvexHttpClient(masterConvexUrl);
+          const prodDeploymentName =
+            typeof projectData.prodDeploymentName === "string" &&
+            projectData.prodDeploymentName.trim()
+              ? projectData.prodDeploymentName.trim()
+              : undefined;
+          const prodDeploymentUrl = prodDeploymentName
+            ? `https://${prodDeploymentName}.convex.cloud`
+            : undefined;
+
           masterOrgId = await masterClient.mutation(
             "organizations:registerStoreForBridge" as any,
             {
               secret: provisioningSecret,
               name: targetName,
               slug,
+              projectId,
+              deploymentId: deploymentName,
               deploymentUrl,
+              ...(prodDeploymentName && prodDeploymentUrl
+                ? {
+                    prodDeploymentId: prodDeploymentName,
+                    prodDeploymentUrl,
+                    prodStatus: "provisioning",
+                  }
+                : {}),
               ownerClerkId: userId,
               country: country || undefined,
               state: state || undefined,
@@ -266,7 +284,11 @@ export async function POST(req: Request) {
             },
           );
 
-          if (masterOrgId && userId) {
+          if (!masterOrgId) {
+            throw new Error("Master registry did not return an organization ID.");
+          }
+
+          if (userId) {
             await masterClient.mutation("users:create" as any, {
               organizationId: masterOrgId,
               defaultClerkId: userId,
@@ -277,14 +299,22 @@ export async function POST(req: Request) {
               status: "active",
               secret: provisioningSecret,
             });
-            console.log(
-              `[Store Provisioning] Registered store and owner in Master POS (org: ${masterOrgId})`,
-            );
           }
+          console.log(
+            `[Store Provisioning] Registered store and owner in Master POS (org: ${masterOrgId})`,
+          );
         } catch (masterErr: any) {
-          console.warn(
-            "[Store Provisioning Warning] Master POS registration failed:",
+          console.error(
+            "[Store Provisioning Error] Master POS registration failed:",
             masterErr?.message || masterErr,
+          );
+          return NextResponse.json(
+            {
+              error:
+                masterErr?.message ||
+                "Failed to register store and owner membership in Master POS.",
+            },
+            { status: 500 },
           );
         }
 
@@ -327,9 +357,6 @@ export async function POST(req: Request) {
         }
 
         const posDefaultRef = resolvedSource.commitSha;
-        const projectId = String(
-          projectData.id || projectData.projectId || deploymentName,
-        );
         const provisioningPayload = JSON.stringify({
           ownerClerkId: userId,
           phone: phone || "",
