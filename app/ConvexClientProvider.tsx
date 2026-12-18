@@ -707,6 +707,12 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     async function resolveStoreDeployment() {
       if (!isLoaded) return;
 
+      console.info("[StoreInit] Clerk auth ready", {
+        isLoaded,
+        isSignedIn,
+        hasUserId: Boolean(userId),
+      });
+
       if (!isSignedIn || !userId) {
         lastResolvedUserIdRef.current = null;
         if (typeof window !== "undefined") {
@@ -1197,7 +1203,35 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     );
   }
 
+  if (isOnboardingPage && resolutionState.errorCode === "STORE_NOT_ASSIGNED" && !convex) {
+    console.info("[StoreInit] NO_STORE_ASSIGNED on onboarding; rendering without child Convex client", {
+      initPhase,
+      isOnboardingPage,
+      hasConvexClient: false,
+    });
+    return (
+      <StoreResolutionContext.Provider
+        value={{
+          activeOrganization: null,
+          availableStores: [],
+          switchStore,
+          openStoreSelector: () => setStoreSelectionPrompt(true),
+          isSwitching,
+          initPhase: "no_active_memberships",
+        }}
+      >
+        {children}
+      </StoreResolutionContext.Provider>
+    );
+  }
+
   if (!convex) {
+    console.info("[StoreInit] Waiting for child Convex client", {
+      initPhase,
+      isOnboardingPage,
+      errorCode: resolutionState.errorCode,
+      hasConvexClient: false,
+    });
     return (
       <div className="flex h-screen w-full items-center justify-center bg-[#fdf8f7] text-[#1c1b1b]">
         <div className="flex flex-col items-center gap-3">

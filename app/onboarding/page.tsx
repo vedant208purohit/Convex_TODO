@@ -10,7 +10,10 @@ import {
 } from "../../lib/rbac";
 import { useUser, useClerk } from "@clerk/nextjs";
 import { OnboardingLaunchChecklist } from "./components/OnboardingLaunchChecklist";
-import { useStoreResolution } from "../ConvexClientProvider";
+import {
+  useConvexProviderAvailable,
+  useStoreResolution,
+} from "../ConvexClientProvider";
 
 // Business types from Screen 1
 const BUSINESS_TYPES = [
@@ -25,18 +28,45 @@ const BUSINESS_TYPES = [
   { val: "other", title: "Other", sub: "Custom Setup" },
 ];
 
-export default function OnboardingPage() {
-  const router = useRouter();
-  const { user } = useUser();
-  const { signOut } = useClerk();
+interface OnboardingConvexProps {
+  hasConvexProvider: boolean;
+  isAuthenticated: boolean;
+  isAuthLoading: boolean;
+  organizations: any[] | undefined;
+  currentMembership: any;
+  saveOnboardingMutation: ((args: any) => Promise<any>) | null;
+}
 
-  const { activeOrganization, availableStores } = useStoreResolution();
-  const isOwnerInMaster = Boolean(
-    activeOrganization?.slug &&
-      availableStores?.some(
-        (s) => s.slug === activeOrganization.slug && s.role === "owner"
-      )
+export default function OnboardingPage() {
+  const hasConvexProvider = useConvexProviderAvailable();
+  const { activeOrganization, initPhase } = useStoreResolution();
+
+  useEffect(() => {
+    console.info("[OnboardingPage] Rendering onboarding route", {
+      hasConvexProvider,
+      initPhase,
+      hasActiveOrganization: Boolean(activeOrganization),
+    });
+  }, [hasConvexProvider, initPhase, activeOrganization]);
+
+  if (hasConvexProvider) {
+    return <OnboardingPageWithConvex />;
+  }
+
+  return (
+    <OnboardingPageCore
+      hasConvexProvider={false}
+      isAuthenticated={false}
+      isAuthLoading={false}
+      organizations={undefined}
+      currentMembership={undefined}
+      saveOnboardingMutation={null}
+    />
   );
+}
+
+function OnboardingPageWithConvex() {
+  const { activeOrganization } = useStoreResolution();
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   const organizations = useQuery(
     api.organizations.list,
@@ -48,6 +78,39 @@ export default function OnboardingPage() {
     activeOrg ? { organizationId: activeOrg._id } : "skip"
   );
   const saveOnboardingMutation = useMutation(api.organizations.saveOnboarding);
+
+  return (
+    <OnboardingPageCore
+      hasConvexProvider={true}
+      isAuthenticated={isAuthenticated}
+      isAuthLoading={isAuthLoading}
+      organizations={organizations}
+      currentMembership={currentMembership}
+      saveOnboardingMutation={saveOnboardingMutation}
+    />
+  );
+}
+
+function OnboardingPageCore({
+  hasConvexProvider,
+  isAuthenticated,
+  isAuthLoading,
+  organizations,
+  currentMembership,
+  saveOnboardingMutation,
+}: OnboardingConvexProps) {
+  const router = useRouter();
+  const { user } = useUser();
+  const { signOut } = useClerk();
+
+  const { activeOrganization, availableStores } = useStoreResolution();
+  const isOwnerInMaster = Boolean(
+    activeOrganization?.slug &&
+      availableStores?.some(
+        (s) => s.slug === activeOrganization.slug && s.role === "owner"
+      )
+  );
+  const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
 
   const [activeStep, setActiveStep] = useState<number>(1);
 
@@ -400,7 +463,7 @@ export default function OnboardingPage() {
 
     setSavingStep(true);
     try {
-      if (activeOrg) {
+      if (activeOrg && saveOnboardingMutation) {
         await saveOnboardingMutation({
           id: activeOrg._id,
           step: 2,
@@ -429,7 +492,7 @@ export default function OnboardingPage() {
     setSavingStep(true);
 
     try {
-      if (activeOrg) {
+      if (activeOrg && saveOnboardingMutation) {
         await saveOnboardingMutation({
           id: activeOrg._id,
           step: 3,
@@ -652,6 +715,10 @@ export default function OnboardingPage() {
           window.location.href = targetOnboardingUrl;
         }, 1000);
         return;
+      }
+
+      if (!saveOnboardingMutation) {
+        throw new Error("Store Convex connection is not ready yet.");
       }
 
       await saveOnboardingMutation({
@@ -2050,7 +2117,7 @@ export default function OnboardingPage() {
           )}
 
           {/* ================= STEP 4 SCREEN: LAUNCH CHECKLIST ================= */}
-          {(activeOrg || activeStep === 4) && (
+          {hasConvexProvider && (activeOrg || activeStep === 4) && (
             <OnboardingLaunchChecklist
               organizationId={activeOrg?._id}
               orgName={orgName || activeOrg?.legalEntityName || activeOrg?.name || "Restaurant"}
