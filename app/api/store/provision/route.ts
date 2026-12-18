@@ -6,6 +6,7 @@ import os from "os";
 import path from "path";
 import util from "util";
 import fs from "fs";
+import { resolvePosDefaultCommitSha } from "@/lib/release-verification";
 
 const execPromise = util.promisify(exec);
 
@@ -298,9 +299,34 @@ export async function POST(req: Request) {
           process.env.DEFX_ENVIRONMENT === "production"
             ? "prod"
             : "dev";
-        const posDefaultRef =
-          process.env.POS_DEFAULT_DISPATCH_REF?.trim() ||
-          (targetRef === "main" ? "main" : "development");
+        const releaseToken = (
+          process.env.POS_DEFAULT_REPO_PAT ||
+          process.env.POS_DEFAULT_PAT ||
+          githubToken
+        ).trim();
+
+        let resolvedSource: { branch: string; commitSha: string; repository: string };
+        try {
+          resolvedSource = await resolvePosDefaultCommitSha({
+            environment: targetEnvironment,
+            requestedRef: process.env.POS_DEFAULT_DISPATCH_REF,
+            githubToken: releaseToken,
+          });
+        } catch (resolveErr: any) {
+          console.error(
+            `[Store Provisioning Error] ${resolveErr?.message || "Failed to resolve pos-default SHA"}`
+          );
+          return NextResponse.json(
+            {
+              error:
+                resolveErr?.message ||
+                "Failed to resolve pos-default branch to an immutable 40-char commit SHA.",
+            },
+            { status: 500 },
+          );
+        }
+
+        const posDefaultRef = resolvedSource.commitSha;
         const projectId = String(
           projectData.id || projectData.projectId || deploymentName,
         );

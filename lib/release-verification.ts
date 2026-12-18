@@ -127,3 +127,79 @@ export async function verifyGitHubReleaseAndSha(params: {
 
   return { releaseTag, commitSha, repository };
 }
+
+/**
+ * Resolves a branch name (`development` for dev, `main` for prod) in
+ * `joshidhruv/pos-default` to its immutable 40-character commit SHA so GitHub
+ * Actions never receives a moving branch name as `posDefaultRef`.
+ */
+export async function resolvePosDefaultCommitSha(params: {
+  environment: "dev" | "prod";
+  requestedRef?: string;
+  githubToken: string;
+  repository?: string;
+  fetchFn?: typeof fetch;
+}): Promise<{ branch: string; commitSha: string; repository: string }> {
+  const repository = (
+    params.repository ||
+    process.env.POS_DEFAULT_GITHUB_REPOSITORY ||
+    EXPECTED_POS_DEFAULT_REPOSITORY
+  ).trim();
+  const branch =
+    params.requestedRef?.trim() || (params.environment === "prod" ? "main" : "development");
+
+  if (isValidCommitSha(branch)) {
+    const commitSha = branch.toLowerCase();
+    console.log("[Store Provisioning] Using explicit immutable pos-default SHA", {
+      repository,
+      environment: params.environment,
+      branch,
+      commitSha,
+    });
+    return { branch, commitSha, repository };
+  }
+
+  const token = params.githubToken.trim();
+  if (!token) {
+    throw new Error(
+      "Server configuration error: POS_DEFAULT_REPO_PAT (or GITHUB_TOKEN) is required to resolve pos-default commit SHA."
+    );
+  }
+
+  const fetchImpl = params.fetchFn ?? fetch;
+  const res = await fetchImpl(
+    `https://api.github.com/repos/${repository}/git/ref/heads/${encodeURIComponent(branch)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "pos-default-provisioner",
+      },
+      cache: "no-store",
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(
+      `Failed to resolve branch "${branch}" in "${repository}" to an immutable commit SHA (HTTP ${res.status}).`
+    );
+  }
+
+  const data = (await res.json()) as { object?: { sha?: string } };
+  const commitSha = data.object?.sha?.trim().toLowerCase() || "";
+  if (!isValidCommitSha(commitSha)) {
+    throw new Error(
+      `GitHub returned invalid commit SHA for branch "${branch}" in "${repository}".`
+    );
+  }
+
+  console.log("[Store Provisioning] Resolved pos-default branch to immutable SHA", {
+    repository,
+    environment: params.environment,
+    branch,
+    commitSha,
+  });
+
+  return { branch, commitSha, repository };
+}
