@@ -293,15 +293,27 @@ export async function POST(req: Request) {
           process.env.GITHUB_DISPATCH_REF?.trim() ||
           process.env.GITHUB_REF_NAME?.trim() ||
           "development";
+        const targetEnvironment: "dev" | "prod" =
+          targetRef === "main" ||
+          process.env.DEFX_ENVIRONMENT === "production"
+            ? "prod"
+            : "dev";
         const posDefaultRef =
           process.env.POS_DEFAULT_DISPATCH_REF?.trim() ||
           (targetRef === "main" ? "main" : "development");
-        const clerkIssuer =
-          process.env.CLERK_JWT_ISSUER_DOMAIN ||
-          "https://modest-raptor-18.clerk.accounts.dev";
         const projectId = String(
           projectData.id || projectData.projectId || deploymentName,
         );
+        const provisioningPayload = JSON.stringify({
+          ownerClerkId: userId,
+          phone: phone || "",
+          addressLine1: addressLine1 || "",
+          city: city || "",
+          state: state || "",
+          country: country || "",
+          zipCode: zipCode || "",
+          organizationTimeZone: organizationTimeZone || "",
+        });
 
         const workflowUrl = `https://api.github.com/repos/${githubRepo}/actions/workflows/deploy-store-backend.yml/dispatches`;
         const dispatchRes = await fetch(workflowUrl, {
@@ -318,23 +330,14 @@ export async function POST(req: Request) {
               masterOrgId: String(masterOrgId || slug),
               name: targetName,
               slug,
-              ownerClerkId: userId,
               projectId,
               deploymentId: deploymentName,
               deploymentUrl,
-              deployKey,
               posDefaultRef,
+              environment: targetEnvironment,
               masterConvexUrl,
-              provisioningSecret,
-              defaultClerkSecretKey: process.env.CLERK_SECRET_KEY || "",
-              defaultClerkJwtIssuerDomain: clerkIssuer,
-              phone: phone || "",
-              addressLine1: addressLine1 || "",
-              city: city || "",
-              state: state || "",
-              country: country || "",
-              zipCode: zipCode || "",
-              organizationTimeZone: organizationTimeZone || "",
+              releaseTag: process.env.POS_DEFAULT_RELEASE_TAG?.trim() || "",
+              provisioning_payload: provisioningPayload,
             },
           }),
         });
