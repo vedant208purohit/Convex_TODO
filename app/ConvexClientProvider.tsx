@@ -630,11 +630,13 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     error: string | null;
     errorCode: string | null;
     errorMeta?: StoreConnectionFailureMeta | null;
+    noStoreAssigned?: boolean;
     data: StoreResolutionData | null;
   }>({
     loading: true,
     error: null,
     errorCode: null,
+    noStoreAssigned: false,
     data: null,
   });
 
@@ -727,6 +729,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
           loading: false,
           error: null,
           errorCode: null,
+          noStoreAssigned: false,
           data: null,
         });
         return;
@@ -806,6 +809,12 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
           // If the store is not assigned for this user, automatically redirect them to /onboarding
           // so they can set up and provision their restaurant!
           if (isStoreNotAssigned) {
+            lastResolvedUserIdRef.current = userId ?? null;
+            console.info("[StoreInit] NO_STORE_ASSIGNED classified", {
+              httpStatus: res.status,
+              isOnboarding,
+              noStoreAssigned: true,
+            });
             if (!isOnboarding && typeof window !== "undefined") {
               window.location.href = "/onboarding";
               return;
@@ -814,7 +823,9 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             setResolutionState({
               loading: false,
               error: null,
-              errorCode: null,
+              errorCode: "STORE_NOT_ASSIGNED",
+              errorMeta: null,
+              noStoreAssigned: true,
               data: null,
             });
             return;
@@ -826,6 +837,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             error: classified.errorMessage,
             errorCode: classified.errorCode,
             errorMeta: classified.meta,
+            noStoreAssigned: false,
             data: null,
           });
           return;
@@ -1145,7 +1157,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     ? "initializing_store"
     : resolutionState.loading
     ? "loading_memberships"
-    : resolutionState.errorCode === "STORE_NOT_ASSIGNED"
+    : resolutionState.noStoreAssigned || resolutionState.errorCode === "STORE_NOT_ASSIGNED"
     ? "no_active_memberships"
     : resolutionState.error
     ? "error"
@@ -1203,7 +1215,11 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  if (isOnboardingPage && resolutionState.errorCode === "STORE_NOT_ASSIGNED" && !convex) {
+  if (
+    isOnboardingPage &&
+    (resolutionState.noStoreAssigned || resolutionState.errorCode === "STORE_NOT_ASSIGNED") &&
+    !convex
+  ) {
     console.info("[StoreInit] NO_STORE_ASSIGNED on onboarding; rendering without child Convex client", {
       initPhase,
       isOnboardingPage,
