@@ -102,8 +102,13 @@ export async function POST(req: Request) {
       process.env.CONVEX_MANAGEMENT_TOKEN ||
       process.env.CONVEX_MANAGEMENT_API_KEY;
     const teamId = process.env.CONVEX_TEAM_ID;
-    const provisioningSecret =
-      process.env.PROVISIONING_SECRET || "defx-pos-provisioning-secret-dev";
+    const provisioningSecret = process.env.PROVISIONING_SECRET?.trim();
+    if (!provisioningSecret) {
+      return NextResponse.json(
+        { error: "Server configuration error: PROVISIONING_SECRET is not configured." },
+        { status: 500 }
+      );
+    }
 
     const body = (await req.json()) as Record<string, any>;
     const {
@@ -183,8 +188,15 @@ export async function POST(req: Request) {
         );
       }
 
+      const projectId = String(projectData.projectId || projectData.id || "");
       const deploymentName = projectData.deploymentName;
       const deploymentUrl = projectData.deploymentUrl;
+      if (!projectId || !deploymentName || !deploymentUrl) {
+        return NextResponse.json(
+          { error: "Convex project created, but required projectId/deployment metadata was missing." },
+          { status: 500 }
+        );
+      }
 
       // Create deploy key for the new deployment
       const createKeyRes = await fetch(
@@ -530,10 +542,16 @@ export async function POST(req: Request) {
       }
 
       // Register store & owner in Master POS directory for cross-device resolution
-      const masterConvexUrl =
+      const masterConvexUrl = (
         process.env.MASTER_CONVEX_URL ||
-        process.env.NEXT_PUBLIC_MASTER_CONVEX_URL ||
-        "https://majestic-fox-670.convex.cloud";
+        process.env.NEXT_PUBLIC_MASTER_CONVEX_URL
+      )?.trim();
+      if (!masterConvexUrl) {
+        return NextResponse.json(
+          { error: "Server configuration error: MASTER_CONVEX_URL is not configured." },
+          { status: 500 }
+        );
+      }
 
       try {
         const masterClient = new ConvexHttpClient(masterConvexUrl);
@@ -543,6 +561,8 @@ export async function POST(req: Request) {
             secret: provisioningSecret,
             name: targetName,
             slug,
+            projectId,
+            deploymentId: deploymentName,
             deploymentUrl,
             ownerClerkId: userId,
             country: country || undefined,
@@ -657,10 +677,16 @@ export async function POST(req: Request) {
     }
 
     // Register store and owner in Master POS so resolve-store finds it immediately
-    const masterConvexUrl =
+    const masterConvexUrl = (
       process.env.MASTER_CONVEX_URL ||
-      process.env.NEXT_PUBLIC_MASTER_CONVEX_URL ||
-      "https://majestic-fox-670.convex.cloud";
+      process.env.NEXT_PUBLIC_MASTER_CONVEX_URL
+    )?.trim();
+    if (!masterConvexUrl) {
+      return NextResponse.json(
+        { error: "Server configuration error: MASTER_CONVEX_URL is not configured." },
+        { status: 500 }
+      );
+    }
 
     try {
       const masterClient = new ConvexHttpClient(masterConvexUrl);

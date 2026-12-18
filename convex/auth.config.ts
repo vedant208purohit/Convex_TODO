@@ -27,4 +27,6 @@ const authConfig = {
 };
 
 export default authConfig;
+import { buildChildAuthConfig } from "./authConfigHelper";
 
+export default buildChildAuthConfig(process.env);

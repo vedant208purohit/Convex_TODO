@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { PosShell } from "../components/PosShell";
@@ -9,7 +10,10 @@ import { Id } from "../../convex/_generated/dataModel";
 import { DashboardControlBar } from "../components/dashboard/DashboardControlBar";
 import { DashboardWidgetCard, DashboardPlacementItem } from "../components/dashboard/DashboardWidgetCard";
 import { DashboardAddSlot } from "../components/dashboard/DashboardAddSlot";
-import { AddWidgetDrawer } from "../components/dashboard/AddWidgetDrawer";
+const AddWidgetDrawer = dynamic(
+  () => import("../components/dashboard/AddWidgetDrawer").then((m) => m.AddWidgetDrawer),
+  { ssr: false }
+);
 import { DashboardBatchDataProvider } from "../components/dashboard/DashboardBatchDataContext";
 import { usePermissions } from "../lib/usePermissions";
 

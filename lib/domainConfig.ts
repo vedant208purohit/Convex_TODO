@@ -105,7 +105,14 @@ export function classifyHostname(hostname?: string | null): AppEnvironment | nul
   if (
     DEV_HOSTNAMES.has(host) ||
     (host.endsWith(".get-prest.com") &&
-      (host.startsWith("dev-") || host.endsWith(".dev.get-prest.com")))
+      (host.startsWith("dev-") ||
+        host.startsWith("staging-") ||
+        host.startsWith("preview-") ||
+        host.endsWith(".dev.get-prest.com") ||
+        host.endsWith(".staging.get-prest.com"))) ||
+    host.endsWith(".pages.dev") ||
+    host.endsWith(".workers.dev") ||
+    host.endsWith(".vercel.app")
   ) {
     return "development";
   }
@@ -182,6 +189,27 @@ export function detectEnvironment(
   if (nodeEnv === "development" || nodeEnv === "test") return "localhost";
 
   return "localhost";
+}
+
+/**
+ * Resolves the server-side child Convex deployment environment ("dev" | "prod").
+ * Never infers "prod" solely from a missing environment variable.
+ */
+export function resolveServerDeploymentEnvironment(request?: Request): "dev" | "prod" {
+  const hostHeader =
+    request?.headers?.get("x-forwarded-host") ||
+    request?.headers?.get("host") ||
+    undefined;
+  const hostClassified = classifyHostname(hostHeader);
+  if (hostClassified === "production") return "prod";
+  if (hostClassified === "development" || hostClassified === "localhost") return "dev";
+
+  const urlClassified = classifyHostname(request?.url);
+  if (urlClassified === "production") return "prod";
+  if (urlClassified === "development" || urlClassified === "localhost") return "dev";
+
+  const detected = detectEnvironment({ url: request?.url });
+  return detected === "production" ? "prod" : "dev";
 }
 
 export function getDefaultAppUrl(options: DomainContextOptions = {}): string {

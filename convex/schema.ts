@@ -2996,5 +2996,13 @@ postpaidOrderRequests: defineTable({
     .index("by_email", ["email"])
     .index("by_user_id", ["userId"]),
 
+  // Isolated table for verifying child-store deployment pipeline rollouts.
+  deploymentPilotProbes: defineTable({
+    probeKey: v.string(),
+    pilotTag: v.optional(v.string()),
+    note: v.optional(v.string()),
+    verifiedAt: v.number(),
+  }).index("by_probe_key", ["probeKey"]),
+
 }, { schemaValidation: false });
 

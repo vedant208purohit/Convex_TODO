@@ -25,6 +25,11 @@ import {
   AcceptanceStage,
   executeInvitationAcceptance,
 } from "./lib/invitationAcceptance";
+import {
+  classifyStoreResolutionError,
+  isSuperadminRoute,
+  type StoreConnectionFailureMeta,
+} from "./lib/storeConnectionState";
 
 export type InitPhase =
   | "loading_identity"
@@ -45,6 +50,12 @@ import {
 
 export type { AvailableStore, StoreResolutionContextValue };
 export { StoreResolutionContext, useStoreResolution };
+
+export const ConvexProviderAvailableContext = createContext<boolean>(false);
+
+export function useConvexProviderAvailable(): boolean {
+  return useContext(ConvexProviderAvailableContext);
+}
 
 interface StoreResolutionData {
   organization?: {
@@ -78,6 +89,8 @@ function StoreSessionGuard({
     currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
 
   const isAuthPage =
+    currentPath === "/superadmin" ||
+    currentPath.startsWith("/superadmin/") ||
     currentPath === "/sign-in" ||
     currentPath.startsWith("/sign-in/") ||
     currentPath === "/sign-up" ||
@@ -616,6 +629,7 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     loading: boolean;
     error: string | null;
     errorCode: string | null;
+    errorMeta?: StoreConnectionFailureMeta | null;
     data: StoreResolutionData | null;
   }>({
     loading: true,
@@ -712,6 +726,20 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      const currentPathForEffect =
+        pathname ||
+        (typeof window !== "undefined" ? window.location.pathname : "");
+      if (isSuperadminRoute(currentPathForEffect)) {
+        setResolutionState({
+          loading: false,
+          error: null,
+          errorCode: null,
+          errorMeta: null,
+          data: null,
+        });
+        return;
+      }
+
       // If store is already resolved for this user, do not re-fetch and unmount on every internal route navigation
       if (resolutionState.data?.deploymentUrl && lastResolvedUserIdRef.current === userId) {
         return;
@@ -786,25 +814,12 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
             return;
           }
 
-          let errorMsg = data.error || "Failed to resolve your store database.";
-          if (data.code === "STORE_NOT_ASSIGNED") {
-            errorMsg =
-              "You do not have any assigned store or your access has been revoked. Please contact the store owner.";
-          } else if (data.code === "ACCOUNT_INACTIVE") {
-            errorMsg =
-              "Your staff account has been deactivated. Please contact your administrator.";
-          } else if (data.code === "DEPLOYMENT_UNAVAILABLE") {
-            errorMsg =
-              "Your store database is currently provisioning or deploying. Please wait a few moments.";
-          } else if (data.code === "GATEWAY_TIMEOUT") {
-            errorMsg =
-              "Connecting to store directory timed out. Please click Retry Connection.";
-          }
-
+          const classified = classifyStoreResolutionError(res.status, data);
           setResolutionState({
             loading: false,
-            error: errorMsg,
-            errorCode: data.code || "UNKNOWN_ERROR",
+            error: classified.errorMessage,
+            errorCode: classified.errorCode,
+            errorMeta: classified.meta,
             data: null,
           });
           return;
@@ -865,11 +880,9 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
   }, [isLoaded, isSignedIn, userId]);
 
   const resolvedUrl = resolutionState.data?.deploymentUrl;
-  const staticFallbackUrl =
-    process.env.NEXT_PUBLIC_CONVEX_URL ||
-    "https://gregarious-chicken-229.convex.cloud";
+  const staticFallbackUrl = process.env.NEXT_PUBLIC_CONVEX_URL || null;
 
-  // Fallback to static Convex URL if resolution fails or if user is on onboarding/setting up their store
+  // Use resolved child deployment URL (or explicit env NEXT_PUBLIC_CONVEX_URL for local/onboarding)
   const activeConvexUrl =
     resolvedUrl || staticFallbackUrl;
 
@@ -902,6 +915,8 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
   }, [activeConvexUrl]);
 
   const isPublicAuthPage =
+    pathname === "/superadmin" ||
+    pathname?.startsWith("/superadmin/") ||
     pathname === "/sign-in" ||
     pathname?.startsWith("/sign-in/") ||
     pathname === "/sign-up" ||
@@ -914,7 +929,9 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
       if (convex) {
         return (
           <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-            {children}
+            <ConvexProviderAvailableContext.Provider value={true}>
+              {children}
+            </ConvexProviderAvailableContext.Provider>
           </ConvexProviderWithClerk>
         );
       }
@@ -934,7 +951,29 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     if (convex) {
       return (
         <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-          {children}
+          <ConvexProviderAvailableContext.Provider value={true}>
+            {children}
+          </ConvexProviderAvailableContext.Provider>
+        </ConvexProviderWithClerk>
+      );
+    }
+    return <>{children}</>;
+  }
+
+  const currentPath =
+    pathname ||
+    (typeof window !== "undefined" ? window.location.pathname : "");
+  const isOnboardingPage =
+    currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
+  const isSuperadminPage = isSuperadminRoute(currentPath);
+
+  if (isSuperadminPage) {
+    if (convex) {
+      return (
+        <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+          <ConvexProviderAvailableContext.Provider value={true}>
+            {children}
+          </ConvexProviderAvailableContext.Provider>
         </ConvexProviderWithClerk>
       );
     }
@@ -952,12 +991,6 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  const currentPath =
-    pathname ||
-    (typeof window !== "undefined" ? window.location.pathname : "");
-  const isOnboardingPage =
-    currentPath === "/onboarding" || currentPath.startsWith("/onboarding/");
-
   if (
     resolutionState.error &&
     !(isOnboardingPage && resolutionState.errorCode === "STORE_NOT_ASSIGNED")
@@ -968,10 +1001,34 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
     }
 
     const isUnassigned = resolutionState.errorCode === "STORE_NOT_ASSIGNED";
+    const isFailed = resolutionState.errorCode === "DEPLOYMENT_FAILED";
+    const isDeploying = resolutionState.errorCode === "DEPLOYMENT_DEPLOYING";
+    const isProvisioning = resolutionState.errorCode === "DEPLOYMENT_PROVISIONING";
+    const isNotConfigured = resolutionState.errorCode === "DEPLOYMENT_NOT_CONFIGURED";
+    const meta = resolutionState.errorMeta;
+
+    const heading = isUnassigned
+      ? "No Store Assigned"
+      : isFailed
+      ? "Store Deployment Failed"
+      : isDeploying
+      ? "Deployment In Progress"
+      : isProvisioning
+      ? "Provisioning Store Database"
+      : isNotConfigured
+      ? "Store Environment Not Configured"
+      : "Store Connection Error";
+
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center bg-[#fdf8f7] p-6 text-[#1c1b1b]">
-        <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-8 shadow-sm text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+        <div className="w-full max-w-lg rounded-2xl border border-stone-200 bg-white p-8 shadow-sm text-center">
+          <div
+            className={`mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full ${
+              isDeploying || isProvisioning
+                ? "bg-amber-50 text-amber-600"
+                : "bg-red-50 text-red-600"
+            }`}
+          >
             <svg
               className="h-6 w-6"
               fill="none"
@@ -987,12 +1044,67 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
               />
             </svg>
           </div>
-          <h2 className="text-xl font-semibold text-stone-900">{isUnassigned ? "No Store Assigned" : "Store Connection Error"}</h2>
+          <h2 className="text-xl font-semibold text-stone-900">{heading}</h2>
           <p className="mt-2 text-sm text-stone-600 leading-relaxed">
             {resolutionState.error}
           </p>
+          {meta && (isFailed || isDeploying || isProvisioning || isNotConfigured) && (
+            <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-left text-xs text-stone-700 space-y-1">
+              {meta.storeName && (
+                <div>
+                  <span className="font-medium text-stone-500">Store:</span>{" "}
+                  <span>{meta.storeName}</span>
+                  {meta.storeSlug ? ` (${meta.storeSlug})` : ""}
+                </div>
+              )}
+              {meta.environment && (
+                <div>
+                  <span className="font-medium text-stone-500">Environment:</span>{" "}
+                  <span className="uppercase">{meta.environment}</span>
+                </div>
+              )}
+              {meta.releaseTag && (
+                <div>
+                  <span className="font-medium text-stone-500">Release:</span>{" "}
+                  <code>{meta.releaseTag}</code>
+                </div>
+              )}
+              {meta.failedStage && (
+                <div>
+                  <span className="font-medium text-stone-500">Failed Stage:</span>{" "}
+                  <code>{meta.failedStage}</code>
+                </div>
+              )}
+              {meta.failedAt && (
+                <div>
+                  <span className="font-medium text-stone-500">Failed At:</span>{" "}
+                  <span>{new Date(meta.failedAt).toLocaleString()}</span>
+                </div>
+              )}
+              {meta.workflowRunUrl && (
+                <div>
+                  <a
+                    href={meta.workflowRunUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-stone-900 underline"
+                  >
+                    View GitHub Actions Run →
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
           <div className="mt-6 flex flex-col gap-2">
-            {!isUnassigned && (
+            {(isFailed || isNotConfigured) && (
+              <a
+                href="/superadmin/deployments"
+                className="w-full rounded-xl bg-stone-900 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-800 shadow text-center"
+              >
+                Open Superadmin Deployment Manager
+              </a>
+            )}
+            {!isUnassigned && !isFailed && (
               <button
                 type="button"
                 onClick={() => {
@@ -1108,12 +1220,14 @@ function DynamicConvexProvider({ children }: { children: ReactNode }) {
       }}
     >
       <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-        <StoreSessionGuard
-          hasResolvedStore={Boolean(resolutionState.data?.organization)}
-          isPendingMasterInvite={resolutionState.data?.user?.status === "invited"}
-        >
-          {children}
-        </StoreSessionGuard>
+        <ConvexProviderAvailableContext.Provider value={true}>
+          <StoreSessionGuard
+            hasResolvedStore={Boolean(resolutionState.data?.organization)}
+            isPendingMasterInvite={resolutionState.data?.user?.status === "invited"}
+          >
+            {children}
+          </StoreSessionGuard>
+        </ConvexProviderAvailableContext.Provider>
       </ConvexProviderWithClerk>
     </StoreResolutionContext.Provider>
   );

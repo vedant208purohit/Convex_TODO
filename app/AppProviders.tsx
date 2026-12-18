@@ -3,13 +3,21 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import ConvexClientProvider from "./ConvexClientProvider";
+import ConvexClientProvider, { useConvexProviderAvailable } from "./ConvexClientProvider";
 import { ReactNode } from "react";
 
 const GlobalOrderAutoPrinter = dynamic(
   () => import("./components/GlobalOrderAutoPrinter"),
   { ssr: false }
 );
+
+function SafeGlobalOrderAutoPrinter({ disabled }: { disabled: boolean }) {
+  const hasConvexProvider = useConvexProviderAvailable();
+  if (disabled || !hasConvexProvider) {
+    return null;
+  }
+  return <GlobalOrderAutoPrinter />;
+}
 
 export default function AppProviders({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -20,6 +28,8 @@ export default function AppProviders({ children }: { children: ReactNode }) {
     pathname?.startsWith("/sign-up/") ||
     pathname === "/login" ||
     pathname?.startsWith("/login/");
+  const isSuperadminPath =
+    pathname === "/superadmin" || pathname?.startsWith("/superadmin/");
 
   const signInUrl = process.env.NEXT_PUBLIC_CLERK_SIGN_IN_URL || "/sign-in";
   const signUpUrl = process.env.NEXT_PUBLIC_CLERK_SIGN_UP_URL || "/sign-up";
@@ -43,7 +53,7 @@ export default function AppProviders({ children }: { children: ReactNode }) {
       afterSignOutUrl={signInUrl}
     >
       <ConvexClientProvider>
-        {!isAuthRoute && <GlobalOrderAutoPrinter />}
+        <SafeGlobalOrderAutoPrinter disabled={Boolean(isAuthRoute || isSuperadminPath)} />
         {children}
       </ConvexClientProvider>
     </ClerkProvider>

@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { log } from "@/lib/logger";
 import { scheduleLogFlush } from "@/lib/posthog-server";
 import { getAuthenticatedUserId } from "@/lib/clerkRequestAuth";
-import { getMasterAppUrl } from "@/lib/domainConfig";
+import { getMasterAppUrl, resolveServerDeploymentEnvironment } from "@/lib/domainConfig";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -95,8 +95,11 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
     .update(`${userId}:${timestamp}`)
     .digest("hex");
 
+  const targetEnvironment = resolveServerDeploymentEnvironment(request);
+
   const bridgePayload: Record<string, unknown> = {
     defaultClerkId: userId,
+    environment: targetEnvironment,
   };
   if (convexUrl) bridgePayload.convexUrl = convexUrl;
   if (slug) bridgePayload.slug = slug;
@@ -152,6 +155,14 @@ export async function resolveStoreForAuthenticatedUser(request?: Request) {
           success: false,
           error: data.error || "Store resolution failed.",
           code: data.code || "STORE_RESOLUTION_FAILED",
+          ...(data.deploymentStatus ? { deploymentStatus: data.deploymentStatus } : {}),
+          ...(data.environment ? { environment: data.environment } : {}),
+          ...(data.organization ? { organization: data.organization } : {}),
+          ...(data.releaseTag ? { releaseTag: data.releaseTag } : {}),
+          ...(data.failedStage ? { failedStage: data.failedStage } : {}),
+          ...(data.failedAt ? { failedAt: data.failedAt } : {}),
+          ...(data.errorMessage ? { errorMessage: data.errorMessage } : {}),
+          ...(data.workflowRunUrl ? { workflowRunUrl: data.workflowRunUrl } : {}),
         },
         { status: res.status || 400 },
       );

@@ -1,17 +1,36 @@
 "use client";
 
 import { Suspense } from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { PosShell } from "../components/PosShell";
 import { api } from "../../convex/_generated/api";
 
-import { ItemLibraryView } from "../components/inventory/ItemLibraryView";
-import { SuppliersView } from "../components/inventory/SuppliersView";
-import { PurchaseOrdersView } from "../components/inventory/PurchaseOrdersView";
-import { ItemRecipesView } from "../components/inventory/ItemRecipesView";
-import { DeadStockView } from "../components/inventory/DeadStockView";
-import { StockLedgerView } from "../components/inventory/StockLedgerView";
+const ItemLibraryView = dynamic(
+  () => import("../components/inventory/ItemLibraryView").then((m) => m.ItemLibraryView),
+  { ssr: false }
+);
+const SuppliersView = dynamic(
+  () => import("../components/inventory/SuppliersView").then((m) => m.SuppliersView),
+  { ssr: false }
+);
+const PurchaseOrdersView = dynamic(
+  () => import("../components/inventory/PurchaseOrdersView").then((m) => m.PurchaseOrdersView),
+  { ssr: false }
+);
+const ItemRecipesView = dynamic(
+  () => import("../components/inventory/ItemRecipesView").then((m) => m.ItemRecipesView),
+  { ssr: false }
+);
+const DeadStockView = dynamic(
+  () => import("../components/inventory/DeadStockView").then((m) => m.DeadStockView),
+  { ssr: false }
+);
+const StockLedgerView = dynamic(
+  () => import("../components/inventory/StockLedgerView").then((m) => m.StockLedgerView),
+  { ssr: false }
+);
 
 function InventoryContent() {
   const searchParams = useSearchParams();
