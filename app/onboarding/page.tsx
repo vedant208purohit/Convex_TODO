@@ -28,26 +28,33 @@ const BUSINESS_TYPES = [
   { val: "other", title: "Other", sub: "Custom Setup" },
 ];
 
+type OnboardingOrgs = ReturnType<typeof useQuery<typeof api.organizations.list>>;
+type OnboardingMembership = ReturnType<
+  typeof useQuery<typeof api.organizationUsers.getCurrentMembership>
+>;
+type SaveOnboardingFn = ReturnType<
+  typeof useMutation<typeof api.organizations.saveOnboarding>
+>;
+
 interface OnboardingConvexProps {
   hasConvexProvider: boolean;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
-  organizations: any[] | undefined;
-  currentMembership: any;
-  saveOnboardingMutation: ((args: any) => Promise<any>) | null;
+  organizations: OnboardingOrgs;
+  currentMembership: OnboardingMembership;
+  saveOnboardingMutation: SaveOnboardingFn | null;
 }
 
 export default function OnboardingPage() {
   const hasConvexProvider = useConvexProviderAvailable();
-  const { activeOrganization, initPhase } = useStoreResolution();
+  const { activeOrganization } = useStoreResolution();
 
   useEffect(() => {
     console.info("[OnboardingPage] Rendering onboarding route", {
       hasConvexProvider,
-      initPhase,
       hasActiveOrganization: Boolean(activeOrganization),
     });
-  }, [hasConvexProvider, initPhase, activeOrganization]);
+  }, [hasConvexProvider, activeOrganization]);
 
   if (hasConvexProvider) {
     return <OnboardingPageWithConvex />;
@@ -111,8 +118,20 @@ function OnboardingPageCore({
       )
   );
   const activeOrg = organizations && organizations.length > 0 ? organizations[0] : null;
-
+  const isWaitingForStoreOrg = Boolean(
+    hasConvexProvider &&
+      activeOrganization &&
+      (isAuthLoading || !isAuthenticated || organizations === undefined)
+  );
+  const isMissingStoreMembership = Boolean(
+    hasConvexProvider &&
+      activeOrganization &&
+      isAuthenticated &&
+      organizations !== undefined &&
+      !activeOrg
+  );
   const [activeStep, setActiveStep] = useState<number>(1);
+  const effectiveStep = activeOrg ? 4 : activeStep;
 
   // Toast state
   const [toast, setToast] = useState<{ show: boolean; title: string; message: string }>({
@@ -794,6 +813,41 @@ function OnboardingPageCore({
     );
   }
 
+  if (isWaitingForStoreOrg) {
+    return (
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#fbf7f4] p-6 text-[#1d1b1a]">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#1f1f1f] border-t-transparent" />
+          <p className="text-sm font-medium text-[#4d4541]">
+            Loading your restaurant workspace...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isMissingStoreMembership) {
+    return (
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#fbf7f4] p-6 text-[#1d1b1a]">
+        <div className="w-full max-w-md rounded-2xl border border-[#e9e1dd] bg-white p-8 text-center shadow-sm">
+          <h2 className="font-serif text-2xl font-normal text-[#1d1b1a]">
+            Finalizing store membership...
+          </h2>
+          <p className="mt-2 text-sm text-[#645d58]">
+            Your store backend is active, and we are completing your workspace access.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-6 w-full rounded-xl bg-[#1f1f1f] py-2.5 text-sm font-semibold text-white transition hover:bg-[#333]"
+          >
+            Refresh Workspace
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (provisioningState?.active) {
     const isFailed = provisioningState.status === "failed";
     const isTimeout = provisioningState.status === "timeout";
@@ -887,7 +941,7 @@ function OnboardingPageCore({
           </header>
 
           {/* Stepper Indicator: Only rendered for new, unprovisioned stores in Steps 1-3 */}
-          {!activeOrg && activeStep < 4 && (
+          {!activeOrg && !activeOrganization && effectiveStep < 4 && (
             <div className="w-full max-w-2xl mb-8 flex flex-col items-center">
               <div className="flex items-center justify-between w-full max-w-xs relative mb-3">
                 {/* Background Connecting Line */}
@@ -2117,7 +2171,7 @@ function OnboardingPageCore({
           )}
 
           {/* ================= STEP 4 SCREEN: LAUNCH CHECKLIST ================= */}
-          {hasConvexProvider && (activeOrg || activeStep === 4) && (
+          {hasConvexProvider && (activeOrg || effectiveStep === 4) && (
             <OnboardingLaunchChecklist
               organizationId={activeOrg?._id}
               orgName={orgName || activeOrg?.legalEntityName || activeOrg?.name || "Restaurant"}

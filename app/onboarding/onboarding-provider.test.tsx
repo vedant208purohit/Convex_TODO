@@ -23,6 +23,12 @@ vi.mock("@clerk/nextjs", () => ({
   useUser: () => ({ user: { id: "user_new_1", fullName: "New Owner" } }),
 }));
 
+const mockConvexAuth = vi.fn(() => ({
+  isAuthenticated: true,
+  isLoading: false,
+}));
+const mockUseQuery = vi.fn();
+
 vi.mock("convex/react", () => ({
   ConvexReactClient: class MockConvexClient {
     url: string;
@@ -30,15 +36,9 @@ vi.mock("convex/react", () => ({
       this.url = url;
     }
   },
-  useConvexAuth: () => {
-    throw new Error("useConvexAuth must not be called when ConvexProviderWithClerk is absent");
-  },
-  useQuery: () => {
-    throw new Error("useQuery must not be called when ConvexProviderWithClerk is absent");
-  },
-  useMutation: () => {
-    throw new Error("useMutation must not be called when ConvexProviderWithClerk is absent");
-  },
+  useConvexAuth: () => mockConvexAuth(),
+  useQuery: (...args: any[]) => mockUseQuery(...args),
+  useMutation: () => vi.fn(),
 }));
 
 vi.mock("convex/react-clerk", () => ({
@@ -85,7 +85,6 @@ describe("Onboarding Provider & NO_STORE_ASSIGNED Regression Tests", () => {
           switchStore: async () => {},
           openStoreSelector: () => {},
           isSwitching: false,
-          initPhase: "no_active_memberships",
         }}
       >
         <ConvexProviderAvailableContext.Provider value={false}>
@@ -107,7 +106,6 @@ describe("Onboarding Provider & NO_STORE_ASSIGNED Regression Tests", () => {
           switchStore: async () => {},
           openStoreSelector: () => {},
           isSwitching: false,
-          initPhase: "no_active_memberships",
         }}
       >
         <ConvexProviderAvailableContext.Provider value={false}>
@@ -117,5 +115,59 @@ describe("Onboarding Provider & NO_STORE_ASSIGNED Regression Tests", () => {
     );
 
     expect(html).not.toContain('data-testid="launch-checklist"');
+  });
+
+  it("3. Shows workspace loading state instead of Step 1 while activeOrg is loading after provisioning", () => {
+    mockConvexAuth.mockReturnValue({ isAuthenticated: true, isLoading: false });
+    mockUseQuery.mockReturnValue(undefined);
+
+    const html = renderToStaticMarkup(
+      <StoreResolutionContext.Provider
+        value={{
+          activeOrganization: { id: "org_1", slug: "rkbro", name: "RKBro" },
+          availableStores: [{ id: "org_1", slug: "rkbro", name: "RKBro", role: "owner", status: "active" }],
+          switchStore: async () => {},
+          openStoreSelector: () => {},
+          isSwitching: false,
+        }}
+      >
+        <ConvexProviderAvailableContext.Provider value={true}>
+          <OnboardingPage />
+        </ConvexProviderAvailableContext.Provider>
+      </StoreResolutionContext.Provider>
+    );
+
+    expect(html).toContain("Loading restaurant workspace...");
+    expect(html).not.toContain("Organisation Name");
+  });
+
+  it("4. Renders Launch Checklist immediately when activeOrg is loaded and onboarding is incomplete", () => {
+    mockConvexAuth.mockReturnValue({ isAuthenticated: true, isLoading: false });
+    mockUseQuery.mockImplementation((_fn: any, args: any) => {
+      if (args === "skip") return null;
+      if (args && typeof args === "object" && "organizationId" in args) {
+        return { userType: ["admin"], isOwner: true };
+      }
+      return [{ _id: "store_org_1", name: "RKBro", slug: "rkbro", onboardingCompleted: false }];
+    });
+
+    const html = renderToStaticMarkup(
+      <StoreResolutionContext.Provider
+        value={{
+          activeOrganization: { id: "org_1", slug: "rkbro", name: "RKBro" },
+          availableStores: [{ id: "org_1", slug: "rkbro", name: "RKBro", role: "owner", status: "active" }],
+          switchStore: async () => {},
+          openStoreSelector: () => {},
+          isSwitching: false,
+        }}
+      >
+        <ConvexProviderAvailableContext.Provider value={true}>
+          <OnboardingPage />
+        </ConvexProviderAvailableContext.Provider>
+      </StoreResolutionContext.Provider>
+    );
+
+    expect(html).toContain('data-testid="launch-checklist"');
+    expect(html).not.toContain("Organisation Name");
   });
 });

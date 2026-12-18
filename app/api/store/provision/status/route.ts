@@ -116,9 +116,13 @@ export async function GET(req: Request) {
           });
         } catch (memberErr: any) {
           console.warn(
-            "[Store Provision Status] Could not ensure owner membership:",
+            "[Store Provision Status] Could not ensure owner membership yet:",
             memberErr?.message || memberErr
           );
+          return NextResponse.json({
+            ready: false,
+            status: masterStatus || "deploying",
+          });
         }
 
         return NextResponse.json({
