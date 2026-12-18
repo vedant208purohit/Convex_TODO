@@ -79,7 +79,8 @@ export class KeyboardWedgeBuffer {
    * Feeds one keydown. Returns the scanned payload when a burst ends with
    * Enter/Tab and contains a customer QR; otherwise null.
    */
-  push(key: string, at: number): string | null {
+  push(key: string | undefined, at: number): string | null {
+    if (typeof key !== "string") return null;
     if (this.lastAt && at - this.lastAt > this.maxGapMs) {
       this.buffer = "";
     }

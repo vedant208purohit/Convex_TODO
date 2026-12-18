@@ -104,6 +104,7 @@ export function useCustomerQrKeyboardWedge(
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (typeof e.key !== "string") return;
       const wasCapturing = buffer.isCapturingCustomerQr;
       const payload = buffer.push(e.key, performance.now());
       if (payload) {

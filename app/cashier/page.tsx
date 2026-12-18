@@ -1293,6 +1293,7 @@ function CashierPosContent() {
               itemId: String(ci.itemId),
               lineTotalPaise: ((ci.price || 0) + addOnTotal) * (ci.quantity || 1),
               quantity: ci.quantity || 1,
+              unitPricePaise: ci.price || 0,
             };
           }),
         }
@@ -1340,6 +1341,44 @@ function CashierPosContent() {
             ),
           }));
         }
+      } else if (cashierLoyaltySelection.mode === "claimed_voucher") {
+        const liveVoucher = (
+          rawLoyaltyCheckoutDetails?.claimedVouchers || []
+        ).find(
+          (v: any) =>
+            String(v.voucherId) === cashierLoyaltySelection.burnVoucherId,
+        );
+        if (liveVoucher && !liveVoucher.isCartSatisfied) {
+          setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
+        } else if (
+          liveVoucher &&
+          liveVoucher.isCartSatisfied &&
+          (liveVoucher.estimatedDiscountPaise || 0) !==
+            cashierLoyaltySelection.discountPaise
+        ) {
+          setCashierLoyaltySelection((prev) => ({
+            ...prev,
+            discountPaise: liveVoucher.estimatedDiscountPaise || 0,
+          }));
+        }
+      } else if (cashierLoyaltySelection.mode === "burn_reward") {
+        const liveReward = (rawLoyaltyCheckoutDetails?.burnRewards || []).find(
+          (r: any) =>
+            String(r.rewardId) === cashierLoyaltySelection.burnRewardId,
+        );
+        if (liveReward && !liveReward.isClaimable) {
+          setCashierLoyaltySelection(INITIAL_CASHIER_LOYALTY_SELECTION);
+        } else if (
+          liveReward &&
+          liveReward.isClaimable &&
+          (liveReward.estimatedDiscountPaise || 0) !==
+            cashierLoyaltySelection.discountPaise
+        ) {
+          setCashierLoyaltySelection((prev) => ({
+            ...prev,
+            discountPaise: liveReward.estimatedDiscountPaise || 0,
+          }));
+        }
       }
     }
   }, [
@@ -1348,6 +1387,9 @@ function CashierPosContent() {
     rawLoyaltyCheckoutDetails,
     redeemedLoyaltyPoints,
     cashierLoyaltySelection.mode,
+    cashierLoyaltySelection.burnVoucherId,
+    cashierLoyaltySelection.burnRewardId,
+    cashierLoyaltySelection.discountPaise,
   ]);
 
   const loyaltyCheckoutDetails =
@@ -5957,6 +5999,19 @@ function CashierPosContent() {
                     loyaltyCheckoutDetails={loyaltyCheckoutDetails}
                     currencySymbol={taxCalculation.currencySymbol}
                     cartSubtotalPaise={cartSubtotalPaise}
+                    cartItems={(activeCart?.items || []).map((ci) => {
+                      const addOnTotal = (ci.customizations || []).reduce(
+                        (acc: number, c: any) => acc + (c.price || 0),
+                        0,
+                      );
+                      return {
+                        itemId: String(ci.itemId),
+                        lineTotalPaise:
+                          ((ci.price || 0) + addOnTotal) * (ci.quantity || 1),
+                        quantity: ci.quantity || 1,
+                        unitPricePaise: ci.price || 0,
+                      };
+                    })}
                     customerName={activeCart?.customerName}
                     customerPhone={activeCart?.customerPhone?.trim() || ""}
                     customerCountryCode={

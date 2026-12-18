@@ -1438,18 +1438,23 @@ async function resolveCartItemsCategories(
     categoryName?: string;
     lineTotalPaise: number;
     quantity?: number;
+    unitPricePaise?: number;
   }>,
 ) {
   if (!cartItems || cartItems.length === 0) return undefined;
   const resolved = [];
   for (const it of cartItems) {
     let categoryName = it.categoryName;
-    let unitPricePaise: number | undefined = undefined;
+    let unitPricePaise: number | undefined = it.unitPricePaise;
     if (it.itemId) {
       try {
         const itemDoc: any = await ctx.db.get(it.itemId as any);
-        if (itemDoc?.price !== undefined && Number.isFinite(Number(itemDoc.price))) {
-          unitPricePaise = Math.max(0, Math.round(Number(itemDoc.price) * 100));
+        if (
+          unitPricePaise === undefined &&
+          itemDoc?.price !== undefined &&
+          Number.isFinite(Number(itemDoc.price))
+        ) {
+          unitPricePaise = Math.max(0, Math.round(Number(itemDoc.price)));
         }
         if (!categoryName && itemDoc?.categoryId) {
           const catDoc: any = await ctx.db.get(itemDoc.categoryId);
@@ -1815,6 +1820,7 @@ async function computeBurnRewardCartBenefit(
   estimatedDiscountPaise: number;
   isCartSatisfied: boolean;
   cartHint?: string;
+  eligibleLabel?: string;
 }> {
   const lim = (reward.limits as Record<string, any>) || {};
   const excludeAlcohol = lim.excludeAlcohol !== false;
@@ -1893,6 +1899,32 @@ async function computeBurnRewardCartBenefit(
   const selectedCats = Array.isArray(reward.selectedCategoryNames)
     ? reward.selectedCategoryNames.map((c) => c.trim().toLowerCase())
     : [];
+  const rawCategoryNames = Array.isArray(reward.selectedCategoryNames)
+    ? reward.selectedCategoryNames.map((c) => c.trim()).filter(Boolean)
+    : [];
+
+  let catalogPaise = 0;
+  const eligibleItemNames: string[] = [];
+  for (const idStr of selectedIds) {
+    try {
+      const doc: any = await ctx.db.get(idStr as any);
+      if (doc?.name && typeof doc.name === "string") {
+        eligibleItemNames.push(doc.name.trim());
+      }
+      if (doc?.price !== undefined) {
+        const unitPaise = Math.round(Number(doc.price) || 0);
+        catalogPaise = Math.max(catalogPaise, unitPaise);
+      }
+    } catch {}
+  }
+
+  const eligibleLabel =
+    reward.itemSelectionMode === "from_category" && rawCategoryNames.length > 0
+      ? rawCategoryNames.join(", ")
+      : eligibleItemNames.length > 0
+        ? eligibleItemNames.slice(0, 2).join(" / ") +
+          (eligibleItemNames.length > 2 ? "…" : "")
+        : undefined;
 
   if (hasCartSnapshot) {
     const qualifying = items.filter((it) => {
@@ -1917,12 +1949,15 @@ async function computeBurnRewardCartBenefit(
         if (lineTotal <= 0) continue;
         let unitPaise = lineTotal;
         let qty = 1;
-        if (q.quantity && q.quantity > 0) {
+        if (q.unitPricePaise && q.unitPricePaise > 0) {
+          qty =
+            q.quantity && q.quantity > 0
+              ? Math.max(1, Math.floor(q.quantity))
+              : Math.max(1, Math.round(lineTotal / q.unitPricePaise));
+          unitPaise = Math.min(Math.round(lineTotal / qty), q.unitPricePaise);
+        } else if (q.quantity && q.quantity > 0) {
           qty = Math.max(1, Math.floor(q.quantity));
           unitPaise = Math.round(lineTotal / qty);
-        } else if (q.unitPricePaise && q.unitPricePaise > 0) {
-          unitPaise = Math.min(lineTotal, q.unitPricePaise);
-          qty = Math.max(1, Math.round(lineTotal / unitPaise));
         }
         const pushCount = Math.min(qty, pickCount);
         for (let i = 0; i < pushCount; i++) {
@@ -1937,42 +1972,26 @@ async function computeBurnRewardCartBenefit(
         estimatedDiscountRupees: Math.round((discPaise / 100) * 100) / 100,
         estimatedDiscountPaise: discPaise,
         isCartSatisfied: true,
+        eligibleLabel,
       };
     }
 
-    // Still resolve menu item base value so Cashier / Customer knows how much the item saves
-    let fallbackPaise = 0;
-    for (const idStr of selectedIds) {
-      try {
-        const doc: any = await ctx.db.get(idStr as any);
-        if (doc?.price !== undefined) {
-          const unitRupees = Number(doc.price) || 0;
-          fallbackPaise = Math.max(fallbackPaise, Math.round(unitRupees * 100));
-        }
-      } catch {}
-    }
     return {
-      estimatedDiscountRupees: Math.round((fallbackPaise / 100) * 100) / 100,
-      estimatedDiscountPaise: fallbackPaise,
+      estimatedDiscountRupees: Math.round((catalogPaise / 100) * 100) / 100,
+      estimatedDiscountPaise: catalogPaise,
       isCartSatisfied: false,
-      cartHint: "Add eligible item to cart to apply",
+      cartHint: eligibleLabel
+        ? `Add ${eligibleLabel} to cart to apply`
+        : "Add eligible item to cart to apply",
+      eligibleLabel,
     };
   }
 
-  let catalogPaise = 0;
-  for (const idStr of selectedIds) {
-    try {
-      const doc: any = await ctx.db.get(idStr as any);
-      if (doc?.price !== undefined) {
-        const unitPaise = Math.round(Number(doc.price) || 0);
-        catalogPaise = Math.max(catalogPaise, unitPaise);
-      }
-    } catch {}
-  }
   return {
     estimatedDiscountRupees: Math.round((catalogPaise / 100) * 100) / 100,
     estimatedDiscountPaise: catalogPaise,
     isCartSatisfied: true,
+    eligibleLabel,
   };
 }
 
@@ -2161,6 +2180,7 @@ async function evaluateOrgBurnRewardsForMember(
     lockReason?: string;
     isCartSatisfied: boolean;
     cartHint?: string;
+    eligibleLabel?: string;
     estimatedDiscountRupees: number;
     estimatedDiscountPaise: number;
     requiresOtp: boolean;
@@ -2284,6 +2304,7 @@ async function evaluateOrgBurnRewardsForMember(
       lockReason,
       isCartSatisfied: benefit.isCartSatisfied,
       cartHint: benefit.cartHint,
+      eligibleLabel: benefit.eligibleLabel,
       estimatedDiscountRupees: benefit.estimatedDiscountRupees,
       estimatedDiscountPaise: benefit.estimatedDiscountPaise,
       requiresOtp: lim.verificationModes?.mobile_otp !== false,
@@ -2311,6 +2332,7 @@ async function evaluateOrgBurnRewardsForMember(
     estimatedDiscountPaise: number;
     isCartSatisfied: boolean;
     cartHint?: string;
+    eligibleLabel?: string;
     expiresAt: number;
     claimChannel: "qr" | "cashier";
   }> = [];
@@ -2334,6 +2356,7 @@ async function evaluateOrgBurnRewardsForMember(
       estimatedDiscountPaise: benefit.estimatedDiscountPaise,
       isCartSatisfied: benefit.isCartSatisfied,
       cartHint: benefit.cartHint,
+      eligibleLabel: benefit.eligibleLabel,
       expiresAt: v.expiresAt,
       claimChannel: v.claimChannel,
     });
@@ -2398,6 +2421,7 @@ export const getMemberLoyaltyCheckoutDetails = query({
           categoryName: v.optional(v.string()),
           lineTotalPaise: v.number(),
           quantity: v.optional(v.number()),
+          unitPricePaise: v.optional(v.number()),
         }),
       ),
     ),
@@ -6405,6 +6429,16 @@ export const verifyBurnVoucherCode = query({
     voucherCode: v.string(),
     phone: v.optional(v.string()),
     subtotalPaise: v.optional(v.number()),
+    cartItems: v.optional(
+      v.array(
+        v.object({
+          itemId: v.string(),
+          lineTotalPaise: v.number(),
+          quantity: v.optional(v.number()),
+          unitPricePaise: v.optional(v.number()),
+        }),
+      ),
+    ),
     nowMs: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -6445,15 +6479,27 @@ export const verifyBurnVoucherCode = query({
     }
 
     const reward = await ctx.db.get(voucher.rewardId);
+    const resolvedCartItems =
+      args.cartItems && args.cartItems.length > 0
+        ? await resolveCartItemsCategories(ctx, args.cartItems)
+        : undefined;
     const benefit = reward
       ? await computeBurnRewardCartBenefit(ctx, reward, {
           subtotalRupees: (args.subtotalPaise ?? 0) / 100,
+          resolvedCartItems,
         })
       : {
           estimatedDiscountRupees: 0,
           estimatedDiscountPaise: 0,
           isCartSatisfied: true,
         };
+
+    if (!benefit.isCartSatisfied) {
+      return {
+        valid: false,
+        reason: benefit.cartHint || "Cart does not meet reward requirements.",
+      };
+    }
 
     return {
       valid: true,
@@ -6469,6 +6515,9 @@ export const verifyBurnVoucherCode = query({
         expiresAt: voucher.expiresAt,
         estimatedDiscountRupees: benefit.estimatedDiscountRupees,
         estimatedDiscountPaise: benefit.estimatedDiscountPaise,
+        isCartSatisfied: benefit.isCartSatisfied,
+        cartHint: benefit.cartHint,
+        eligibleLabel: benefit.eligibleLabel,
       },
     };
   },

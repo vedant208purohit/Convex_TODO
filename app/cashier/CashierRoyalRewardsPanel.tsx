@@ -33,6 +33,12 @@ interface CashierRoyalRewardsPanelProps {
   loyaltyCheckoutDetails: any;
   currencySymbol: string;
   cartSubtotalPaise: number;
+  cartItems?: Array<{
+    itemId: string;
+    lineTotalPaise: number;
+    quantity?: number;
+    unitPricePaise?: number;
+  }>;
   customerName?: string;
   customerPhone: string;
   customerCountryCode?: string;
@@ -46,6 +52,7 @@ export function CashierRoyalRewardsPanel({
   loyaltyCheckoutDetails,
   currencySymbol,
   cartSubtotalPaise,
+  cartItems,
   customerName,
   customerPhone,
   customerCountryCode = "+91",
@@ -206,6 +213,9 @@ export function CashierRoyalRewardsPanel({
   };
 
   const handleApplyClaimedVoucher = (voucher: any) => {
+    if (voucher.isCartSatisfied === false) {
+      return;
+    }
     if (
       selection.mode === "claimed_voucher" &&
       selection.burnVoucherId === String(voucher.voucherId)
@@ -245,6 +255,7 @@ export function CashierRoyalRewardsPanel({
           voucherCode: trimmed,
           phone: customerPhone || undefined,
           subtotalPaise: cartSubtotalPaise,
+          ...(cartItems && cartItems.length > 0 ? { cartItems } : {}),
         },
       );
       if (!res?.valid || !res?.voucher) {
@@ -693,34 +704,60 @@ export function CashierRoyalRewardsPanel({
                   const selected =
                     selection.mode === "claimed_voucher" &&
                     selection.burnVoucherId === String(v.voucherId);
+                  const satisfied = v.isCartSatisfied !== false;
+                  const formattedSavings = Number(
+                    v.estimatedDiscountRupees || 0,
+                  ).toLocaleString(undefined, {
+                    minimumFractionDigits: 0,
+                    maximumFractionDigits: 2,
+                  });
                   return (
                     <button
                       key={String(v.voucherId)}
                       type="button"
+                      disabled={!satisfied && !selected}
                       onClick={() => handleApplyClaimedVoucher(v)}
-                      className={`text-left p-2.5 rounded-lg border-2 flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                      className={`text-left p-2.5 rounded-lg border-2 flex items-center justify-between gap-2 transition-all ${
                         selected
-                          ? "border-[#0c0a09] bg-emerald-50"
-                          : "border-emerald-200 bg-white hover:border-emerald-400"
+                          ? "border-[#0c0a09] bg-emerald-50 cursor-pointer"
+                          : satisfied
+                            ? "border-emerald-200 bg-white hover:border-emerald-400 cursor-pointer"
+                            : "border-stone-200 bg-stone-50/70 opacity-75 cursor-not-allowed"
                       }`}
                     >
                       <div className="min-w-0">
                         <span className="block text-xs font-bold text-[#0c0a09] truncate">
                           {v.rewardTitle}
                         </span>
-                        <span className="block text-[10px] font-mono text-emerald-700 font-bold">
+                        <span
+                          className={`block text-[10px] font-mono font-bold ${
+                            satisfied ? "text-emerald-700" : "text-stone-500"
+                          }`}
+                        >
                           CODE: PREST-{v.voucherCode} · Saves {currencySymbol}
-                          {(v.estimatedDiscountRupees || 0).toLocaleString()}
+                          {formattedSavings}
                         </span>
+                        {v.eligibleLabel && (
+                          <span className="block text-[10px] text-stone-600 truncate mt-0.5">
+                            Valid on: {v.eligibleLabel}
+                          </span>
+                        )}
+                        {!satisfied && (
+                          <span className="block text-[10px] font-medium text-amber-700 truncate mt-0.5">
+                            {v.cartHint || "Add eligible item to cart to apply"}
+                          </span>
+                        )}
                       </div>
                       <span
-                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded shrink-0 ${
                           selected
                             ? "bg-[#0c0a09] text-white"
-                            : "bg-emerald-100 text-emerald-800"
+                            : satisfied
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-stone-200 text-stone-600"
                         }`}
                       >
-                        {selected ? "Applied" : "Use Pass"}
+                        {selected ? "Applied" : satisfied ? "Use Pass" : "Locked"}
                       </span>
                     </button>
                   );
